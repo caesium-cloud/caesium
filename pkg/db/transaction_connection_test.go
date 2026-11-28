@@ -32,6 +32,8 @@ type transactionFaultState struct {
 	afterCommit bool
 	calls       map[string]int
 	closed      map[int64]bool
+	execConns   []int64
+	queryConns  []int64
 }
 
 func (s *transactionFaultState) attempt(operation string) error {
@@ -61,6 +63,32 @@ func (s *transactionFaultState) wasClosed(id int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.closed[id]
+}
+
+func (s *transactionFaultState) record(kind string, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch kind {
+	case "exec":
+		s.execConns = append(s.execConns, id)
+	case "query":
+		s.queryConns = append(s.queryConns, id)
+	}
+}
+
+func (s *transactionFaultState) conns(kind string) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var src []int64
+	switch kind {
+	case "exec":
+		src = s.execConns
+	case "query":
+		src = s.queryConns
+	}
+	out := make([]int64, len(src))
+	copy(out, src)
+	return out
 }
 
 type transactionFaultDriver struct{ state *transactionFaultState }
@@ -100,10 +128,19 @@ func (c *transactionFaultConn) BeginTx(ctx context.Context, opts driver.TxOption
 }
 
 func (c *transactionFaultConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	c.state.record("exec", c.id)
 	if err := c.state.attempt("exec"); err != nil {
 		return nil, err
 	}
 	return c.SQLiteConn.ExecContext(ctx, query, args)
+}
+
+func (c *transactionFaultConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.state.record("query", c.id)
+	if err := c.state.attempt("query"); err != nil {
+		return nil, err
+	}
+	return c.SQLiteConn.QueryContext(ctx, query, args)
 }
 
 func (c *transactionFaultConn) Close() error {

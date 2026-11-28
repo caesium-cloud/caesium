@@ -138,6 +138,97 @@ func TestRetryConnPoolBeginTxRetriesPoisonedConnection(t *testing.T) {
 	require.Zero(t, state.count("rollback"), "recovery must not issue ROLLBACK through another pool member")
 }
 
+// TestRetryConnPoolExecDiscardsPoisonedSingleConnection proves an autocommit
+// statement that finds a poisoned writer does not retry on that same
+// connection. The write pool allows one connection, so leaving it idle hands
+// the poison to every later caller (#600).
+func TestRetryConnPoolExecDiscardsPoisonedSingleConnection(t *testing.T) {
+	old := BusyRetryBackoffs
+	BusyRetryBackoffs = []time.Duration{0, 0}
+	t.Cleanup(func() { BusyRetryBackoffs = old })
+
+	_, _, pool, state := faultSQLite(t)
+	state.err = errors.New("cannot start a transaction within a transaction")
+	state.arm("exec", 2)
+	rp := newRetryConnPool(pool)
+
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Len(t, ids, 3)
+	require.NotEqual(t, ids[0], ids[1])
+	require.NotEqual(t, ids[1], ids[2])
+	require.True(t, state.wasClosed(ids[0]))
+	require.True(t, state.wasClosed(ids[1]))
+	require.False(t, state.wasClosed(ids[2]), "the recovered connection stays in the pool")
+}
+
+// TestRetryConnPoolQueryDiscardsPoisonedSingleConnection is the Query path of
+// the same reset. Rows from a failed query are not live, so the connection
+// can be discarded before the retry.
+func TestRetryConnPoolQueryDiscardsPoisonedSingleConnection(t *testing.T) {
+	old := BusyRetryBackoffs
+	BusyRetryBackoffs = []time.Duration{0, 0}
+	t.Cleanup(func() { BusyRetryBackoffs = old })
+
+	_, _, pool, state := faultSQLite(t)
+	state.err = errors.New("wrapped: cannot start a transaction within a transaction")
+	state.arm("query", 1)
+	rp := newRetryConnPool(pool)
+
+	rows, err := rp.QueryContext(context.Background(), "SELECT 1")
+	require.NoError(t, err)
+	require.NoError(t, rows.Close())
+	ids := state.conns("query")
+	require.Len(t, ids, 2)
+	require.NotEqual(t, ids[0], ids[1])
+	require.True(t, state.wasClosed(ids[0]))
+	require.False(t, state.wasClosed(ids[1]))
+}
+
+// TestRetryConnPoolExecKeepsConnectionOnLock proves an ordinary lock error
+// retries the same writer. Discarding it would reconnect on every busy tick.
+func TestRetryConnPoolExecKeepsConnectionOnLock(t *testing.T) {
+	old := BusyRetryBackoffs
+	BusyRetryBackoffs = []time.Duration{0, 0}
+	t.Cleanup(func() { BusyRetryBackoffs = old })
+
+	_, _, pool, state := faultSQLite(t)
+	state.err = errors.New("database is locked")
+	state.arm("exec", 2)
+	rp := newRetryConnPool(pool)
+
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Len(t, ids, 3)
+	require.Equal(t, []int64{ids[0], ids[0], ids[0]}, ids)
+	require.False(t, state.wasClosed(ids[0]))
+}
+
+// TestRetryConnPoolExecDoesNotDiscardPoisonFromAWiderPool proves a pool that
+// can open more than one connection is left alone. The failed call does not
+// identify its physical connection, so closing an idle one could drop a
+// healthy peer.
+func TestRetryConnPoolExecDoesNotDiscardPoisonFromAWiderPool(t *testing.T) {
+	old := BusyRetryBackoffs
+	BusyRetryBackoffs = []time.Duration{0}
+	t.Cleanup(func() { BusyRetryBackoffs = old })
+
+	_, _, pool, state := faultSQLite(t)
+	pool.SetMaxOpenConns(2)
+	state.err = errors.New("cannot start a transaction within a transaction")
+	state.arm("exec", 1)
+	rp := newRetryConnPool(pool)
+
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Len(t, ids, 2)
+	require.Equal(t, []int64{ids[0], ids[0]}, ids)
+	require.False(t, state.wasClosed(ids[0]))
+}
+
 // TestRetryConnPoolBeginTxDoesNotRetryNonContention proves a non-contention
 // BEGIN error returns immediately without retry.
 func TestRetryConnPoolBeginTxDoesNotRetryNonContention(t *testing.T) {

@@ -28,7 +28,8 @@ import (
 //     `checkpoint in progress` itself failed) and left the connection with a
 //     still-active SQLite transaction handle. The next caller's BEGIN on that
 //     connection then fails. With multiple pooled connections, retries are
-//     likely to draw a clean one.
+//     likely to draw a clean one. The dqlite write pool has one connection,
+//     so pkg/db discards it before the next attempt instead (#600).
 func IsContentionError(err error) bool {
 	if err == nil {
 		return false
