@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 	"sync"
@@ -187,36 +188,32 @@ func openConnection(databaseName string, createForeignKeyConstraints bool) (*gor
 	return conn, nil
 }
 
-// installDqliteReadWriteSplit replaces conn's pool with a read/write splitter:
-// the gorm-managed connection becomes the single-writer pool (writes queue on
-// one connection, so no SQLITE_BUSY collisions), and a second pool opened on
-// the same dqlite database serves concurrent reads. Contention retry wraps each
-// underlying pool.
+// Use the pool that opened the native node for reads. Only the serialized
+// writer needs to invalidate poisoned physical connections before reuse.
 func installDqliteReadWriteSplit(conn *gorm.DB, databaseName string, readMaxOpen, readMaxIdle int) error {
-	readDB, err := dqlite.OpenSQLDB(context.Background(), databaseName)
+	readDB, err := conn.DB()
 	if err != nil {
-		return fmt.Errorf("open dqlite read pool for %q: %w", databaseName, err)
-	}
-	if err := installReadWriteSplit(conn, readDB, readMaxOpen, readMaxIdle); err != nil {
-		_ = readDB.Close()
 		return err
 	}
+	native, ok := readDB.Driver().(driver.DriverContext)
+	if !ok {
+		return fmt.Errorf("dqlite driver %T cannot open a writer connector", readDB.Driver())
+	}
+	connector, err := native.OpenConnector(databaseName)
+	if err != nil {
+		return err
+	}
+	writeDB := sql.OpenDB(writerConnector{connector})
+	installReadWriteSplit(conn, writeDB, readDB, readMaxOpen, readMaxIdle)
 	return nil
 }
 
-// installReadWriteSplit wires an already-opened read pool onto a fresh GORM
-// connection, retaining its original pool as the serialized writer.
-func installReadWriteSplit(conn *gorm.DB, readDB *sql.DB, readMaxOpen, readMaxIdle int) error {
-	writeDB, err := conn.DB()
-	if err != nil {
-		return err
-	}
+func installReadWriteSplit(conn *gorm.DB, writeDB, readDB *sql.DB, readMaxOpen, readMaxIdle int) {
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
 	configureConnectionPool(readDB, readMaxOpen, readMaxIdle)
 
 	installConnPool(conn, newRWSplitConnPool(writeDB, readDB))
-	return nil
 }
 
 func isInternalDqlite(dbType string) bool {

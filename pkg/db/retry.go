@@ -143,7 +143,6 @@ func (p *retryConnPool) ExecContext(ctx context.Context, query string, args ...a
 	)
 	err = p.retry(ctx, func() error {
 		res, err = p.pool.ExecContext(ctx, query, args...)
-		p.discardPoisonedSingleConnection(err)
 		return err
 	})
 	return res, err
@@ -156,43 +155,9 @@ func (p *retryConnPool) QueryContext(ctx context.Context, query string, args ...
 	)
 	err = p.retry(ctx, func() error {
 		rows, err = p.pool.QueryContext(ctx, query, args...)
-		// A nil error is not poison, so a successful query keeps the
-		// connection that still owns rows. A failed query has already
-		// released its connection.
-		p.discardPoisonedSingleConnection(err)
 		return err
 	})
 	return rows, err
-}
-
-// poisonedConnAcquire bounds how long a retry waits to take the idle writer
-// it just failed on. The connection is free as soon as the failed call
-// returns; a longer wait would stall behind unrelated work on that pool.
-const poisonedConnAcquire = 50 * time.Millisecond
-
-// discardPoisonedSingleConnection drops the physical connection after
-// "cannot start a transaction within a transaction". The dqlite write pool
-// allows one open connection, so retrying the statement hands the same
-// poisoned connection back and the process stays wedged (#600). A wider
-// pool can draw a different connection, and discarding an arbitrary idle
-// one there could close a healthy peer, so only a single-connection *sql.DB
-// is reset. BEGIN already discards inside beginGuardedTransaction; this
-// covers autocommit Exec and Query, which never enter that path.
-func (p *retryConnPool) discardPoisonedSingleConnection(cause error) {
-	if !dqlite.IsConnPoolPoisonedError(cause) {
-		return
-	}
-	sqlDB, ok := p.pool.(*sql.DB)
-	if !ok || sqlDB.Stats().MaxOpenConnections != 1 {
-		return
-	}
-	acquire, cancel := context.WithTimeout(context.Background(), poisonedConnAcquire)
-	defer cancel()
-	conn, err := sqlDB.Conn(acquire)
-	if err != nil {
-		return
-	}
-	discardTransactionConnection(conn)
 }
 
 func (p *retryConnPool) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {

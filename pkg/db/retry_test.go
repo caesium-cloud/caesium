@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,19 +140,33 @@ func TestRetryConnPoolBeginTxRetriesPoisonedConnection(t *testing.T) {
 	require.Zero(t, state.count("rollback"), "recovery must not issue ROLLBACK through another pool member")
 }
 
+func faultWriter(t *testing.T) (*sql.DB, *transactionFaultState) {
+	t.Helper()
+	state := &transactionFaultState{calls: map[string]int{}, closed: map[int64]bool{}}
+	name := fmt.Sprintf("writer-fault-%d", transactionDriverSequence.Add(1))
+	sql.Register(name, transactionFaultDriver{state})
+	dsn := filepath.Join(t.TempDir(), "writer.db")
+	reader, err := sql.Open(name, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	gdb := &gorm.DB{Config: &gorm.Config{ConnPool: reader}}
+	require.NoError(t, installDqliteReadWriteSplit(gdb, dsn, 4, 2))
+	writer, err := gdb.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = writer.Close() })
+	return writer, state
+}
+
 // TestRetryConnPoolExecDiscardsPoisonedSingleConnection proves an autocommit
 // statement that finds a poisoned writer does not retry on that same
 // connection. The write pool allows one connection, so leaving it idle hands
 // the poison to every later caller (#600).
 func TestRetryConnPoolExecDiscardsPoisonedSingleConnection(t *testing.T) {
-	old := BusyRetryBackoffs
-	BusyRetryBackoffs = []time.Duration{0, 0}
-	t.Cleanup(func() { BusyRetryBackoffs = old })
-
-	_, _, pool, state := faultSQLite(t)
+	pool, state := faultWriter(t)
 	state.err = errors.New("cannot start a transaction within a transaction")
 	state.arm("exec", 2)
 	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0, 0}
 
 	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
 	require.NoError(t, err)
@@ -167,17 +183,19 @@ func TestRetryConnPoolExecDiscardsPoisonedSingleConnection(t *testing.T) {
 // the same reset. Rows from a failed query are not live, so the connection
 // can be discarded before the retry.
 func TestRetryConnPoolQueryDiscardsPoisonedSingleConnection(t *testing.T) {
-	old := BusyRetryBackoffs
-	BusyRetryBackoffs = []time.Duration{0, 0}
-	t.Cleanup(func() { BusyRetryBackoffs = old })
-
-	_, _, pool, state := faultSQLite(t)
+	pool, state := faultWriter(t)
 	state.err = errors.New("wrapped: cannot start a transaction within a transaction")
 	state.arm("query", 1)
 	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0, 0}
 
 	rows, err := rp.QueryContext(context.Background(), "SELECT 1")
 	require.NoError(t, err)
+	require.Equal(t, 1, pool.Stats().InUse)
+	require.True(t, rows.Next())
+	var value int
+	require.NoError(t, rows.Scan(&value))
+	require.Equal(t, 1, value)
 	require.NoError(t, rows.Close())
 	ids := state.conns("query")
 	require.Len(t, ids, 2)
@@ -186,17 +204,70 @@ func TestRetryConnPoolQueryDiscardsPoisonedSingleConnection(t *testing.T) {
 	require.False(t, state.wasClosed(ids[1]))
 }
 
+// Queue a second writer while the failing statement still owns the slot.
+// The waiter must only ever see the replacement, including during backoff.
+func TestPoisonedWriterIsDiscardedBeforeQueuedStatement(t *testing.T) {
+	for _, operation := range []string{"exec", "query"} {
+		t.Run(operation, func(t *testing.T) {
+			pool, state := faultWriter(t)
+			state.err = errors.New("cannot start a transaction within a transaction")
+			state.arm(operation, 1)
+			failed, release := make(chan struct{}), make(chan struct{})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			state.beforeStatementError = func() {
+				close(failed)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			rp := newRetryConnPool(pool)
+			rp.backoffs = []time.Duration{0}
+			first := make(chan error, 1)
+			go func() {
+				if operation == "exec" {
+					_, err := rp.ExecContext(ctx, "SELECT 1")
+					first <- err
+					return
+				}
+				rows, err := rp.QueryContext(ctx, "SELECT 1")
+				if err == nil {
+					err = rows.Close()
+				}
+				first <- err
+			}()
+			select {
+			case <-failed:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			waiter := make(chan error, 1)
+			go func() { _, err := rp.ExecContext(ctx, "SELECT 1"); waiter <- err }()
+			require.Eventually(t, func() bool { return pool.Stats().WaitCount > 0 }, time.Second, time.Millisecond)
+			close(release)
+			require.NoError(t, <-waiter)
+			require.NoError(t, <-first)
+			if operation == "exec" {
+				require.Equal(t, []int64{1, 2, 2}, state.conns("exec"))
+			} else {
+				require.Equal(t, []int64{1, 2}, state.conns("query"))
+				require.Equal(t, []int64{2}, state.conns("exec"))
+			}
+			require.True(t, state.wasClosed(1))
+			require.False(t, state.wasClosed(2))
+		})
+	}
+}
+
 // TestRetryConnPoolExecKeepsConnectionOnLock proves an ordinary lock error
 // retries the same writer. Discarding it would reconnect on every busy tick.
 func TestRetryConnPoolExecKeepsConnectionOnLock(t *testing.T) {
-	old := BusyRetryBackoffs
-	BusyRetryBackoffs = []time.Duration{0, 0}
-	t.Cleanup(func() { BusyRetryBackoffs = old })
-
-	_, _, pool, state := faultSQLite(t)
+	pool, state := faultWriter(t)
 	state.err = errors.New("database is locked")
 	state.arm("exec", 2)
 	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0, 0}
 
 	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
 	require.NoError(t, err)
@@ -211,15 +282,12 @@ func TestRetryConnPoolExecKeepsConnectionOnLock(t *testing.T) {
 // identify its physical connection, so closing an idle one could drop a
 // healthy peer.
 func TestRetryConnPoolExecDoesNotDiscardPoisonFromAWiderPool(t *testing.T) {
-	old := BusyRetryBackoffs
-	BusyRetryBackoffs = []time.Duration{0}
-	t.Cleanup(func() { BusyRetryBackoffs = old })
-
 	_, _, pool, state := faultSQLite(t)
 	pool.SetMaxOpenConns(2)
 	state.err = errors.New("cannot start a transaction within a transaction")
 	state.arm("exec", 1)
 	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0, 0}
 
 	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
 	require.NoError(t, err)

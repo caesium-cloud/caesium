@@ -87,7 +87,7 @@ func TestInstallReadWriteSplitRoutesFreshGORMOperations(t *testing.T) {
 
 	// This is the exact post-open installer used by the native backend, called
 	// once on a fresh gorm.Open handle without preinstalling a wrapper.
-	require.NoError(t, installReadWriteSplit(gdb, reader, 3, 2))
+	installReadWriteSplit(gdb, writer, reader, 3, 2)
 	var sentinel string
 	require.NoError(t, gdb.WithContext(t.Context()).Raw("SELECT name FROM records WHERE id = 1").Scan(&sentinel).Error)
 	require.Equal(t, "reader", sentinel, "GORM must use the freshly installed statement pool")
