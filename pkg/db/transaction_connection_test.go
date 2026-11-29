@@ -24,14 +24,17 @@ var transactionDriverSequence atomic.Uint64
 // non-ErrBadConn error without ending SQLite's transaction reproduces dqlite's
 // rejected COMMIT/ROLLBACK; injecting above sql.Tx would miss its pool release.
 type transactionFaultState struct {
-	mu          sync.Mutex
-	nextID      int64
-	fail        string
-	failures    int
-	err         error
-	afterCommit bool
-	calls       map[string]int
-	closed      map[int64]bool
+	mu                   sync.Mutex
+	nextID               int64
+	fail                 string
+	failures             int
+	err                  error
+	afterCommit          bool
+	beforeStatementError func()
+	calls                map[string]int
+	closed               map[int64]bool
+	execConns            []int64
+	queryConns           []int64
 }
 
 func (s *transactionFaultState) attempt(operation string) error {
@@ -63,7 +66,46 @@ func (s *transactionFaultState) wasClosed(id int64) bool {
 	return s.closed[id]
 }
 
+func (s *transactionFaultState) record(kind string, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch kind {
+	case "exec":
+		s.execConns = append(s.execConns, id)
+	case "query":
+		s.queryConns = append(s.queryConns, id)
+	}
+}
+
+func (s *transactionFaultState) conns(kind string) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var src []int64
+	switch kind {
+	case "exec":
+		src = s.execConns
+	case "query":
+		src = s.queryConns
+	}
+	out := make([]int64, len(src))
+	copy(out, src)
+	return out
+}
+
+type faultWriterConnector struct {
+	drv driver.Driver
+	dsn string
+}
+
+func (c faultWriterConnector) Connect(context.Context) (driver.Conn, error) { return c.drv.Open(c.dsn) }
+
+func (c faultWriterConnector) Driver() driver.Driver { return c.drv }
+
 type transactionFaultDriver struct{ state *transactionFaultState }
+
+func (d transactionFaultDriver) OpenConnector(name string) (driver.Connector, error) {
+	return faultWriterConnector{d, name}, nil
+}
 
 func (d transactionFaultDriver) Open(name string) (driver.Conn, error) {
 	raw, err := (&sqlite3.SQLiteDriver{}).Open(name)
@@ -100,10 +142,25 @@ func (c *transactionFaultConn) BeginTx(ctx context.Context, opts driver.TxOption
 }
 
 func (c *transactionFaultConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	c.state.record("exec", c.id)
 	if err := c.state.attempt("exec"); err != nil {
+		if c.state.beforeStatementError != nil {
+			c.state.beforeStatementError()
+		}
 		return nil, err
 	}
 	return c.SQLiteConn.ExecContext(ctx, query, args)
+}
+
+func (c *transactionFaultConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.state.record("query", c.id)
+	if err := c.state.attempt("query"); err != nil {
+		if c.state.beforeStatementError != nil {
+			c.state.beforeStatementError()
+		}
+		return nil, err
+	}
+	return c.SQLiteConn.QueryContext(ctx, query, args)
 }
 
 func (c *transactionFaultConn) Close() error {

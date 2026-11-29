@@ -28,7 +28,8 @@ import (
 //     `checkpoint in progress` itself failed) and left the connection with a
 //     still-active SQLite transaction handle. The next caller's BEGIN on that
 //     connection then fails. With multiple pooled connections, retries are
-//     likely to draw a clean one.
+//     likely to draw a clean one. The dqlite write pool has one connection,
+//     so pkg/db discards it before the next attempt instead (#600).
 func IsContentionError(err error) bool {
 	if err == nil {
 		return false
@@ -48,7 +49,7 @@ func IsContentionError(err error) bool {
 // IsConnPoolPoisonedError matches the narrow case where a pooled connection has
 // been left with a stale active transaction. Distinct from IsContentionError,
 // which also covers transient busy/locked errors that don't require active
-// recovery (an explicit ROLLBACK on the pool to clear the leftover BEGIN).
+// recovery (discarding the affected physical connection).
 func IsConnPoolPoisonedError(err error) bool {
 	for ; err != nil; err = errors.Unwrap(err) {
 		if strings.Contains(strings.ToLower(err.Error()), "cannot start a transaction within a transaction") {
