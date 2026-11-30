@@ -24,6 +24,7 @@ func TestIsContentionError(t *testing.T) {
 		{"checkpoint in progress", errors.New("checkpoint in progress"), true},
 		{"sqlite_busy text", errors.New("SQLITE_BUSY: database is locked"), true},
 		{"transaction within a transaction", errors.New("cannot start a transaction within a transaction"), true},
+		{"nonempty statement tail", errors.New("nonempty statement tail"), true},
 		{"wrapped checkpoint", fmt.Errorf("exec failed: %w", errors.New("checkpoint in progress")), true},
 		{"sqlite3 busy code", sqlite3.Error{Code: sqlite3.ErrBusy}, true},
 		{"sqlite3 locked code", sqlite3.Error{Code: sqlite3.ErrLocked}, true},
@@ -44,7 +45,9 @@ func TestIsConnPoolPoisonedError(t *testing.T) {
 	}{
 		{"nil", nil, false},
 		{"locked is not poisoned", errors.New("database is locked"), false},
+		{"checkpoint is not poisoned", errors.New("checkpoint in progress"), false},
 		{"direct", errors.New("cannot start a transaction within a transaction"), true},
+		{"statement tail", errors.New("query: nonempty statement tail"), true},
 		{"wrapped", fmt.Errorf("begin: %w", errors.New("cannot start a transaction within a transaction")), true},
 		{"case-insensitive", errors.New("CANNOT start a Transaction WITHIN a transaction"), true},
 	}
