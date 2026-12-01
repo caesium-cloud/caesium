@@ -50,6 +50,7 @@ func TestIsLockContention(t *testing.T) {
 		{"sqlite busy text", errors.New("SQLITE_BUSY: x"), true},
 		{"sqlite locked text", errors.New("SQLITE_LOCKED: x"), true},
 		{"poisoned", errors.New("cannot start a transaction within a transaction"), true},
+		{"statement tail", errors.New("nonempty statement tail"), true},
 		{"serialization is not lock contention", sqlStateError{"40001"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

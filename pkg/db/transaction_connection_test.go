@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,10 +32,12 @@ type transactionFaultState struct {
 	err                  error
 	afterCommit          bool
 	beforeStatementError func()
+	onRecoveryRollback   func(context.Context) error
 	calls                map[string]int
 	closed               map[int64]bool
 	execConns            []int64
 	queryConns           []int64
+	rollbackConns        []int64
 }
 
 func (s *transactionFaultState) attempt(operation string) error {
@@ -76,6 +79,19 @@ func (s *transactionFaultState) record(kind string, id int64) {
 		s.queryConns = append(s.queryConns, id)
 	}
 }
+
+func (s *transactionFaultState) rollbacks() []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]int64, len(s.rollbackConns))
+	copy(out, s.rollbackConns)
+	return out
+}
+
+type nopDriverResult struct{}
+
+func (nopDriverResult) LastInsertId() (int64, error) { return 0, nil }
+func (nopDriverResult) RowsAffected() (int64, error) { return 0, nil }
 
 func (s *transactionFaultState) conns(kind string) []int64 {
 	s.mu.Lock()
@@ -142,6 +158,18 @@ func (c *transactionFaultConn) BeginTx(ctx context.Context, opts driver.TxOption
 }
 
 func (c *transactionFaultConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	// The writer wrapper's recovery ROLLBACK must be visible to tests and
+	// must not consume the scripted statement-failure budget.
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "ROLLBACK") {
+		c.state.mu.Lock()
+		c.state.calls["rollback"]++
+		c.state.rollbackConns = append(c.state.rollbackConns, c.id)
+		c.state.mu.Unlock()
+		if c.state.onRecoveryRollback != nil {
+			return nil, c.state.onRecoveryRollback(ctx)
+		}
+		return nopDriverResult{}, nil
+	}
 	c.state.record("exec", c.id)
 	if err := c.state.attempt("exec"); err != nil {
 		if c.state.beforeStatementError != nil {

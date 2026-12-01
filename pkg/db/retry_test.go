@@ -275,6 +275,140 @@ func TestRetryConnPoolExecKeepsConnectionOnLock(t *testing.T) {
 	require.Len(t, ids, 3)
 	require.Equal(t, []int64{ids[0], ids[0], ids[0]}, ids)
 	require.False(t, state.wasClosed(ids[0]))
+	require.Empty(t, state.rollbacks(), "a short lock streak must not roll the writer back")
+}
+
+// TestPoisonedWriterRollsBackBeforeReopen proves the session that hit a stale
+// transaction is rolled back on itself, then closed, so the leader drops the
+// write lock before the retry opens a replacement (#600).
+func TestPoisonedWriterRollsBackBeforeReopen(t *testing.T) {
+	pool, state := faultWriter(t)
+	state.err = errors.New("cannot start a transaction within a transaction")
+	state.arm("exec", 1)
+	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0}
+
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Len(t, ids, 2)
+	require.NotEqual(t, ids[0], ids[1])
+	require.Equal(t, []int64{ids[0]}, state.rollbacks())
+	require.True(t, state.wasClosed(ids[0]))
+	require.False(t, state.wasClosed(ids[1]))
+}
+
+func TestRollbackTimeoutRetiresPoisonedWriter(t *testing.T) {
+	pool, state := faultWriter(t)
+	state.err = errors.New("cannot start a transaction within a transaction")
+	state.arm("exec", 1)
+	state.onRecoveryRollback = func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		require.LessOrEqual(t, time.Until(deadline), time.Second)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0}
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Len(t, ids, 2)
+	require.Equal(t, []int64{ids[0]}, state.rollbacks())
+	require.True(t, state.wasClosed(ids[0]))
+	require.NotEqual(t, ids[0], ids[1])
+}
+
+// TestStatementTailResetsWriter proves a gateway "nonempty statement tail"
+// is the same class of dead session as a nested transaction. Leaving it in
+// the single-connection write pool wedges every later caller.
+func TestStatementTailResetsWriter(t *testing.T) {
+	pool, state := faultWriter(t)
+	state.err = errors.New("nonempty statement tail")
+	state.arm("query", 1)
+	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0}
+
+	rows, err := rp.QueryContext(context.Background(), "SELECT 1")
+	require.NoError(t, err)
+	require.NoError(t, rows.Close())
+	ids := state.conns("query")
+	require.Len(t, ids, 2)
+	require.NotEqual(t, ids[0], ids[1])
+	require.Equal(t, []int64{ids[0]}, state.rollbacks())
+	require.True(t, state.wasClosed(ids[0]))
+	require.False(t, state.wasClosed(ids[1]))
+}
+
+// TestWriterBeginRollsBackPoison proves BEGIN on the write connection, which
+// does not go through ExecContext, still rolls that session back and reopens.
+func TestWriterBeginRollsBackPoison(t *testing.T) {
+	pool, state := faultWriter(t)
+	state.err = errors.New("cannot start a transaction within a transaction")
+	state.arm("begin", 1)
+	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0}
+
+	tx, err := rp.BeginTx(context.Background(), nil)
+	require.NoError(t, err)
+	require.NoError(t, tx.(gorm.Tx).Rollback())
+	require.Equal(t, []int64{1}, state.rollbacks())
+	require.True(t, state.wasClosed(1))
+	require.False(t, state.wasClosed(2))
+}
+
+// TestSustainedLockResetsWriter proves a lock streak that outlasts the bound
+// resets the writer. The W8 stall was 65s of immediate lock errors on one
+// session; ordinary retries under the bound keep the connection.
+func TestSustainedLockResetsWriter(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	writerNow = func() time.Time { return now }
+	t.Cleanup(func() { writerNow = time.Now })
+
+	pool, state := faultWriter(t)
+	state.err = errors.New("database is locked")
+	state.arm("exec", 2)
+	var fails int
+	state.beforeStatementError = func() {
+		fails++
+		if fails >= 2 {
+			now = now.Add(writerStallBound)
+		}
+	}
+	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0, 0}
+
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Equal(t, []int64{ids[0], ids[0], ids[2]}, ids)
+	require.NotEqual(t, ids[0], ids[2])
+	require.Equal(t, []int64{ids[0]}, state.rollbacks())
+	require.True(t, state.wasClosed(ids[0]))
+	require.False(t, state.wasClosed(ids[2]))
+}
+
+// TestCheckpointStreakKeepsWriter proves a checkpoint is not the lock wedge.
+// Jumping the clock across the lock bound must not discard the connection.
+func TestCheckpointStreakKeepsWriter(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	writerNow = func() time.Time { return now }
+	t.Cleanup(func() { writerNow = time.Now })
+
+	pool, state := faultWriter(t)
+	state.err = errors.New("checkpoint in progress")
+	state.arm("exec", 2)
+	state.beforeStatementError = func() { now = now.Add(writerStallBound) }
+	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0, 0}
+
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS poison_probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Equal(t, []int64{ids[0], ids[0], ids[0]}, ids)
+	require.Empty(t, state.rollbacks())
+	require.False(t, state.wasClosed(ids[0]))
 }
 
 // TestRetryConnPoolExecDoesNotDiscardPoisonFromAWiderPool proves a pool that

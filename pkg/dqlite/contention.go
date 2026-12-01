@@ -23,13 +23,15 @@ import (
 //     surfaces a WAL checkpoint in progress as a discrete "checkpoint in
 //     progress" error rather than SQLITE_BUSY, so it must be matched by string.
 //   - Connection-state poisoning (`cannot start a transaction within a
-//     transaction`): a previous transaction on the same pooled connection
-//     failed mid-flight (typically because the implicit ROLLBACK after a
-//     `checkpoint in progress` itself failed) and left the connection with a
-//     still-active SQLite transaction handle. The next caller's BEGIN on that
+//     transaction`, `nonempty statement tail`): a previous transaction on the
+//     same pooled connection failed mid-flight (typically because the implicit
+//     ROLLBACK after a `checkpoint in progress` itself failed) and left the
+//     connection with a still-active SQLite transaction handle, or the gateway
+//     masked a failed request as a statement tail. The next call on that
 //     connection then fails. With multiple pooled connections, retries are
 //     likely to draw a clean one. The dqlite write pool has one connection,
-//     so pkg/db discards it before the next attempt instead (#600).
+//     so pkg/db rolls that session back and discards it before the next
+//     attempt (#600).
 func IsContentionError(err error) bool {
 	if err == nil {
 		return false
@@ -46,13 +48,17 @@ func IsContentionError(err error) bool {
 	return dbretry.IsLockContention(err)
 }
 
-// IsConnPoolPoisonedError matches the narrow case where a pooled connection has
-// been left with a stale active transaction. Distinct from IsContentionError,
-// which also covers transient busy/locked errors that don't require active
-// recovery (discarding the affected physical connection).
+// IsConnPoolPoisonedError matches a pooled connection that must be rolled
+// back and closed. A stale transaction and a nonempty statement tail both
+// leave that session unusable. Distinct from IsContentionError, which also
+// covers transient busy/locked errors. Those keep the connection unless the
+// single writer has been failing that way long enough for pkg/db to reset
+// the session (#600).
 func IsConnPoolPoisonedError(err error) bool {
 	for ; err != nil; err = errors.Unwrap(err) {
-		if strings.Contains(strings.ToLower(err.Error()), "cannot start a transaction within a transaction") {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "cannot start a transaction within a transaction") ||
+			strings.Contains(msg, "nonempty statement tail") {
 			return true
 		}
 	}
