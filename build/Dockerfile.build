@@ -64,5 +64,10 @@ FROM builder AS builder-full
 COPY ui/package.json ui/package-lock.json ./ui/
 RUN npm ci --prefix ./ui && rm -rf ./ui/node_modules
 # docker-cli: integration tests that drive `caesium reproduce --shell` shell out to docker.
+# GitHub release downloads intermittently answer HTTP 618 (jwt:expired). The
+# installer starts each attempt from the release page; curl --retry would
+# repeat the expired signed URL. See scripts/install-golangci-lint.sh.
+COPY scripts/install-golangci-lint.sh /tmp/install-golangci-lint.sh
 RUN apk add --no-cache curl docker-cli && \
-    curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.13.2
+    sh /tmp/install-golangci-lint.sh v2.13.2 "$(go env GOPATH)/bin" && \
+    rm -f /tmp/install-golangci-lint.sh
