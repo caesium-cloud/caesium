@@ -5,6 +5,7 @@ package robustness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -172,7 +173,11 @@ func runOwnerCrash(t *testing.T, kube *kubernetes.Clientset, httpAPI *cluster.HT
 		t.Fatalf("cordon %s: %v", owner.Node, err)
 	}
 	t.Logf("cordon ack: %s", cordonAck.Evidence)
+	restartAcknowledged := false
 	t.Cleanup(func() {
+		if restartAcknowledged {
+			return
+		}
 		restartCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if _, err := cluster.RequestHost(restartCtx, kube, env.Namespace, cluster.HostRequest{
@@ -300,29 +305,39 @@ func runOwnerCrash(t *testing.T, kube *kubernetes.Clientset, httpAPI *cluster.HT
 
 	var final cluster.Run
 	var recovered cluster.Lease
+	var leaseReads recoveryReads[cluster.Lease]
+	var runStatusReads recoveryReads[string]
 	if err := cluster.Poll(recoverCtx, time.Second, func() (bool, error) {
 		got, err := httpAPI.QueryLease(recoverCtx, leaseBase, run.ID)
-		if err != nil {
+		leaseReads.observe(got, err)
+		if err != nil || got.Generation <= lease.Generation {
 			return false, nil
 		}
-		if got.Generation <= lease.Generation {
-			return false, nil
-		}
-		if got.OwnerNode == owner.NodeAddress {
+		newOwner, ok := topo.ByNodeAddress(got.OwnerNode)
+		if !ok || newOwner.Name == owner.Name {
 			return false, nil
 		}
 		recovered = got
 		detail, err := httpAPI.GetRun(recoverCtx, leaseBase, job.ID, run.ID)
-		if err != nil {
-			return false, nil
-		}
-		if !strings.EqualFold(detail.Status, "succeeded") {
+		runStatusReads.observe(detail.Status, err)
+		if err != nil || !strings.EqualFold(detail.Status, "succeeded") {
 			return false, nil
 		}
 		final = detail
 		return true, nil
 	}); err != nil {
-		t.Fatalf("DT-RECOVER-01 takeover/completion while kubelet stopped: %v lease=%+v events=%s", err, recovered, eventsJSON(sink))
+		t.Logf("DT-RECOVER-01 watchdog run=%s observer=%s (%s) initial_lease=%+v lease_reads=%s run_status_reads=%s",
+			run.ID, survivors[0].Name, leaseBase, lease, leaseReads, runStatusReads)
+		// Capture both survivors before cleanup restarts the killed member.
+		// A final public status can still be informative if every lease read failed.
+		probe := httpAPI.WithTimeout(3 * time.Second)
+		for _, member := range survivors {
+			got, leaseErr := probe.QueryLease(ctx, member.HTTPBase(), run.ID)
+			detail, runErr := probe.GetRun(ctx, member.HTTPBase(), job.ID, run.ID)
+			t.Logf("post-watchdog survivor=%s (%s) run=%s lease=%+v lease_err=%v public_run=%q status=%q run_err=%v",
+				member.Name, member.HTTPBase(), run.ID, got, leaseErr, detail.ID, detail.Status, runErr)
+		}
+		t.Fatalf("DT-RECOVER-01 takeover/completion while kubelet stopped: %v events=%s", err, eventsJSON(sink))
 	}
 	measured := time.Since(recoveryStart)
 	t.Logf("DT-RECOVER-01 watchdog_s=120 measured_s=%.3f generation %d -> %d owner %s -> %s",
@@ -386,35 +401,42 @@ func runOwnerCrash(t *testing.T, kube *kubernetes.Clientset, httpAPI *cluster.HT
 	if err != nil {
 		t.Fatalf("restart/rejoin: %v", err)
 	}
+	restartAcknowledged = true
 	t.Logf("restart ack: %s", restartAck.Evidence)
 
 	rejoinCtx, rejoinCancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer rejoinCancel()
+	var rejoinedContainerID string
 	if err := cluster.Poll(rejoinCtx, time.Second, func() (bool, error) {
-		back, err := cluster.RefreshMember(rejoinCtx, kube, env.Namespace, owner.Name)
-		if err != nil {
-			return false, nil
-		}
-		if back.UID != owner.UID {
-			return false, fmt.Errorf("pod UID changed on rejoin: %s -> %s", owner.UID, back.UID)
-		}
-		if back.VolumeName != "" && owner.VolumeName != "" && back.VolumeName != owner.VolumeName {
-			return false, fmt.Errorf("PVC volume changed: %s -> %s", owner.VolumeName, back.VolumeName)
-		}
-		if back.IP != "" && owner.IP != "" && back.IP != owner.IP {
-			return false, fmt.Errorf("pod IP changed: %s -> %s (sandbox not retained)", owner.IP, back.IP)
-		}
-		if !cluster.PodReady(&back.Pod) {
-			return false, nil
-		}
 		topoNow, err := cluster.RequireReadyTopology(rejoinCtx, kube, env.Namespace, env.CandidateDigest)
 		if err != nil {
 			return false, nil
 		}
+		back, ok := topoNow.ByName(owner.Name)
+		if !ok {
+			return false, fmt.Errorf("owner pod %s missing from ready topology", owner.Name)
+		}
+		if back.UID != owner.UID {
+			return false, fmt.Errorf("pod UID changed on rejoin: %s -> %s", owner.UID, back.UID)
+		}
+		if back.VolumeName != owner.VolumeName {
+			return false, fmt.Errorf("PVC volume changed: %s -> %s", owner.VolumeName, back.VolumeName)
+		}
+		if back.IP != owner.IP {
+			return false, fmt.Errorf("pod IP changed: %s -> %s (sandbox not retained)", owner.IP, back.IP)
+		}
+		// Ready can still describe the killed container until kubelet publishes a new status.
+		if back.ContainerID == liveOwner.ContainerID {
+			return false, nil
+		}
 		_, err = cluster.DiscoverMembership(rejoinCtx, dqliteAddresses(topoNow))
-		return err == nil, nil
+		if err != nil {
+			return false, nil
+		}
+		rejoinedContainerID = back.ContainerID
+		return true, nil
 	}); err != nil {
-		t.Fatalf("old member failed to restart/rejoin with retained volume/address: %v", err)
+		t.Fatalf("member %s failed to rejoin in a new container after killing %s: %v", owner.Name, liveOwner.ContainerID, err)
 	}
 
 	if err := cluster.WriteRecords(ctx, kube, env.Namespace, name, map[string]any{
@@ -433,9 +455,40 @@ func runOwnerCrash(t *testing.T, kube *kubernetes.Clientset, httpAPI *cluster.HT
 		"successor_complete": len(succDone),
 		"public_status":      final.Status,
 		"kill_evidence":      killAck.Evidence,
+		"killed_container":   liveOwner.ContainerID,
+		"rejoined_container": rejoinedContainerID,
 	}); err != nil {
 		t.Fatalf("inconclusive: persist %s records: %v", name, err)
 	}
+}
+
+// Keep the last successful read and the last actionable error independently.
+// A final request cancelled by the watchdog must not erase a prior SQL or HTTP failure.
+type recoveryReads[T any] struct {
+	successes int
+	failures  int
+	lastValue T
+	lastError error
+}
+
+func (r *recoveryReads[T]) observe(value T, err error) {
+	if err == nil {
+		r.successes++
+		r.lastValue = value
+		return
+	}
+	r.failures++
+	if r.lastError == nil || (!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)) {
+		r.lastError = err
+	}
+}
+
+func (r recoveryReads[T]) String() string {
+	value := "unobserved"
+	if r.successes > 0 {
+		value = fmt.Sprintf("%+v", r.lastValue)
+	}
+	return fmt.Sprintf("{ok=%d errors=%d last_value=%s last_error=%v}", r.successes, r.failures, value, r.lastError)
 }
 
 func correlateSink(t *testing.T, run cluster.Run, nameByTaskID map[string]string, events []recorder.Event, step string) {
@@ -512,4 +565,23 @@ func truncate(b []byte, n int) string {
 		return s
 	}
 	return s[:n] + "..."
+}
+
+func TestOwnerCrashRecoveryReadHistory(t *testing.T) {
+	var reads recoveryReads[string]
+	for _, tc := range []struct {
+		value string
+		err   error
+		want  string
+	}{
+		{"", errors.New("lease query status 500"), "{ok=0 errors=1 last_value=unobserved last_error=lease query status 500}"},
+		{"old-owner", nil, "{ok=1 errors=1 last_value=old-owner last_error=lease query status 500}"},
+		{"survivor", nil, "{ok=2 errors=1 last_value=survivor last_error=lease query status 500}"},
+		{"", fmt.Errorf("watchdog: %w", context.DeadlineExceeded), "{ok=2 errors=2 last_value=survivor last_error=lease query status 500}"},
+	} {
+		reads.observe(tc.value, tc.err)
+		if got := reads.String(); got != tc.want {
+			t.Errorf("after observe(%q, %v): got %s, want %s", tc.value, tc.err, got, tc.want)
+		}
+	}
 }
