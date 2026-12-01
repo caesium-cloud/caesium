@@ -1553,6 +1553,14 @@ jobs:
           fi
       - name: Helm test
         run: helm test caesium --timeout 90s
+      - name: Provision RWX storage class and PVC for unit-pipeline
+        run: |
+          set -euo pipefail
+          kubectl apply -f test/testdata/k8s/rwx-storage-kind.yaml
+          kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/caesium-integration-unit-pipeline-rwx --timeout=60s
+          access_modes="$(kubectl get pvc caesium-integration-unit-pipeline-rwx -o jsonpath='{.status.accessModes[*]}')"
+          echo "RWX PVC accessModes: ${access_modes}"
+          [[ " ${access_modes} " == *" ReadWriteMany "* ]]
       - name: Pre-load job images into kind
         run: |
           set -euo pipefail
@@ -1595,17 +1603,24 @@ jobs:
       - name: Full integration suite (Kubernetes, shard ${{ matrix.shard }}/3)
         run: |
           set -euo pipefail
+          mkdir -p .tmp
+          k8s_log=".tmp/helm-integration-shard-${{ matrix.shard }}.log"
           docker run --rm \
             -v "$(pwd)":/bld/caesium \
             -e CAESIUM_TEST_SHARD_INDEX=${{ matrix.shard }} \
             -e CAESIUM_TEST_SHARD_COUNT=3 \
             -e CAESIUM_TEST_ENGINE=kubernetes \
+            -e CAESIUM_K8S_RWX_ENABLED=true \
             -e CAESIUM_RESOURCE_STRESS_IMAGE=caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 \
             -e CAESIUM_CLI_PATH=/bld/caesium/.tmp/caesium-cli/caesium \
             --network=host \
             -w /bld/caesium \
             caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
-            sh scripts/integration-test.sh
+            sh scripts/integration-test.sh | tee "$k8s_log"
+          if grep -Eq '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit([[:space:]]|$)' "$k8s_log"; then
+            echo "Helm shard ${{ matrix.shard }} skipped TestGenericUnitPipelineCachesPerUnit despite RWX PVC provisioning" >&2
+            exit 1
+          fi
       # identity-and-access C3: a second release (`c3`, namespace caesium-c3)
       # serving a policy that maps `kubeteam` to caesium-mapped, with the
       # chart's per-namespace RBAC; TestKubernetesMappedNamespace proves
@@ -2526,8 +2541,8 @@ jobs:
       performance-runs: ${{ inputs.performance-runs || '[1]' }}
 
   podman-integration-test:
-    needs: [changes, images]
-    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ci == 'true'
+    needs: [changes, images, reagents]
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.reagents == 'true' || needs.changes.outputs.ci == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -2542,6 +2557,9 @@ jobs:
       - uses: ./.github/actions/load-docker-images
         with:
           name: integration-runner-amd64
+      - uses: ./.github/actions/load-docker-images
+        with:
+          name: reagents-amd64
       # Ubuntu 24.04's conmon 2.1.10 loses cgroup-v2 OOM notifications.
       # Keep the distro Podman API, but use the fixed upstream monitor.
       - name: Install conmon with cgroup-v2 OOM fixes
@@ -2561,19 +2579,24 @@ jobs:
         run: |
           systemctl --user enable --now podman.socket
           podman info
-      - name: Load exact stress fixture and pre-pull job images via Podman
+      - name: Load exact stress fixture, reagents, and pre-pull job images via Podman
         run: |
           set -euo pipefail
           docker save caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 | podman load
           podman image inspect caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 >/dev/null
+          for role in git-source tf-discover tf-warm tf-runner; do
+            docker save "caesiumcloud/${role}:${{ env.IMAGE_TAG }}-amd64" | podman load
+            podman image inspect "caesiumcloud/${role}:${{ env.IMAGE_TAG }}-amd64" >/dev/null
+          done
           podman pull alpine:3.23
       - name: Verify real OOM evidence through Podman
         run: bash build/stress/smoke.sh podman caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64
       - name: Start Caesium with Podman engine
         # This lane starts its OWN server rather than going through
-        # `just integration-up`, so it silently drifts red whenever a feature
-        # adds env there and not here. Keep this block a superset of
-        # `integration-up`'s `-e` flags (justfile) plus the podman-only ones.
+        # `just integration-up-podman`, so it silently drifts red whenever a
+        # feature adds env there and not here. Keep this block a superset of
+        # `integration-up`'s `-e` flags (justfile, minus CAESIUM_AUTH_POLICY_FILE
+        # for B1 compatibility) plus the podman and infra-lane vars.
         run: |
           PODMAN_SOCK="/run/user/$(id -u)/podman/podman.sock"
           docker run -d --name caesium-server-podman \
@@ -2602,8 +2625,11 @@ jobs:
             -e CAESIUM_CACHE_ENABLED=true \
             -e CAESIUM_REGISTRY_AUTH=127.0.0.1=secret://env/CAESIUM_IT_REGISTRY_CREDS \
             -e CAESIUM_IT_REGISTRY_CREDS=ci-user:ci-pass \
+            -e MARKETING_IT_TOKEN=it-marketing-token \
             -e CAESIUM_DATABASE_SHARDS=4 \
             -e CAESIUM_FANOUT_MAX_PARTITIONS=8 \
+            -e CAESIUM_CANCEL_RECONCILE_INTERVAL=2s \
+            -e CAESIUM_INFRA_FAKE_DEPLOY_KEY=caesium-infra-lane-canary-not-a-real-key \
             --user 0:0 \
             caesiumcloud/caesium:${{ env.IMAGE_TAG }}-amd64 start
       - name: Extract caesium CLI
@@ -2616,6 +2642,8 @@ jobs:
       - name: Full integration suite (Podman, shard ${{ matrix.shard }}/3)
         run: |
           set -euo pipefail
+          mkdir -p .tmp
+          podman_log=".tmp/podman-integration-shard-${{ matrix.shard }}.log"
           docker run --rm \
             -v "$(pwd)":/bld/caesium \
             -e CAESIUM_TEST_SHARD_INDEX=${{ matrix.shard }} \
@@ -2625,10 +2653,19 @@ jobs:
             -v "/run/user/$(id -u)/podman/podman.sock:/run/podman/podman.sock" \
             -e CAESIUM_PODMAN_URI=unix:///run/podman/podman.sock \
             -e CAESIUM_CLI_PATH=/bld/caesium/.tmp/caesium-cli/caesium \
+            -e CAESIUM_INFRA_LANE=true \
+            -e CAESIUM_REAGENT_IMAGE_TAG=${{ env.IMAGE_TAG }}-amd64 \
+            -e CAESIUM_HOST_PROJECT_ROOT="$(pwd)" \
+            -e CAESIUM_INFRA_DEPLOY_KEY_REF=secret://env/CAESIUM_INFRA_FAKE_DEPLOY_KEY \
+            -e CAESIUM_INFRA_DEPLOY_KEY_CANARY=caesium-infra-lane-canary-not-a-real-key \
             --network=container:caesium-server-podman \
             -w /bld/caesium \
             caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
-            sh scripts/integration-test.sh
+            sh scripts/integration-test.sh | tee "$podman_log"
+          if grep -Eq '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestInfra' "$podman_log"; then
+            echo "Podman shard ${{ matrix.shard }} skipped a TestInfra scenario" >&2
+            exit 1
+          fi
       - name: Dump Caesium logs on failure
         if: failure()
         run: docker logs caesium-server-podman || true

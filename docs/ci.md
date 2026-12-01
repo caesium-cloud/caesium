@@ -408,9 +408,9 @@ publish ← tag only, needs the full matrix and ci-ok
 | `ui-e2e-keycloak` | ubuntu-26.04 | `[ui-test, images]` | 20 | `integration-up-keycloak`, then host Playwright `--project=keycloak` | Keycloak + `caesium-server-keycloak-test` via `integration-up-keycloak` |
 | `connector-fixture-images` | ubuntu-26.04 | `[changes, builder]` | 30 | Bake pinned fixture and retain candidate/image identity | none |
 | `connectors` | ubuntu-26.04 | `[changes]` | 45 | Producer handoff and `integration-test-connectors` (`ci-ok` re-validates `connectors-evidence`) | `integration-up-connectors` and three persistent Helm members on one kind node |
-| `helm-integration-test` | ubuntu-26.04 | `[images, helm-lint]` | 60 | kind + `helm install` + `helm test` + full suite in three shards (no policy file); shard 3 then installs release `c3` with a mapped-namespace policy and runs `TestKubernetesMappedNamespace` (`scripts/kind-mapped-namespace.sh`, identity-and-access C3) | kind pod via the Helm chart; `c3` in `caesium-c3` serves `test/testdata/policy/kubernetes-mapped.yaml` |
+| `helm-integration-test` | ubuntu-26.04 | `[images, helm-lint]` | 60 | kind + `helm install` + `helm test` + static RWX PV/PVC (`test/testdata/k8s/rwx-storage-kind.yaml` for `TestGenericUnitPipelineCachesPerUnit`) + full suite in three shards (no policy file); shard 3 then installs release `c3` with a mapped-namespace policy and runs `TestKubernetesMappedNamespace` (`scripts/kind-mapped-namespace.sh`, identity-and-access C3) | kind pod via the Helm chart; `c3` in `caesium-c3` serves `test/testdata/policy/kubernetes-mapped.yaml` |
 | `helm-pod-replacement-test` | ubuntu-26.04 | `[changes, images, helm-lint]` | 45 | `scripts/helm-pod-replacement.sh` — kind + `helm install` at three replicas with retained PVCs, then replaces every pod and proves it rejoins (issue #493) | three kind pods via the Helm chart |
-| `podman-integration-test` | ubuntu-26.04 | `images` | 45 | inline `docker run` + full suite in three shards | inline `docker run --name caesium-server-podman` |
+| `podman-integration-test` | ubuntu-26.04 | `[images, reagents]` | 45 | inline `docker run` + reagents loaded into Podman + full suite (including `TestInfra*`) in three shards | inline `docker run --name caesium-server-podman` |
 | `early-evidence` | ubuntu-26.04 | `changes`, `images`, `robustness-image`, `helm-lint` | 60 | `integration-test-sql-budget`, `robustness-test`, `check-evidence` (kind + Helm, three persistent replicas) | `integration-up`, then three kind pods via the Helm chart |
 | `ci-config` | ubuntu-26.04 | — | 15 | actionlint + wildcard `scripts/test_*.py` discovery | none |
 | `build-and-integration-test` / `build-and-integration-test-agent-auth` | ubuntu-26.04 | `changes`, `images`, `integration` | 5 | legacy required-context adapters | none |
@@ -2827,8 +2827,9 @@ Lanes that set server env inline and do **not** go through any
   recipes (which exist for local dev and call `build-release`; CI reuses the
   pre-built `product-amd64` artifact instead).
 - `podman-integration-test` — own inline `docker run` in `ci.yml`, mirroring
-  but not calling the `integration-test-podman` justfile recipe. The Go
-  invocation runs the full suite in three shards.
+  but not calling the `integration-up-podman` / `integration-test-podman`
+  justfile recipes. Both load the four reagent images into Podman and enable
+  `CAESIUM_INFRA_LANE=true`; the CI job runs the full suite in three shards.
 - `helm-integration-test` — server env comes from Helm values
 - `helm-pod-replacement-test` — server env comes from
   `helm/caesium/ci/test-values-replacement.yaml`
@@ -2840,11 +2841,14 @@ Lanes that set server env inline and do **not** go through any
 ### Parity rule and its guardrail
 
 `integration-up-distributed`, `integration-up-owner-memory`,
-`integration-up-infra`, `integration-up-agent` and `integration-up-keycloak`
+`integration-up-infra`, `integration-up-agent`, `integration-up-keycloak`,
+`integration-up-connectors`, and `integration-up-podman`
 (justfile) must each set
 every `CAESIUM_*` feature-gate env var that `integration-up` sets, plus
 whatever lane-specific vars that lane legitimately needs (distributed
-topology, auth, agent remediation, etc.). Each of these recipes starts its
+topology, auth, agent remediation, podman URI, etc.; `integration-up-podman`
+allowlists `CAESIUM_AUTH_POLICY_FILE` to preserve policy-free B1 namespace
+compatibility). Each of these recipes starts its
 own server rather than inheriting from `integration-up`, so a feature that
 only adds env to `integration-up` silently stops being exercised on the
 others unless the same env is copied over by hand, in the same PR.

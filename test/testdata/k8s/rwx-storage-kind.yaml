@@ -1,0 +1,43 @@
+# Hermetic RWX storage class and static PV/PVC for single-node kind CI clusters.
+#
+# kind's default `standard` StorageClass (rancher.io/local-path) only supports
+# ReadWriteOnce. This manifest provides a zero-external-image ReadWriteMany
+# StorageClass backed by a static hostPath PersistentVolume on the single kind
+# node, allowing multi-pod artifact handoff tests such as
+# TestGenericUnitPipelineCachesPerUnit to run on the Kubernetes lane without
+# pulling an external NFS server or CSI driver.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: caesium-rwx
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: Immediate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: caesium-integration-unit-pipeline-rwx
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: caesium-rwx
+  hostPath:
+    path: /tmp/caesium-rwx/unit-pipeline
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: caesium-integration-unit-pipeline-rwx
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: caesium-rwx
+  resources:
+    requests:
+      storage: 1Gi
+  volumeName: caesium-integration-unit-pipeline-rwx

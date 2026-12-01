@@ -3854,7 +3854,7 @@ class ResourceHarnessTests(unittest.TestCase):
         for recipe in (
             "integration-test", "integration-test-distributed", "integration-test-owner-memory",
             "integration-test-agent", "integration-test-infra", "integration-test-podman",
-            "ui-e2e", "ui-e2e-auth",
+            "integration-test-infra-podman", "ui-e2e", "ui-e2e-auth",
         ):
             with self.subTest(recipe=recipe):
                 result = subprocess.run(
@@ -3871,6 +3871,8 @@ class ResourceHarnessTests(unittest.TestCase):
                     "integration-test-owner-memory": "integration-up-owner-memory",
                     "integration-test-agent": "integration-up-agent",
                     "integration-test-infra": "integration-up-infra",
+                    "integration-test-podman": "integration-up-podman",
+                    "integration-test-infra-podman": "integration-up-podman",
                 }.get(recipe)
                 if server:
                     self.assertIn(f"just tag=harness-evidence {server}", commands)
@@ -3885,7 +3887,7 @@ class ResourceHarnessTests(unittest.TestCase):
                 if recipe.startswith("integration-test"):
                     self.assertIn("-e CAESIUM_RESOURCE_STRESS_IMAGE=caesiumcloud/resource-stress:harness-evidence", commands)
                     self.assertIn("build/Dockerfile.stress", commands)
-                if recipe in ("integration-test-distributed", "integration-test-owner-memory", "integration-test-agent", "integration-test-infra"):
+                if recipe in ("integration-test-distributed", "integration-test-owner-memory", "integration-test-agent", "integration-test-infra", "integration-test-infra-podman"):
                     selectors = re.findall(r'-test\.run\s+\\?"(.*?)\\?"', commands)
                     self.assertEqual(len(selectors), 1, commands)
                     suite_filter, scenario_filter = selectors[0].split("/", 1)
@@ -3944,6 +3946,46 @@ class ResourceHarnessTests(unittest.TestCase):
         smoke = "build/stress/smoke.sh podman caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64"
         self.assertIn("bash " + smoke, commands)
         self.assertNotIn("bash -x " + smoke, commands)
+
+    def test_podman_lane_loads_reagents_and_runs_infra_scenarios(self):
+        job = JOBS["podman-integration-test"]
+        self.assertIn("reagents", job["needs"])
+        self.assertIn("needs.changes.outputs.reagents == 'true'", job["if"])
+        steps = job["steps"]
+        loads = [step["with"]["name"] for step in steps if step.get("uses") == "./.github/actions/load-docker-images"]
+        self.assertIn("reagents-amd64", loads)
+        commands = "\n".join(step.get("run", "") for step in steps)
+        for role in ("git-source", "tf-discover", "tf-warm", "tf-runner"):
+            self.assertIn(role, commands)
+        for env_flag in (
+            "-e CAESIUM_INFRA_FAKE_DEPLOY_KEY=caesium-infra-lane-canary-not-a-real-key",
+            "-e CAESIUM_INFRA_LANE=true",
+            "-e CAESIUM_REAGENT_IMAGE_TAG=${{ env.IMAGE_TAG }}-amd64",
+            '-e CAESIUM_HOST_PROJECT_ROOT="$(pwd)"',
+            "-e CAESIUM_INFRA_DEPLOY_KEY_REF=secret://env/CAESIUM_INFRA_FAKE_DEPLOY_KEY",
+            "-e CAESIUM_INFRA_DEPLOY_KEY_CANARY=caesium-infra-lane-canary-not-a-real-key",
+            "-e CAESIUM_CANCEL_RECONCILE_INTERVAL=2s",
+            "-e MARKETING_IT_TOKEN=it-marketing-token",
+        ):
+            self.assertIn(env_flag, commands)
+        self.assertIn("--- SKIP: TestIntegrationTestSuite/TestInfra", commands)
+
+    def test_helm_lane_provisions_hermetic_rwx_pvc_for_unit_pipeline(self):
+        manifest_path = ROOT / "test/testdata/k8s/rwx-storage-kind.yaml"
+        docs = list(yaml.safe_load_all(manifest_path.read_text()))
+        by_kind = {doc["kind"]: doc for doc in docs if doc}
+        self.assertEqual(set(by_kind), {"StorageClass", "PersistentVolume", "PersistentVolumeClaim"})
+        self.assertEqual(by_kind["StorageClass"]["metadata"]["name"], "caesium-rwx")
+        self.assertEqual(by_kind["StorageClass"]["provisioner"], "kubernetes.io/no-provisioner")
+        self.assertIn("ReadWriteMany", by_kind["PersistentVolume"]["spec"]["accessModes"])
+        self.assertEqual(by_kind["PersistentVolumeClaim"]["metadata"]["name"], "caesium-integration-unit-pipeline-rwx")
+        self.assertIn("ReadWriteMany", by_kind["PersistentVolumeClaim"]["spec"]["accessModes"])
+        steps = JOBS["helm-integration-test"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        self.assertIn("kubectl apply -f test/testdata/k8s/rwx-storage-kind.yaml", commands)
+        self.assertIn("pvc/caesium-integration-unit-pipeline-rwx", commands)
+        self.assertIn("-e CAESIUM_K8S_RWX_ENABLED=true", commands)
+        self.assertIn("--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit", commands)
 
     def test_missing_ci_fixture_fails_without_rebuilding(self):
         with tempfile.TemporaryDirectory() as tmp:
