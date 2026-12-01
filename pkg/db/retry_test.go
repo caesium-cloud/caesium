@@ -298,6 +298,28 @@ func TestPoisonedWriterRollsBackBeforeReopen(t *testing.T) {
 	require.False(t, state.wasClosed(ids[1]))
 }
 
+func TestRollbackTimeoutRetiresPoisonedWriter(t *testing.T) {
+	pool, state := faultWriter(t)
+	state.err = errors.New("cannot start a transaction within a transaction")
+	state.arm("exec", 1)
+	state.onRecoveryRollback = func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		require.LessOrEqual(t, time.Until(deadline), time.Second)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	rp := newRetryConnPool(pool)
+	rp.backoffs = []time.Duration{0}
+	_, err := rp.ExecContext(context.Background(), "CREATE TABLE probe (id INTEGER)")
+	require.NoError(t, err)
+	ids := state.conns("exec")
+	require.Len(t, ids, 2)
+	require.Equal(t, []int64{ids[0]}, state.rollbacks())
+	require.True(t, state.wasClosed(ids[0]))
+	require.NotEqual(t, ids[0], ids[1])
+}
+
 // TestStatementTailResetsWriter proves a gateway "nonempty statement tail"
 // is the same class of dead session as a nested transaction. Leaving it in
 // the single-connection write pool wedges every later caller.

@@ -118,7 +118,9 @@ func (c *writerConn) lockStalled(err error) bool {
 // Close still runs when ROLLBACK itself fails: dropping the gateway aborts
 // whatever the explicit rollback could not.
 func (c *writerConn) reset() {
-	_, _ = c.nativeWriterConn.ExecContext(context.Background(), "ROLLBACK", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _ = c.nativeWriterConn.ExecContext(ctx, "ROLLBACK", nil)
 	c.poisoned = true
 	c.lockedSince = time.Time{}
 }

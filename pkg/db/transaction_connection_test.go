@@ -32,6 +32,7 @@ type transactionFaultState struct {
 	err                  error
 	afterCommit          bool
 	beforeStatementError func()
+	onRecoveryRollback   func(context.Context) error
 	calls                map[string]int
 	closed               map[int64]bool
 	execConns            []int64
@@ -164,6 +165,9 @@ func (c *transactionFaultConn) ExecContext(ctx context.Context, query string, ar
 		c.state.calls["rollback"]++
 		c.state.rollbackConns = append(c.state.rollbackConns, c.id)
 		c.state.mu.Unlock()
+		if c.state.onRecoveryRollback != nil {
+			return nil, c.state.onRecoveryRollback(ctx)
+		}
 		return nopDriverResult{}, nil
 	}
 	c.state.record("exec", c.id)

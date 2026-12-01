@@ -53,8 +53,14 @@ func CaptureStderr() error {
 		return err
 	}
 
-	// Replace fd 2 with the write end of our pipe.
-	if err := unix.Dup2(int(w.Fd()), int(os.Stderr.Fd())); err != nil {
+	// The runtime writes to fd 2 before the duplicate crash destination.
+	// A full capture pipe must not block that write while Go is stopped.
+	// Native diagnostics are best effort when the reader falls behind.
+	writeFD := int(w.Fd())
+	if err = unix.SetNonblock(writeFD, true); err == nil {
+		err = unix.Dup2(writeFD, int(os.Stderr.Fd()))
+	}
+	if err != nil {
 		_ = r.Close()
 		_ = w.Close()
 		_ = unix.Close(restoreFd)
