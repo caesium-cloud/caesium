@@ -1,6 +1,6 @@
 # Design: Concurrency Strategies & Priority Queues
 
-> Status: Shipped. Concurrency strategies (`maxRuns` + queue/replace/skip/fail), priority-based scheduling, and resource rate limiting are all implemented (roadmap §1.3 + §1.4). The execution plan — which records **nine as-built corrections** to the design snippets below (the design was *Proposed* and misdescribed the live code: run-vs-task concurrency, where the config persists, the atomic admission gate, the cache-key exclusion, the cancellation primitive, leader-gated dequeuing, the catalog table shapes) — is [`../exec-plans/completed/concurrency-priority-queues.md`](../exec-plans/completed/concurrency-priority-queues.md). Where the prose/SQL/Go snippets below disagree with that plan, the plan (and the merged code) is authoritative.
+> Status: Shipped. Concurrency strategies (`maxRuns` + queue/replace/skip/fail), priority-based scheduling, resource rate limiting, and per-namespace fairness (round-robin across namespaces in the run-queue dequeuer, distributed claimer, and run-owner push dispatch; `quotas.maxConcurrentRuns` / `quotas.maxConcurrentTasks`; and namespace-scoped `rate_limit_tokens`) are all implemented (roadmap §1.3 + §1.4 + §3.1). The execution plan — which records **nine as-built corrections** to the design snippets below (the design was *Proposed* and misdescribed the live code: run-vs-task concurrency, where the config persists, the atomic admission gate, the cache-key exclusion, the cancellation primitive, leader-gated dequeuing, the catalog table shapes) — is [`../exec-plans/completed/concurrency-priority-queues.md`](../exec-plans/completed/concurrency-priority-queues.md). Where the prose/SQL/Go snippets below disagree with that plan, the plan (and the merged code) is authoritative.
 
 ## Problem Statement
 
@@ -232,14 +232,13 @@ func (c *Claimer) claimNext(ctx context.Context) (*models.TaskRun, error) {
 
 Priority is strictly ordering — it does not preempt running tasks. A high-priority task waits for a worker slot to become available; it does not kill a running low-priority task.
 
-### 4. Fairness (Future Extension)
+### 4. Fairness (Shipped)
 
-For multi-tenant clusters (after namespace isolation, Phase 3.1 of the roadmap), add a fairness layer:
+Multi-tenant clusters (with namespaces from Phase 3.1 of the roadmap) enforce per-namespace fairness across run admission, task scheduling, and resource rate limiting:
 
-- **Round-robin across namespaces**: When multiple namespaces have pending tasks, the claimer alternates between them rather than draining one namespace's queue first.
-- **Namespace quotas**: Maximum concurrent tasks per namespace.
-
-This is deferred until namespace isolation is implemented. Documenting it here for architectural awareness — the priority and rate limiting implementations should be designed to accommodate per-namespace scoping later.
+- **Round-robin across namespaces**: The run-queue dequeuer rotates and interleaves promotions across namespaces; the distributed pull claimer rotates namespaces within each priority tier (`priority DESC`, then rotating namespace order, then `created_at ASC`); and the run-owner push dispatch loop interleaves tasks across namespaces within each tick and rotates the starting namespace across ticks.
+- **Namespace quotas**: Access policy files (`internal/auth/policy`) support both `namespaces.<ns>.quotas.maxConcurrentRuns` (enforced atomically at run admission/retry/replay) and `namespaces.<ns>.quotas.maxConcurrentTasks` (enforced in both pull claiming and push dispatch).
+- **Namespace-scoped rate-limit budgets**: `rate_limit_tokens` is keyed by `(namespace, resource, window_key)` so one namespace exhausting a declared resource cannot starve another namespace. See [`../identity-and-access.md`](../identity-and-access.md#run-quotas) for operator details.
 
 ---
 

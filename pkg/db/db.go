@@ -339,6 +339,11 @@ func migrateOnce(router *Router) (err error) {
 	if err = MigrateDatasetStatePartitionIndex(router.Catalog()); err != nil {
 		return err
 	}
+	// rate_limit_tokens is catalog-only. Widen a pre-fairness (resource, window_key)
+	// primary key to (namespace, resource, window_key) before AutoMigrate.
+	if err = MigrateRateLimitTokenNamespace(router.Catalog()); err != nil {
+		return err
+	}
 	if err = migrateModels(router.Catalog(), models.All...); err != nil {
 		return err
 	}

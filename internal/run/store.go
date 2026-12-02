@@ -2916,6 +2916,12 @@ func (s *Store) ClaimTaskForDispatch(runID, taskID uuid.UUID, workerNode string,
 				}
 				return loadErr
 			}
+			// Per-namespace concurrent-task quota (quotas.maxConcurrentTasks):
+			// enforced atomically inside the claim transaction so concurrent
+			// push dispatches cannot exceed the namespace's task cap.
+			if err := namespaceTaskCapacityTx(tx, runID); err != nil {
+				return err
+			}
 			// fanOut.maxParallel is enforced as part of the claim UPDATE, not as a
 			// separate pre-check, so the cap and the claim are one statement (see
 			// fanOutMaxParallelPredicateTx).

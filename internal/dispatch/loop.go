@@ -22,14 +22,17 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	jobdefruntime "github.com/caesium-cloud/caesium/internal/jobdef/runtime"
 	"github.com/caesium-cloud/caesium/internal/metrics"
 	"github.com/caesium-cloud/caesium/internal/models"
 	"github.com/caesium-cloud/caesium/internal/ratelimit"
@@ -99,6 +102,14 @@ type TaskPendingReader interface {
 // RateLimiter consumes durable resource tokens before a task is dispatched.
 type RateLimiter interface {
 	Acquire(ctx context.Context, resource string, units, limit int, window time.Duration) (bool, error)
+}
+
+type namespaceRateLimiter interface {
+	AcquireInNamespace(ctx context.Context, namespace, resource string, units, limit int, window time.Duration) (bool, error)
+}
+
+type runningTasksByNamespaceReader interface {
+	RunningTasksByNamespace(ctx context.Context) (map[string]int64, error)
 }
 
 type rateLimitTaskUpdater interface {
@@ -239,6 +250,12 @@ type DispatchLoop struct {
 	// has left the cluster is treated as gone.
 	memberMu    sync.Mutex
 	memberPeers []peer
+
+	// fairMu guards fairNsCursor, the namespace that went first on the previous
+	// multi-namespace dispatch tick. Rotating past it keeps a noisy namespace
+	// from saturating worker pools ahead of quieter namespaces.
+	fairMu       sync.Mutex
+	fairNsCursor string
 }
 
 // ownerReclaimInterval is the floor between expired-claim sweeps for one run in
@@ -405,12 +422,218 @@ func (l *DispatchLoop) tick(ctx context.Context) {
 		return // nothing to do
 	}
 
-	// 3. For each owned run, find ready tasks and dispatch them concurrently.
+	// 3. Dispatch owned runs with per-namespace round-robin fairness and
+	//    per-namespace maxConcurrentTasks budgeting.
+	l.dispatchOwnedRuns(ctx, ownedRuns, peers)
+}
+
+type ownedRunEntry struct {
+	runID      uuid.UUID
+	generation int64
+}
+
+type preparedRunBatch struct {
+	runID          uuid.UUID
+	generation     int64
+	namespace      string
+	isolation      *jobdefruntime.IsolationContext
+	runQuarantined bool
+	bindings       map[uuid.UUID]rwoBinding
+	candidates     []dispatchCandidate
+}
+
+func (l *DispatchLoop) ownedRunNamespace(ctx context.Context, runID uuid.UUID) string {
+	info, err := l.runIsolationInfo(ctx, runID)
+	if err != nil {
+		return models.DefaultNamespace
+	}
+	return models.NamespaceOrDefault(strings.TrimSpace(info.namespace))
+}
+
+func rotateNamespacesAfter(sorted []string, cursor string) []string {
+	if len(sorted) == 0 || cursor == "" {
+		return sorted
+	}
+	idx, _ := slices.BinarySearch(sorted, cursor)
+	if idx < len(sorted) && sorted[idx] == cursor {
+		idx++
+	}
+	idx %= len(sorted)
+	return append(slices.Clone(sorted[idx:]), sorted[:idx]...)
+}
+
+func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid.UUID]int64, peers []peer) {
+	if run.NamespacePolicyPending() {
+		return
+	}
+
+	byNS := make(map[string][]ownedRunEntry)
 	for runID, generation := range ownedRuns {
+		ns := l.ownedRunNamespace(ctx, runID)
+		byNS[ns] = append(byNS[ns], ownedRunEntry{runID: runID, generation: generation})
+	}
+	for ns := range byNS {
+		slices.SortFunc(byNS[ns], func(a, b ownedRunEntry) int {
+			return strings.Compare(a.runID.String(), b.runID.String())
+		})
+	}
+
+	taskQuotas := run.TaskQuotaNamespaces()
+	l.fairMu.Lock()
+	order := rotateNamespacesAfter(slices.Sorted(maps.Keys(byNS)), l.fairNsCursor)
+	if len(order) > 1 {
+		l.fairNsCursor = order[0]
+	}
+	l.fairMu.Unlock()
+
+	// Fast path: single namespace with no task quota keeps the exact per-run
+	// concurrent dispatch flow with zero extra bookkeeping queries.
+	if len(order) == 1 && taskQuotas[order[0]] <= 0 {
+		for _, entry := range byNS[order[0]] {
+			if ctx.Err() != nil {
+				return
+			}
+			l.dispatchRun(ctx, entry.runID, entry.generation, peers)
+		}
+		return
+	}
+
+	var budgets map[string]int
+	if len(taskQuotas) > 0 {
+		var running map[string]int64
+		if reader, ok := l.cfg.Store.(runningTasksByNamespaceReader); ok {
+			counts, err := reader.RunningTasksByNamespace(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Warn("dispatch loop: RunningTasksByNamespace failed", "error", err)
+				}
+				return
+			}
+			running = counts
+		}
+		budgets = make(map[string]int, len(taskQuotas))
+		for ns, limit := range taskQuotas {
+			rem := limit - int(running[ns])
+			if rem < 0 {
+				rem = 0
+			}
+			budgets[ns] = rem
+		}
+	}
+
+	type nsQueue struct {
+		namespace string
+		hasQuota  bool
+		remaining int
+		batches   []*preparedRunBatch
+		runIdx    int
+		candIdx   []int
+	}
+
+	queues := make([]*nsQueue, 0, len(order))
+	for _, ns := range order {
 		if ctx.Err() != nil {
 			return
 		}
-		l.dispatchRun(ctx, runID, generation, peers)
+		hasQuota := taskQuotas[ns] > 0
+		rem := -1
+		if hasQuota {
+			rem = budgets[ns]
+			if rem <= 0 {
+				continue
+			}
+		}
+		var batches []*preparedRunBatch
+		for _, entry := range byNS[ns] {
+			if ctx.Err() != nil {
+				return
+			}
+			batch := l.prepareRunBatch(ctx, entry.runID, entry.generation, ns, peers)
+			if batch != nil && len(batch.candidates) > 0 {
+				batches = append(batches, batch)
+			}
+		}
+		if len(batches) == 0 {
+			continue
+		}
+		queues = append(queues, &nsQueue{
+			namespace: ns,
+			hasQuota:  hasQuota,
+			remaining: rem,
+			batches:   batches,
+			candIdx:   make([]int, len(batches)),
+		})
+	}
+	if len(queues) == 0 {
+		return
+	}
+
+	// Single active namespace (quota-capped): honor its task budget while
+	// preserving concurrent dispatch within each run.
+	if len(queues) == 1 {
+		q := queues[0]
+		for _, batch := range q.batches {
+			if ctx.Err() != nil {
+				return
+			}
+			cands := batch.candidates
+			if q.hasQuota {
+				if q.remaining <= 0 {
+					return
+				}
+				if len(cands) > q.remaining {
+					cands = cands[:q.remaining]
+				}
+				q.remaining -= len(cands)
+			}
+			l.dispatchPreparedBatch(ctx, batch, cands, peers)
+		}
+		return
+	}
+
+	// Multiple active namespaces: interleave one task per namespace per round
+	// (cycling across runs within each namespace) so a noisy namespace cannot
+	// claim every worker slot before quieter namespaces get a turn.
+	for {
+		progressed := false
+		for _, q := range queues {
+			if ctx.Err() != nil {
+				return
+			}
+			if q.hasQuota && q.remaining <= 0 {
+				continue
+			}
+			var pickedBatch *preparedRunBatch
+			var pickedCand dispatchCandidate
+			for range len(q.batches) {
+				idx := q.runIdx % len(q.batches)
+				q.runIdx = (idx + 1) % len(q.batches)
+				if q.candIdx[idx] < len(q.batches[idx].candidates) {
+					pickedBatch = q.batches[idx]
+					pickedCand = pickedBatch.candidates[q.candIdx[idx]]
+					q.candIdx[idx]++
+					break
+				}
+			}
+			if pickedBatch == nil {
+				continue
+			}
+			progressed = true
+			req, targetPeer, ok := l.buildDispatchRequest(ctx, pickedBatch, pickedCand, peers)
+			if !ok {
+				continue
+			}
+			if !l.acquireRateLimit(ctx, pickedBatch.runID, req.TaskID, pickedCand.executionRef) {
+				continue
+			}
+			if q.hasQuota {
+				q.remaining--
+			}
+			l.postOne(ctx, pickedBatch.runID, targetPeer, req, pickedCand.quarantine)
+		}
+		if !progressed {
+			return
+		}
 	}
 }
 
@@ -437,11 +660,18 @@ func (l *DispatchLoop) takeOverExpiredLeases(ctx context.Context) (int64, error)
 // Each task's PostDispatch fires in a worker goroutine bounded by BatchSize/4
 // (capped at 16) so slow or unreachable workers don't serialise the tick.
 func (l *DispatchLoop) dispatchRun(ctx context.Context, runID uuid.UUID, generation int64, peers []peer) {
+	candidates := l.collectRunCandidates(ctx, runID, generation)
+	if len(candidates) == 0 {
+		return
+	}
+	l.dispatchCandidates(ctx, runID, generation, candidates, peers)
+}
+
+func (l *DispatchLoop) collectRunCandidates(ctx context.Context, runID uuid.UUID, generation int64) []dispatchCandidate {
 	// In-memory mode: dispatch from the owner's RunState ready queue rather than
 	// polling the DB.  Adopt-or-recover the run lazily on first sight.
 	if l.cfg.OwnerManager != nil {
-		l.dispatchRunInMemory(ctx, runID, generation, peers)
-		return
+		return l.collectRunCandidatesInMemory(ctx, runID, generation)
 	}
 
 	// Return any in-flight row whose worker died to the dispatchable pool BEFORE
@@ -459,14 +689,14 @@ func (l *DispatchLoop) dispatchRun(ctx context.Context, runID uuid.UUID, generat
 	tasks, err := l.cfg.Store.PendingTasksForDispatch(ctx, runID, l.cfg.BatchSize)
 	if err != nil {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		log.Warn("dispatch loop: PendingTasksForDispatch failed",
 			"run_id", runID, "error", err)
-		return
+		return nil
 	}
 	if len(tasks) == 0 {
-		return
+		return nil
 	}
 
 	// Hold back rows still inside their capacity cooldown.  The SQL lane keeps
@@ -483,29 +713,27 @@ func (l *DispatchLoop) dispatchRun(ctx context.Context, runID uuid.UUID, generat
 	}
 	tasks = dispatchable
 	if len(tasks) == 0 {
-		return
+		return nil
 	}
 
 	candidates := make([]dispatchCandidate, 0, len(tasks))
 	for _, task := range tasks {
 		candidates = append(candidates, dispatchCandidate{taskID: task.TaskID, taskRunID: task.ID, executionRef: task.ID, attempt: task.Attempt, quarantine: task.Quarantine})
 	}
-	l.dispatchCandidates(ctx, runID, generation, candidates, peers)
+	return candidates
 }
 
-// dispatchRunInMemory dispatches a run's ready tasks from the owner's in-memory
-// RunState.  It lazily adopts/recovers the run on first sight (Recover handles
-// both a freshly-created run — no checkpoint, fresh state — and a takeover —
-// replay from checkpoint + terminal tail, re-queuing lost in-flight work).
-func (l *DispatchLoop) dispatchRunInMemory(ctx context.Context, runID uuid.UUID, generation int64, peers []peer) {
+// collectRunCandidatesInMemory collects a run's ready tasks from the owner's
+// in-memory RunState.  It lazily adopts/recovers the run on first sight.
+func (l *DispatchLoop) collectRunCandidatesInMemory(ctx context.Context, runID uuid.UUID, generation int64) []dispatchCandidate {
 	mgr := l.cfg.OwnerManager
 	if !mgr.Owns(runID) {
 		if _, err := mgr.Recover(runID, generation); err != nil {
 			if ctx.Err() != nil {
-				return
+				return nil
 			}
 			log.Warn("dispatch loop: owner recover failed", "run_id", runID, "error", err)
-			return
+			return nil
 		}
 	}
 
@@ -522,7 +750,7 @@ func (l *DispatchLoop) dispatchRunInMemory(ctx context.Context, runID uuid.UUID,
 
 	ready := mgr.ReadyForDispatch(runID)
 	if len(ready) == 0 {
-		return
+		return nil
 	}
 	now := time.Now().UTC()
 	filtered := ready[:0]
@@ -543,7 +771,7 @@ func (l *DispatchLoop) dispatchRunInMemory(ctx context.Context, runID uuid.UUID,
 	}
 	ready = filtered
 	if len(ready) == 0 {
-		return
+		return nil
 	}
 	if len(ready) > l.cfg.BatchSize {
 		ready = ready[:l.cfg.BatchSize]
@@ -553,7 +781,7 @@ func (l *DispatchLoop) dispatchRunInMemory(ctx context.Context, runID uuid.UUID,
 	for _, dt := range ready {
 		candidates = append(candidates, dispatchCandidate{taskID: dt.TaskID, taskRunID: dt.TaskRunID, executionRef: dt.ExecutionRef(), attempt: dt.Attempt})
 	}
-	l.dispatchCandidates(ctx, runID, generation, candidates, peers)
+	return candidates
 }
 
 // dispatchCandidate keeps the worker row identity separate from rate-limit bookkeeping.
@@ -561,6 +789,36 @@ type dispatchCandidate struct {
 	taskID, taskRunID, executionRef uuid.UUID
 	attempt                         int
 	quarantine                      bool
+}
+
+func (l *DispatchLoop) prepareRunBatch(ctx context.Context, runID uuid.UUID, generation int64, namespace string, peers []peer) *preparedRunBatch {
+	candidates := l.collectRunCandidates(ctx, runID, generation)
+	if len(candidates) == 0 {
+		return nil
+	}
+	isolation, runQuarantined, ok := l.runIsolationContext(ctx, runID)
+	if !ok {
+		return nil
+	}
+	if !isolation.Default() {
+		l.probeCapabilities(ctx, peers)
+	}
+	bindings, bindErr := l.rwoBindings(ctx, runID)
+	if bindErr != nil {
+		if ctx.Err() == nil {
+			log.Warn("dispatch loop: ReadWriteOnce placement lookup failed", "run_id", runID, "error", bindErr)
+		}
+		return nil
+	}
+	return &preparedRunBatch{
+		runID:          runID,
+		generation:     generation,
+		namespace:      namespace,
+		isolation:      isolation,
+		runQuarantined: runQuarantined,
+		bindings:       bindings,
+		candidates:     candidates,
+	}
 }
 
 func (l *DispatchLoop) dispatchCandidates(ctx context.Context, runID uuid.UUID, generation int64, candidates []dispatchCandidate, peers []peer) {
@@ -571,8 +829,7 @@ func (l *DispatchLoop) dispatchCandidates(ctx context.Context, runID uuid.UUID, 
 	if !ok {
 		return
 	}
-	isolated := !isolation.Default()
-	if isolated {
+	if !isolation.Default() {
 		l.probeCapabilities(ctx, peers)
 	}
 	// Shared ReadWriteOnce volumes are host-local. Placement is decided here,
@@ -586,6 +843,16 @@ func (l *DispatchLoop) dispatchCandidates(ctx context.Context, runID uuid.UUID, 
 		}
 		return
 	}
+	l.dispatchPreparedBatch(ctx, &preparedRunBatch{
+		runID:          runID,
+		generation:     generation,
+		isolation:      isolation,
+		runQuarantined: runQuarantined,
+		bindings:       bindings,
+	}, candidates, peers)
+}
+
+func (l *DispatchLoop) dispatchPreparedBatch(ctx context.Context, batch *preparedRunBatch, candidates []dispatchCandidate, peers []peer) {
 	const maxConcurrent = 16
 	sem := make(chan struct{}, min(len(candidates), maxConcurrent))
 	var wg sync.WaitGroup
@@ -593,85 +860,103 @@ func (l *DispatchLoop) dispatchCandidates(ctx context.Context, runID uuid.UUID, 
 		if ctx.Err() != nil {
 			break
 		}
-		binding := bindings[candidate.executionRef]
-		pinnedWorker, conflict := l.bindingWorker(runID, binding)
-		// Advance the rotation even when this task is pinned, so a later
-		// task with no shared volume keeps today's round-robin position.
-		idx := l.counter.Add(1) - 1
-		if conflict != "" {
-			l.failColocatedTask(ctx, runID, candidate, errors.New(conflict))
+		req, p, ok := l.buildDispatchRequest(ctx, batch, candidate, peers)
+		if !ok {
 			continue
 		}
-		var p peer
-		var workerNode string
-		if pinnedWorker != "" {
-			found, present := l.findMemberPeer(pinnedWorker, peers)
-			if !present {
-				l.failColocatedTask(ctx, runID, candidate, missingRWOWorkerError(pinnedWorker, binding.volumes))
-				continue
-			}
-			if isolated {
-				// The volume is already on this peer. A peer that has not
-				// advertised isolation_v1 cannot take the task, and moving it
-				// would open the volume on another node, so the task waits.
-				quarantined := candidate.quarantine || runQuarantined
-				capability := l.peerCapabilityOf(found.nodeID)
-				if !capability.isolation {
-					if capability.answered && !quarantined {
-						metrics.DispatchIncompatibleWorkerTotal.Inc()
-					}
-					l.warnNoCapablePeer(runID, candidate.executionRef, isolation.Namespace)
-					continue
-				}
-				workerNode = IsolationWorkerNode(found.nodeID)
-			} else {
-				workerNode = found.nodeID
-			}
-			p = found
-		} else {
-			p = peers[idx%uint64(len(peers))]
-			workerNode = p.nodeID
-			if isolated {
-				// Never dispatch an isolated task to a peer that does not
-				// advertise isolation_v1: take the first capable peer from the
-				// round-robin position, counting each one that answered without
-				// it; with none, the task waits for the next tick.
-				quarantined := candidate.quarantine || runQuarantined
-				found := false
-				for k := range uint64(len(peers)) {
-					next := peers[(idx+k)%uint64(len(peers))]
-					capability := l.peerCapabilityOf(next.nodeID)
-					if capability.isolation {
-						p, found = next, true
-						break
-					}
-					if capability.answered && !quarantined {
-						metrics.DispatchIncompatibleWorkerTotal.Inc()
-					}
-				}
-				if !found {
-					l.warnNoCapablePeer(runID, candidate.executionRef, isolation.Namespace)
-					continue
-				}
-				workerNode = IsolationWorkerNode(p.nodeID)
-			}
-		}
-		if len(binding.volumes) > 0 {
-			l.rememberRWO(runID, binding.volumes, p.nodeID)
-		}
-		req := DispatchRequest{RunID: runID, TaskID: candidate.taskID, TaskRunID: candidate.taskRunID, OwnerGeneration: generation, Attempt: candidate.attempt, WorkerNode: workerNode, OwnerBaseURL: l.ownerBaseURL, Deadline: time.Now().UTC().Add(l.cfg.Deadline), Isolation: isolation}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(p peer, req DispatchRequest, candidate dispatchCandidate) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if !l.acquireRateLimit(ctx, runID, req.TaskID, candidate.executionRef) {
+			if !l.acquireRateLimit(ctx, batch.runID, req.TaskID, candidate.executionRef) {
 				return
 			}
-			l.postOne(ctx, runID, p, req, candidate.quarantine)
+			l.postOne(ctx, batch.runID, p, req, candidate.quarantine)
 		}(p, req, candidate)
 	}
 	wg.Wait()
+}
+
+func (l *DispatchLoop) buildDispatchRequest(ctx context.Context, batch *preparedRunBatch, candidate dispatchCandidate, peers []peer) (DispatchRequest, peer, bool) {
+	isolated := !batch.isolation.Default()
+	binding := batch.bindings[candidate.executionRef]
+	pinnedWorker, conflict := l.bindingWorker(batch.runID, binding)
+	// Advance the rotation even when this task is pinned, so a later
+	// task with no shared volume keeps today's round-robin position.
+	idx := l.counter.Add(1) - 1
+	if conflict != "" {
+		l.failColocatedTask(ctx, batch.runID, candidate, errors.New(conflict))
+		return DispatchRequest{}, peer{}, false
+	}
+	var p peer
+	var workerNode string
+	if pinnedWorker != "" {
+		found, present := l.findMemberPeer(pinnedWorker, peers)
+		if !present {
+			l.failColocatedTask(ctx, batch.runID, candidate, missingRWOWorkerError(pinnedWorker, binding.volumes))
+			return DispatchRequest{}, peer{}, false
+		}
+		if isolated {
+			// The volume is already on this peer. A peer that has not
+			// advertised isolation_v1 cannot take the task, and moving it
+			// would open the volume on another node, so the task waits.
+			quarantined := candidate.quarantine || batch.runQuarantined
+			capability := l.peerCapabilityOf(found.nodeID)
+			if !capability.isolation {
+				if capability.answered && !quarantined {
+					metrics.DispatchIncompatibleWorkerTotal.Inc()
+				}
+				l.warnNoCapablePeer(batch.runID, candidate.executionRef, batch.isolation.Namespace)
+				return DispatchRequest{}, peer{}, false
+			}
+			workerNode = IsolationWorkerNode(found.nodeID)
+		} else {
+			workerNode = found.nodeID
+		}
+		p = found
+	} else {
+		p = peers[idx%uint64(len(peers))]
+		workerNode = p.nodeID
+		if isolated {
+			// Never dispatch an isolated task to a peer that does not
+			// advertise isolation_v1: take the first capable peer from the
+			// round-robin position, counting each one that answered without
+			// it; with none, the task waits for the next tick.
+			quarantined := candidate.quarantine || batch.runQuarantined
+			found := false
+			for k := range uint64(len(peers)) {
+				next := peers[(idx+k)%uint64(len(peers))]
+				capability := l.peerCapabilityOf(next.nodeID)
+				if capability.isolation {
+					p, found = next, true
+					break
+				}
+				if capability.answered && !quarantined {
+					metrics.DispatchIncompatibleWorkerTotal.Inc()
+				}
+			}
+			if !found {
+				l.warnNoCapablePeer(batch.runID, candidate.executionRef, batch.isolation.Namespace)
+				return DispatchRequest{}, peer{}, false
+			}
+			workerNode = IsolationWorkerNode(p.nodeID)
+		}
+	}
+	if len(binding.volumes) > 0 {
+		l.rememberRWO(batch.runID, binding.volumes, p.nodeID)
+	}
+	return DispatchRequest{
+		RunID:           batch.runID,
+		TaskID:          candidate.taskID,
+		TaskRunID:       candidate.taskRunID,
+		OwnerGeneration: batch.generation,
+		Attempt:         candidate.attempt,
+		WorkerNode:      workerNode,
+		OwnerBaseURL:    l.ownerBaseURL,
+		Deadline:        time.Now().UTC().Add(l.cfg.Deadline),
+		Isolation:       batch.isolation,
+	}, p, true
 }
 
 // reclaimExpiredClaims resets this run's rows whose worker claim lease lapsed
@@ -770,7 +1055,12 @@ func (l *DispatchLoop) acquireRateLimit(ctx context.Context, runID, taskID, exec
 	if !ok {
 		return true
 	}
-	acquired, err := l.cfg.RateLimiter.Acquire(ctx, rule.Resource, rule.Units, rule.Limit, rule.Window)
+	var acquired bool
+	if nsLimiter, ok := l.cfg.RateLimiter.(namespaceRateLimiter); ok {
+		acquired, err = nsLimiter.AcquireInNamespace(ctx, rule.Namespace, rule.Resource, rule.Units, rule.Limit, rule.Window)
+	} else {
+		acquired, err = l.cfg.RateLimiter.Acquire(ctx, rule.Resource, rule.Units, rule.Limit, rule.Window)
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Warn("dispatch loop: rate limit acquire failed", "run_id", runID, "task_id", taskID, "resource", rule.Resource, "error", err)
@@ -936,7 +1226,7 @@ func (l *DispatchLoop) capacityDelayed(runID, taskID uuid.UUID, now time.Time) b
 // meaningful.
 func rejectionLabel(code string) string {
 	switch code {
-	case ReasonNoCapacity, ReasonTaskNotRunning, ReasonWrongWorker, ReasonAmbiguousTask, ReasonMalformed:
+	case ReasonNoCapacity, ReasonTaskNotRunning, ReasonWrongWorker, ReasonAmbiguousTask, ReasonMalformed, ReasonNamespaceTaskQuota:
 		return code
 	default:
 		return DispatchReasonWorkerRejected
