@@ -123,7 +123,15 @@ func reportStart(cmd *cobra.Command, key string, resp *startResponse) error {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), resp.ID)
 		return nil
 	case "queued":
-		msg := fmt.Sprintf("run queued by the job's concurrency policy (queue id %s)", resp.QueueID)
+		var msg string
+		switch strings.TrimSpace(resp.Reason) {
+		case runstorage.StartQueueReasonDatasetHold:
+			msg = fmt.Sprintf("run parked by an active upstream dataset hold (queue id %s)", resp.QueueID)
+		case runstorage.StartQueueReasonNamespaceQuota:
+			msg = fmt.Sprintf("run queued by its namespace's concurrent-run quota (queue id %s)", resp.QueueID)
+		default:
+			msg = fmt.Sprintf("run queued by the job's concurrency policy (queue id %s)", resp.QueueID)
+		}
 		if key != "" {
 			msg += "; rerun with the same --idempotency-key to get its run ID once it starts"
 		}

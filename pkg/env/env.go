@@ -434,6 +434,15 @@ type Environment struct {
 	// DatasetMetricRetention bounds how long DatasetMetric rows are kept. The
 	// pruner is only started when DataAssertionsEnabled is set.
 	DatasetMetricRetention time.Duration `envconfig:"DATASET_METRIC_RETENTION" default:"2160h"`
+	// HoldParkForceStartBuffer is the safety margin subtracted alongside the
+	// job's historical p95 run duration when deriving the latest safe start
+	// instant (deadline - p95 - buffer) for a run parked by
+	// metadata.onUpstreamHold: park.
+	HoldParkForceStartBuffer time.Duration `envconfig:"HOLD_PARK_FORCE_START_BUFFER" default:"10m"`
+	// HoldParkP95Samples is how many recent succeeded, non-quarantined runs of
+	// a job feed the p95 duration estimate used to compute force-start times
+	// for hold-parked runs.
+	HoldParkP95Samples int `envconfig:"HOLD_PARK_P95_SAMPLES" default:"20"`
 
 	// Notification Watcher
 	NotificationWatcherInterval time.Duration `envconfig:"NOTIFICATION_WATCHER_INTERVAL" default:"15s"`

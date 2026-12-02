@@ -109,3 +109,59 @@ func TestRestartAfterPolicyRemovalDrainsQuotaHeldRuns(t *testing.T) {
 	start, _ = runQueueDrainMode(t.Context(), vars, store.HasQuotaHeldRuns)
 	require.False(t, start, "nothing held: a deployment without a policy starts no dequeuer")
 }
+
+func TestHoldDrainerEnabled(t *testing.T) {
+	never := func(context.Context) (bool, error) {
+		t.Fatal("CAESIUM_DATA_ASSERTIONS_ENABLED=true decides without querying")
+		return false, nil
+	}
+	answer := func(parked bool, err error) func(context.Context) (bool, error) {
+		return func(context.Context) (bool, error) { return parked, err }
+	}
+	cases := []struct {
+		name  string
+		vars  env.Environment
+		check func(context.Context) (bool, error)
+		want  bool
+	}{
+		{"data assertions enabled", env.Environment{DataAssertionsEnabled: true}, never, true},
+		{"off and no parked rows", env.Environment{}, answer(false, nil), false},
+		{"off with leftover parked rows", env.Environment{}, answer(true, nil), true},
+		{"off and check failed", env.Environment{}, answer(false, errors.New("boom")), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, holdDrainerEnabled(t.Context(), tc.vars, tc.check))
+		})
+	}
+}
+
+func TestRestartAfterDisablingDataAssertionsDrainsHoldParkedRuns(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	t.Setenv("CAESIUM_DATA_ASSERTIONS_ENABLED", "false")
+	require.NoError(t, env.Process())
+	t.Cleanup(func() { _ = env.Process() })
+
+	job := &models.Job{ID: uuid.New(), Alias: "restart-hold-drain", Namespace: models.DefaultNamespace}
+	require.NoError(t, db.Create(job).Error)
+	reason, namespace := models.RunQueueHeldReasonDatasetHold, models.DefaultNamespace
+	require.NoError(t, db.Create(&models.RunQueue{
+		ID: uuid.New(), JobID: job.ID, Priority: run.PriorityNormalValue,
+		CreatedAt: time.Now().UTC(), Namespace: &namespace, HeldReason: &reason,
+	}).Error)
+
+	vars := env.Environment{DataAssertionsEnabled: false}
+	store := run.NewStore(db)
+	require.True(t, holdDrainerEnabled(t.Context(), vars, store.HasHoldParkedRuns))
+
+	var launched []uuid.UUID
+	d := runqueue.NewHoldDrainer(runqueue.HoldDrainerConfig{
+		DB: db, Store: store, NodeID: "node-restart",
+		LaunchRun: func(_ context.Context, j *models.Job, _ *run.JobRun) { launched = append(launched, j.ID) },
+	})
+	require.NoError(t, d.DrainOnce(t.Context()))
+	require.Equal(t, []uuid.UUID{job.ID}, launched, "leftover hold-parked row drains cleanly when feature is toggled off")
+
+	require.False(t, holdDrainerEnabled(t.Context(), vars, store.HasHoldParkedRuns))
+}

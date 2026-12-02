@@ -561,6 +561,32 @@ func start(cmd *cobra.Command, args []string) error {
 			dequeuer.Run(ctx)
 		})
 	}
+	// The data circuit breaker's `park` disposition (metadata.onUpstreamHold:
+	// park) owns its own leader-gated release-drain loop, independent of the
+	// concurrency dequeuer and CAESIUM_RUN_QUEUE_ENABLED. It starts whenever
+	// CAESIUM_DATA_ASSERTIONS_ENABLED is on, or when leftover dataset_hold rows
+	// remain in run_queue after a config toggle so no parked run is stranded.
+	if holdDrainerEnabled(ctx, vars, runStore.HasHoldParkedRuns) {
+		holdDrainer := runqueue.NewHoldDrainer(runqueue.HoldDrainerConfig{
+			DB:                  db.Connection(),
+			Store:               runStore,
+			Bus:                 bus,
+			NodeID:              vars.NodeAddress,
+			Interval:            vars.RunQueueDequeueInterval,
+			StaleClaimThreshold: vars.RunQueueClaimStaleAfter,
+			ForceStartBuffer:    vars.HoldParkForceStartBuffer,
+			P95Samples:          vars.HoldParkP95Samples,
+			LeaderCheck:         dequeuerLeaderCheck(vars.DatabaseType),
+		})
+		runAsync(func() {
+			log.Info("launching dataset hold release drainer",
+				"interval", vars.RunQueueDequeueInterval,
+				"stale_claim_after", vars.RunQueueClaimStaleAfter,
+				"force_start_buffer", vars.HoldParkForceStartBuffer,
+				"p95_samples", vars.HoldParkP95Samples)
+			holdDrainer.Run(ctx)
+		})
+	}
 	if vars.FreshnessEnabled {
 		conn := db.Connection()
 		// Wire the process-wide arrival observer (used by the ingest/webhook
@@ -1194,6 +1220,26 @@ func runQueueDrainMode(ctx context.Context, vars env.Environment, hasQuotaHeld f
 		log.Info("run_queue holds runs a namespace quota parked and no access policy file is configured; starting the quota-only dequeuer to drain them")
 	}
 	return held, true
+}
+
+// holdDrainerEnabled decides whether this server starts the leader-gated
+// dataset-hold release drainer. When CAESIUM_DATA_ASSERTIONS_ENABLED is on it
+// always starts without querying; when off it checks once for leftover
+// dataset_hold rows so turning the feature off never strands previously parked
+// runs (mirroring runQueueDrainMode).
+func holdDrainerEnabled(ctx context.Context, vars env.Environment, hasHoldParked func(context.Context) (bool, error)) bool {
+	if vars.DataAssertionsEnabled {
+		return true
+	}
+	parked, err := hasHoldParked(ctx)
+	if err != nil {
+		log.Warn("could not check run_queue for hold-parked runs; starting the hold release drainer", "error", err)
+		return true
+	}
+	if parked {
+		log.Info("run_queue holds dataset_hold parked runs while CAESIUM_DATA_ASSERTIONS_ENABLED is off; starting the hold release drainer to drain them")
+	}
+	return parked
 }
 
 // dequeuerLeaderCheck gates the run-queue dequeuer on dqlite leadership. A

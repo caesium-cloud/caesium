@@ -922,6 +922,16 @@ type startRunRequest struct {
 	// enqueue (nil for a row queued before the column existed). Admission
 	// refuses to promote it into any other namespace.
 	queuedNamespace *string
+	// queueHeldReason records the held_reason of the promoted run_queue row, if
+	// any (e.g. models.RunQueueHeldReasonDatasetHold).
+	queueHeldReason string
+	// forceStartOnHold is set by the leader-gated hold-release drainer when a
+	// hold-parked row has reached its SLA force-start time (deadline - p95 -
+	// buffer). Admission proceeds past active holds and stamps
+	// HoldDispositionForced on the created run.
+	forceStartOnHold   bool
+	queuedSLADeadline  *time.Time
+	queuedForceStartAt *time.Time
 	// idempotencyKey makes this start idempotent (see start_idempotency.go);
 	// requestParams are the params as the caller sent them, before
 	// enrichment, which is what the key's request hash covers.
@@ -1602,7 +1612,7 @@ func (s *Store) admit(tx *gorm.DB, model *models.JobRun, req startRunRequest) (a
 	// excluded from the whole feature. One decision therefore covers them all,
 	// and a hold opened between a pre-check and the insert cannot slip a run
 	// through, because there is no pre-check.
-	held, err := s.admitDataHoldTx(tx, model)
+	held, holdExtraEvents, err := s.admitDataHoldTx(tx, model, req)
 	if err != nil {
 		return admissionResult{}, err
 	}
@@ -1614,7 +1624,7 @@ func (s *Store) admit(tx *gorm.DB, model *models.JobRun, req startRunRequest) (a
 	if err != nil {
 		return admissionResult{}, err
 	}
-	result := admissionResult{decision: admissionNoPolicy, jobAlias: cfg.jobAlias, namespace: model.Namespace}
+	result := admissionResult{decision: admissionNoPolicy, jobAlias: cfg.jobAlias, namespace: model.Namespace, heldEvents: holdExtraEvents}
 	if quotaLimit > 0 {
 		// The namespace run quota (design §10.3), ahead of the job's own
 		// policy: at cap a trigger-originated start is parked whatever that
@@ -1863,6 +1873,7 @@ func (s *Store) startRun(req startRunRequest) (*JobRun, error) {
 				}
 				return recordStartOutcomeTx(tx, req, model, attemptAdmission)
 			case admissionQueued:
+				attemptEvents = append(attemptEvents, result.heldEvents...)
 				return recordStartOutcomeTx(tx, req, model, attemptAdmission)
 			case admissionFailed:
 				// Not terminal: the dequeuer releases its claim (claim-fenced).
@@ -1878,6 +1889,7 @@ func (s *Store) startRun(req startRunRequest) (*JobRun, error) {
 			if err := recordStartOutcomeTx(tx, req, model, attemptAdmission); err != nil {
 				return err
 			}
+			attemptEvents = append(attemptEvents, result.heldEvents...)
 
 			evt, err := s.appendRunStartedEventTx(tx, model)
 			if err != nil {
@@ -1964,8 +1976,20 @@ func (s *Store) startRun(req startRunRequest) (*JobRun, error) {
 		}
 		return nil, ErrMaxConcurrentRunsReached
 	case admissionQueued:
+		s.publishEvents(pendingEvents...)
 		if err := s.observeRunQueueDepth(req.jobID); err != nil {
 			log.Warn("run queue: failed to observe depth", "job_id", req.jobID, "error", err)
+		}
+		if admission.heldReason == models.RunQueueHeldReasonDatasetHold {
+			alias := metricJobAlias(req.jobID, admission.jobAlias)
+			dataset := ""
+			if admission.heldBy != nil {
+				dataset = admission.heldBy.Name
+			}
+			metrics.RunsHoldParkedTotal.WithLabelValues(alias, dataset).Inc()
+			log.Info("run parked in run_queue by an active upstream dataset hold",
+				"job_id", req.jobID, "job_alias", admission.jobAlias, "queue_id", admission.queueID, "dataset", dataset)
+			return nil, ErrRunParkedByHold
 		}
 		if admission.heldReason == models.RunQueueHeldReasonNamespaceQuota {
 			log.Info("run queued by its namespace's concurrent-run quota", "job_id", req.jobID, "job_alias", admission.jobAlias, "namespace", admission.namespace)
@@ -6264,24 +6288,27 @@ func (s *Store) enqueueRunTx(tx *gorm.DB, jobID uuid.UUID, namespace string, par
 	}
 	var depth int64
 	if err := tx.Model(&models.RunQueue{}).
-		Where("job_id = ? AND claimed_by = ''", jobID).
+		Where("job_id = ? AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)", jobID, models.RunQueueHeldReasonDatasetHold).
 		Count(&depth).Error; err != nil {
 		return uuid.Nil, err
 	}
 	if overflow := int(depth) - maxDepth; overflow > 0 {
 		// The outer claimed_by test fences a row a drainer claims between
 		// the subquery and the delete (PostgreSQL re-checks it on the
-		// updated row); a claimed request is never evicted.
+		// updated row); a claimed request is never evicted. Hold-parked rows
+		// have their own depth budget and are never evicted by concurrency
+		// overflow.
 		if err := tx.Exec(`
 DELETE FROM run_queue
 WHERE id IN (
 	SELECT id
 	FROM run_queue
-	WHERE job_id = ? AND claimed_by = ''
+	WHERE job_id = ? AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)
 	ORDER BY created_at ASC
 	LIMIT ?
 )
-AND claimed_by = ''`, jobID, overflow).Error; err != nil {
+AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)`,
+			jobID, models.RunQueueHeldReasonDatasetHold, overflow, models.RunQueueHeldReasonDatasetHold).Error; err != nil {
 			return uuid.Nil, err
 		}
 	}
@@ -6309,6 +6336,11 @@ func (s *Store) dequeueNextRun(ctx context.Context, jobID uuid.UUID, claimedBy s
 	if quotaHeldOnly {
 		filter = " AND held_reason = ?"
 		args = append(args, models.RunQueueHeldReasonNamespaceQuota)
+	} else {
+		// Hold-parked rows (metadata.onUpstreamHold: park) belong to the
+		// leader-gated hold-release drainer, never the concurrency dequeuer.
+		filter = " AND (held_reason IS NULL OR held_reason <> ?)"
+		args = append(args, models.RunQueueHeldReasonDatasetHold)
 	}
 	result := s.db.WithContext(ctx).Exec(`
 UPDATE run_queue

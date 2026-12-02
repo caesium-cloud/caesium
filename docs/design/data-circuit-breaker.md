@@ -7,9 +7,9 @@
 > shipped (#434, #436, #439); the operator surface (CLI, REST, Console) shipped
 > (#442, #445, #725); **Phase 3** shipped in part: the `data_quality_hold`
 > incident, the `release_hold` action, held ⇒ not fresh, `why` provenance, and the
-> Git pull-request route of `apply_jobdef_patch` (#710, #708, #719, #721, #724).
-> Not built: the `park` run disposition (parked at the arc level) and assertion
-> backtests (Plan 3, [`backtesting.md`](backtesting.md)). Where this record and the
+> Git pull-request route of `apply_jobdef_patch` (#710, #708, #719, #721, #724),
+> plus the `park` run disposition with leader-gated release-drain (#397).
+> Not built: assertion backtests (Plan 3, [`backtesting.md`](backtesting.md)). Where this record and the
 > code disagree, the code wins; the operator guide is
 > [`../job-definitions.md`](../job-definitions.md#data-assertions--the-circuit-breaker),
 > the walkthrough [`../tour-data-loop.md`](../tour-data-loop.md).
@@ -283,11 +283,13 @@ transaction** that inserts the run. On a hit, the default disposition is
 status with `SkipReason: dataset_hold:<ns>/<name>`, reusing the
 concurrency-skip machinery so run history shows *why* nothing ran (an
 invisible non-run would be silent-poison's evil twin), and emits
-`run_held_upstream`. A per-job override, `metadata.onUpstreamHold: skip|run`
-(default `skip`), lets a consumer opt out (e.g. a monitoring job that *wants*
-held data). A third disposition — `park` in the durable `run_queue`, draining
-on release — is deferred to Phase 3: the dequeuer is concurrency-driven today
-and hold-release draining needs its own leader-gated wiring. Trigger rules
+`run_held_upstream`. Per-job overrides under `metadata.onUpstreamHold: skip|run|park`
+(default `skip`) let a consumer opt out (`run`, e.g. a monitoring job that *wants*
+held data) or park in the durable `run_queue` (`park`, with `held_reason = dataset_hold`,
+resolved `sla_deadline`, and `force_start_at`), drained by a dedicated leader-gated
+release drainer (`internal/runqueue/hold_drainer.go`) as soon as blocking holds
+release or force-started near the SLA deadline (`deadline - p95 - buffer`),
+independent of the concurrency dequeuer. Trigger rules
 are unaffected: the gate acts at run granularity, before any task exists, so
 a gate-skipped run looks to trigger chaining exactly like a
 concurrency-skipped run does today. Mid-run task starts do not re-check
@@ -450,8 +452,9 @@ their own scenarios.
 - **Phase 3 — Ergonomics & reach.** `park` disposition with release-drain,
   agent actions + incident class, freshness integration, backtest evaluation.
   *Shipped:* the incident class, `release_hold`, the Git pull-request route,
-  freshness integration, `why` provenance, and per-assertion run results.
-  *Not built:* `park` (parked at the arc level) and backtest evaluation (Plan 3).
+  freshness integration, `why` provenance, per-assertion run results, and the
+  `park` disposition with leader-gated release-drain (#397).
+  *Not built:* backtest evaluation (Plan 3).
 
 ## Non-goals (v1)
 

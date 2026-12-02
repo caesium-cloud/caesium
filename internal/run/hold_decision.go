@@ -34,6 +34,10 @@ const (
 	// HoldDispositionAdmitted is a run that ran on held data because its job
 	// declares metadata.onUpstreamHold: run.
 	HoldDispositionAdmitted = "admitted"
+	// HoldDispositionForced is a hold-parked run (metadata.onUpstreamHold: park)
+	// that the leader-gated release drainer force-started near its SLA deadline
+	// while an upstream hold was still active.
+	HoldDispositionForced = "forced"
 )
 
 // Detail values on a WhyHold.
@@ -164,7 +168,7 @@ func holdDecisionTx(tx *gorm.DB, disposition string, holds []models.DatasetHold)
 // WhyHoldDecision is the run-level hold provenance `caesium why` carries on
 // WhyTrigger: which holds gated (or were run past by) this run.
 type WhyHoldDecision struct {
-	// Disposition is HoldDispositionSkipped or HoldDispositionAdmitted.
+	// Disposition is HoldDispositionSkipped, HoldDispositionAdmitted, or HoldDispositionForced.
 	Disposition string `json:"disposition"`
 	// Holds lists EVERY hold the gate met, oldest first. The first is the one
 	// named in the run's skip reason and in the summary line.
@@ -374,12 +378,22 @@ func summarizeHoldSkip(d *WhyHoldDecision) string {
 }
 
 // summarizeHoldAdmission is the clause appended to a task's summary when its
-// run was admitted onto held data by metadata.onUpstreamHold: run.
+// run was admitted onto held data by metadata.onUpstreamHold: run or
+// force-started near its SLA deadline under metadata.onUpstreamHold: park.
 func summarizeHoldAdmission(d *WhyHoldDecision) string {
-	if d == nil || d.Disposition != HoldDispositionAdmitted || len(d.Holds) == 0 {
+	if d == nil || len(d.Holds) == 0 {
 		return ""
 	}
-	out := "admitted by metadata.onUpstreamHold: run on " + d.Holds[0].describe()
+	var prefix string
+	switch d.Disposition {
+	case HoldDispositionAdmitted:
+		prefix = "admitted by metadata.onUpstreamHold: run on "
+	case HoldDispositionForced:
+		prefix = "force-started near SLA deadline (metadata.onUpstreamHold: park) on "
+	default:
+		return ""
+	}
+	out := prefix + d.Holds[0].describe()
 	if len(d.Holds) > 1 {
 		out += "; also held: " + otherHolds(d.Holds[1:])
 	}
