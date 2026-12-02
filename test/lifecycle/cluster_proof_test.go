@@ -733,3 +733,82 @@ func TestMixedCrossingChangedDurableAttemptFailsCase(t *testing.T) {
 	require.Equal(t, statusFail, written.Status)
 	require.Contains(t, written.Detail, "changed its durable attempt")
 }
+
+func TestCaptureClusterRunTimeoutDiagnosticRetainsLeaseTaskPodAndRawEvidence(t *testing.T) {
+	runID := uuid.NewString()
+	jobID := uuid.NewString()
+	taskID := uuid.NewString()
+	taskRunID := uuid.NewString()
+	otherRunID := uuid.NewString()
+
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/database/query":
+			var body struct {
+				SQL string `json:"sql"`
+			}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			switch {
+			case strings.Contains(body.SQL, "FROM job_runs"):
+				_, _ = fmt.Fprintf(w, `{"rows":[[%q,"running","","2026-12-01T00:00:00Z","2026-12-01T00:00:00Z",null]],"row_count":1}`, runID)
+			case strings.Contains(body.SQL, "FROM run_leases"):
+				_, _ = fmt.Fprintf(w, `{"rows":[[%q,"10.244.3.5:9001",2,"2026-12-01T00:05:00Z","2026-12-01T00:00:00Z"]],"row_count":1}`, runID)
+			case strings.Contains(body.SQL, "FROM task_runs"):
+				_, _ = fmt.Fprintf(w, `{"rows":[[%q,%q,"running","10.244.1.3:9001","2026-12-01T00:05:00Z",2,1,2,"ns/pod-%s","",""]],"row_count":1}`, taskRunID, taskID, runID)
+			default:
+				http.Error(w, "unexpected sql", http.StatusBadRequest)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer apiServer.Close()
+
+	recorderServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/records" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]recorder.Event{
+			{RunID: runID, Step: "hold", Kind: "start", Nonce: "n-1"},
+			{RunID: otherRunID, Step: "hold", Kind: "complete", Nonce: "n-other"},
+		})
+	}))
+	defer recorderServer.Close()
+
+	pods := []corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "caesium-0"}, Status: corev1.PodStatus{PodIP: "10.244.2.5", Phase: corev1.PodRunning}},
+		{ObjectMeta: metav1.ObjectMeta{Name: taskID + "-" + runID + "-attempt2-abcd"}, Status: corev1.PodStatus{PodIP: "10.244.1.9", Phase: corev1.PodSucceeded}},
+	}
+	diag := captureClusterRunTimeoutDiagnosticWithPods(
+		t.Context(), cluster.NewHTTP(""), apiServer.URL, nil, recorderServer.URL,
+		"inflight", jobID, runID, apiRun{ID: runID, JobID: jobID, Status: "running"},
+		fmt.Errorf("run %s never satisfied the condition (last status \"running\", error \"\")", runID),
+		func(context.Context) ([]corev1.Pod, error) { return pods, nil },
+	)
+
+	require.Equal(t, runID, diag.RunID)
+	require.NotNil(t, diag.JobRunRow)
+	require.NotNil(t, diag.RunLeaseRow)
+	require.NotNil(t, diag.TaskRunRows)
+	require.Len(t, diag.Pods, 2)
+	require.Len(t, diag.RawEvents, 1, "only events for the timed-out run are retained")
+	require.Equal(t, "start", diag.RawEvents[0].Kind)
+
+	summary := diag.summary()
+	require.Contains(t, summary, "lease=owner:10.244.3.5:9001 gen:2")
+	require.Contains(t, summary, "task=status:running claimed_by:10.244.1.3:9001")
+	require.Contains(t, summary, "raw=starts:1 completes:0")
+	require.Contains(t, summary, "matching_pods=1 total_pods=2")
+
+	// Degraded probes must still produce a valid diagnostic record without failing.
+	degraded := captureClusterRunTimeoutDiagnosticWithPods(
+		t.Context(), cluster.NewHTTP(""), apiServer.URL, nil, recorderServer.URL+"/missing",
+		"inflight", jobID, "not-a-uuid", apiRun{Status: "running"}, nil,
+		func(context.Context) ([]corev1.Pod, error) { return nil, fmt.Errorf("apiserver unreachable") },
+	)
+	require.Contains(t, degraded.JobRunError, "invalid run id")
+	require.Contains(t, degraded.PodsError, "apiserver unreachable")
+	require.NotEmpty(t, degraded.RawError)
+	require.Contains(t, degraded.summary(), "pods_err=apiserver unreachable")
+}

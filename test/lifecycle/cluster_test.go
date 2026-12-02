@@ -652,6 +652,188 @@ func releaseRecordedRun(t *testing.T, runID string) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
+type clusterTimeoutPodSummary struct {
+	Name        string `json:"name"`
+	Phase       string `json:"phase"`
+	PodIP       string `json:"pod_ip,omitempty"`
+	Ready       bool   `json:"ready"`
+	Terminating bool   `json:"terminating,omitempty"`
+	Restarts    int32  `json:"restarts,omitempty"`
+}
+
+type clusterRunTimeoutDiagnostic struct {
+	RunID         string                     `json:"run_id"`
+	JobID         string                     `json:"job_id"`
+	Label         string                     `json:"label"`
+	ObservedAt    time.Time                  `json:"observed_at"`
+	AwaitError    string                     `json:"await_error"`
+	LastRun       apiRun                     `json:"last_run"`
+	JobRunRow     *cluster.QueryResponse     `json:"job_run_row,omitempty"`
+	JobRunError   string                     `json:"job_run_error,omitempty"`
+	RunLeaseRow   *cluster.QueryResponse     `json:"run_lease_row,omitempty"`
+	RunLeaseError string                     `json:"run_lease_error,omitempty"`
+	TaskRunRows   *cluster.QueryResponse     `json:"task_run_rows,omitempty"`
+	TaskRunError  string                     `json:"task_run_error,omitempty"`
+	Pods          []clusterTimeoutPodSummary `json:"pods,omitempty"`
+	PodsError     string                     `json:"pods_error,omitempty"`
+	RawEvents     []recorder.Event           `json:"raw_events,omitempty"`
+	RawError      string                     `json:"raw_error,omitempty"`
+	TaskEvents    []eventTuple               `json:"task_events,omitempty"`
+	TaskEventsErr string                     `json:"task_events_error,omitempty"`
+}
+
+func (d clusterRunTimeoutDiagnostic) summary() string {
+	parts := []string{}
+	if d.RunLeaseRow != nil && len(d.RunLeaseRow.Rows) > 0 && len(d.RunLeaseRow.Rows[0]) >= 4 {
+		row := d.RunLeaseRow.Rows[0]
+		parts = append(parts, fmt.Sprintf("lease=owner:%v gen:%v expires:%v", row[1], row[2], row[3]))
+	} else if d.RunLeaseError != "" {
+		parts = append(parts, "lease_err="+d.RunLeaseError)
+	} else {
+		parts = append(parts, "lease=absent")
+	}
+	if d.TaskRunRows != nil && len(d.TaskRunRows.Rows) > 0 && len(d.TaskRunRows.Rows[0]) >= 9 {
+		row := d.TaskRunRows.Rows[0]
+		parts = append(parts, fmt.Sprintf("task=status:%v claimed_by:%v claim_expires:%v gen:%v attempt:%v claim_attempt:%v runtime:%v",
+			row[2], row[3], row[4], row[5], row[6], row[7], row[8]))
+	} else if d.TaskRunError != "" {
+		parts = append(parts, "task_err="+d.TaskRunError)
+	}
+	if d.RawError != "" {
+		parts = append(parts, "raw_err="+d.RawError)
+	} else {
+		starts, completes := 0, 0
+		for _, e := range d.RawEvents {
+			switch e.Kind {
+			case "start":
+				starts++
+			case "complete":
+				completes++
+			}
+		}
+		parts = append(parts, fmt.Sprintf("raw=starts:%d completes:%d", starts, completes))
+	}
+	if d.PodsError != "" {
+		parts = append(parts, "pods_err="+d.PodsError)
+	} else {
+		matching := 0
+		for _, p := range d.Pods {
+			if strings.Contains(p.Name, d.RunID) {
+				matching++
+			}
+		}
+		parts = append(parts, fmt.Sprintf("matching_pods=%d total_pods=%d", matching, len(d.Pods)))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func captureClusterRunTimeoutDiagnostic(ctx context.Context, h *cluster.HTTP, base string, c *client, recorderURL, ns, label, jobID, runID string, last apiRun, awaitErr error) clusterRunTimeoutDiagnostic {
+	listPods := func(podCtx context.Context) ([]corev1.Pod, error) {
+		kube, err := cluster.InClusterClient()
+		if err != nil {
+			return nil, err
+		}
+		listed, err := kube.CoreV1().Pods(ns).List(podCtx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return listed.Items, nil
+	}
+	return captureClusterRunTimeoutDiagnosticWithPods(ctx, h, base, c, recorderURL, label, jobID, runID, last, awaitErr, listPods)
+}
+
+func captureClusterRunTimeoutDiagnosticWithPods(ctx context.Context, h *cluster.HTTP, base string, c *client, recorderURL, label, jobID, runID string, last apiRun, awaitErr error, listPods func(context.Context) ([]corev1.Pod, error)) clusterRunTimeoutDiagnostic {
+	diag := clusterRunTimeoutDiagnostic{
+		RunID:      runID,
+		JobID:      jobID,
+		Label:      label,
+		ObservedAt: time.Now().UTC(),
+		LastRun:    last,
+	}
+	if awaitErr != nil {
+		diag.AwaitError = awaitErr.Error()
+	}
+	diagCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	if rid, err := uuid.Parse(runID); err == nil && h != nil && base != "" {
+		if resp, _, qErr := h.Query(diagCtx, base, fmt.Sprintf("SELECT id, status, error, driver_heartbeat_at, started_at, completed_at FROM job_runs WHERE id = '%s' LIMIT 2", rid), 2); qErr != nil {
+			diag.JobRunError = qErr.Error()
+		} else {
+			diag.JobRunRow = &resp
+		}
+		if resp, _, qErr := h.Query(diagCtx, base, fmt.Sprintf("SELECT run_id, owner_node, generation, lease_expires_at, acquired_at FROM run_leases WHERE run_id = '%s' LIMIT 2", rid), 2); qErr != nil {
+			diag.RunLeaseError = qErr.Error()
+		} else {
+			diag.RunLeaseRow = &resp
+		}
+		if resp, _, qErr := h.Query(diagCtx, base, fmt.Sprintf("SELECT id, task_id, status, claimed_by, claim_expires_at, owner_generation, attempt, claim_attempt, runtime_id, reaped_runtime_id, error FROM task_runs WHERE job_run_id = '%s' LIMIT 16", rid), 16); qErr != nil {
+			diag.TaskRunError = qErr.Error()
+		} else {
+			diag.TaskRunRows = &resp
+		}
+	} else if h != nil && base != "" {
+		diag.JobRunError = fmt.Sprintf("invalid run id %q", runID)
+	}
+
+	if listPods != nil {
+		if pods, err := listPods(diagCtx); err != nil {
+			diag.PodsError = err.Error()
+		} else {
+			diag.Pods = make([]clusterTimeoutPodSummary, 0, len(pods))
+			for i := range pods {
+				p := &pods[i]
+				var restarts int32
+				for _, cs := range p.Status.ContainerStatuses {
+					restarts += cs.RestartCount
+				}
+				diag.Pods = append(diag.Pods, clusterTimeoutPodSummary{
+					Name:        p.Name,
+					Phase:       string(p.Status.Phase),
+					PodIP:       p.Status.PodIP,
+					Ready:       cluster.PodReady(p),
+					Terminating: p.DeletionTimestamp != nil,
+					Restarts:    restarts,
+				})
+			}
+		}
+	}
+
+	if recorderURL != "" {
+		if req, err := http.NewRequestWithContext(diagCtx, http.MethodGet, strings.TrimRight(recorderURL, "/")+"/records", nil); err != nil {
+			diag.RawError = err.Error()
+		} else if resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req); err != nil {
+			diag.RawError = err.Error()
+		} else {
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				diag.RawError = fmt.Sprintf("GET /records status %d", resp.StatusCode)
+			} else {
+				var all []recorder.Event
+				if err := json.NewDecoder(resp.Body).Decode(&all); err != nil {
+					diag.RawError = err.Error()
+				} else {
+					for _, e := range all {
+						if e.RunID == runID {
+							diag.RawEvents = append(diag.RawEvents, e)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if c != nil {
+		if evts, err := readEventBacklog(diagCtx, c, runID, 0); err != nil {
+			diag.TaskEventsErr = err.Error()
+		} else {
+			diag.TaskEvents = evts
+		}
+	}
+
+	return diag
+}
+
 func assertRawCompletion(t *testing.T, runID string, events []recorder.Event) {
 	t.Helper()
 	starts := map[string]bool{}
@@ -1431,7 +1613,7 @@ func TestLifecycleClusterAfterUpgrade(t *testing.T) {
 	if !readJSON(t, "cluster-fixture.json", &fx) {
 		blockf(t, "rolling-upgrade-three-voters", "seed fixture missing")
 	}
-	_, h, topo := clusterKube(t)
+	ns, h, topo := clusterKube(t)
 	membership := clusterMembership(t, topo)
 	base := clusterBase(topo)
 	c := newClient(t)
@@ -1564,7 +1746,11 @@ func TestLifecycleClusterAfterUpgrade(t *testing.T) {
 	attemptProofs := map[string][]clusterTaskProof{}
 	for _, r := range []runFixture{fx.InFlight, fx.Predecessor} {
 		got, err := c.awaitRunStatus(ctx, r.JobID, r.ID, func(x apiRun) bool { return isTerminal(x.Status) }, 5*time.Minute)
-		require.NoError(t, err)
+		if err != nil {
+			diag := captureClusterRunTimeoutDiagnostic(ctx, h, base, c, clusterRecorderURL, ns, "inflight", r.JobID, r.ID, got, err)
+			writeJSON(t, "cluster-inflight-timeout-"+r.ID+".json", diag)
+			failClusterCase(t, "retained-history-and-raw-effects", "released run %s did not reach a terminal status: %v (%s)", r.ID, err, diag.summary())
+		}
 		require.Len(t, got.Tasks, 1, "in-flight run %s changed its public task count", r.ID)
 		// Preserve the pre-upgrade event tuples and join every raw pod effect
 		// to the persisted task_started payload for that durable attempt.
@@ -1675,8 +1861,13 @@ func TestLifecycleClusterAfterUpgrade(t *testing.T) {
 		"run": queuedBefore, "durable_task": queuedBeforeProof, "current_start_nonces": queuedBeforeStarts,
 		"task_events": queuedBeforeEvents, "raw_events": queuedBeforeRaw})
 	releaseRecordedRun(t, queued.ID)
-	queued, err := c.awaitRunStatus(ctx, queued.JobID, queued.ID, func(r apiRun) bool { return isTerminal(r.Status) }, 5*time.Minute)
-	require.NoError(t, err)
+	queuedJobID, queuedRunID := queued.JobID, queued.ID
+	queued, err := c.awaitRunStatus(ctx, queuedJobID, queuedRunID, func(r apiRun) bool { return isTerminal(r.Status) }, 5*time.Minute)
+	if err != nil {
+		diag := captureClusterRunTimeoutDiagnostic(ctx, h, base, c, clusterRecorderURL, ns, "queued", queuedJobID, queuedRunID, queued, err)
+		writeJSON(t, "cluster-queued-timeout-"+queuedRunID+".json", diag)
+		failClusterCase(t, "retained-history-and-raw-effects", "released queued run %s did not reach a terminal status: %v (%s)", queuedRunID, err, diag.summary())
+	}
 	require.Equal(t, "succeeded", queued.Status)
 	require.Len(t, queued.Tasks, 1, "queued run has no unique terminal task attempt")
 	proof, err := readClusterTaskProof(ctx, h, base, queued.ID, queued.Tasks[0].ID)

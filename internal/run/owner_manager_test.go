@@ -393,3 +393,115 @@ func TestOwnerManager_CompleteUnownedRunFallsBack(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.Owned, "an unowned run must report Owned=false so the caller falls back")
 }
+
+// TestOwnerManager_ReacquiringRunAtHigherGenerationReplacesStaleState pins the
+// lease-loss + re-acquisition path: if node A owned a run at gen 1, lost it to
+// node B (gen 2), and took it back at gen 3, OwnsGeneration must report false
+// for gen 3, CompleteInstanceForGeneration must not apply gen-3 completions to
+// stale gen-1 state, and Recover(runID, 3) must replace the stale entry, reset
+// gen-2 in-flight tasks, and finish the run at gen 3.
+func TestOwnerManager_ReacquiringRunAtHigherGenerationReplacesStaleState(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	store := NewStore(db)
+	runID, taskA, taskB := seedTwoTaskRun(t, db, store, "")
+	cfg := CheckpointConfig{Events: 1, Interval: time.Hour, KeepFulls: 3}
+
+	mgrA := NewOwnerManager(store, cfg)
+	require.NoError(t, mgrA.Adopt(runID, 1))
+	require.NoError(t, store.ClaimTaskForDispatch(runID, taskA, "worker-gen1", 1, time.Minute, true))
+	mgrA.MarkDispatched(runID, taskA, "worker-gen1", 1, time.Now().Add(time.Minute).UnixMilli())
+
+	// Peer B takes over at generation 2, resets gen-1's task, and claims taskA
+	// on a different worker at owner_generation = 2.
+	_, err := store.ResetOwnerInFlightTasks(runID, 2)
+	require.NoError(t, err)
+	require.NoError(t, store.ClaimTaskForDispatch(runID, taskA, "dead-worker-gen2", 2, time.Minute, true))
+
+	// Node A re-acquires the lease at generation 3 while still holding stale
+	// gen-1 state in memory.
+	require.True(t, mgrA.Owns(runID))
+	require.True(t, mgrA.OwnsGeneration(runID, 1))
+	require.False(t, mgrA.OwnsGeneration(runID, 3))
+
+	// A completion arriving for generation 3 before recovery must not be
+	// applied against the stale generation-1 state.
+	unready, err := mgrA.CompleteInstanceForGeneration(runID, taskA, uuid.Nil, 3, TaskStatusSucceeded, "success", "", "worker-gen3", nil, nil, nil)
+	require.NoError(t, err)
+	require.False(t, unready.Owned)
+
+	// Recover at generation 3 replaces the stale gen-1 entry and resets gen-2's
+	// in-flight task back to pending.
+	rec, err := mgrA.Recover(runID, 3)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{taskA}, rec.Ready)
+	require.True(t, mgrA.OwnsGeneration(runID, 3))
+	require.False(t, mgrA.OwnsGeneration(runID, 1))
+
+	var rowA models.TaskRun
+	require.NoError(t, db.Where("job_run_id = ? AND task_id = ?", runID, taskA).First(&rowA).Error)
+	require.Equal(t, string(TaskStatusPending), rowA.Status)
+	require.Empty(t, rowA.ClaimedBy)
+
+	// Re-dispatch and complete both tasks at generation 3.
+	for idx, tid := range []uuid.UUID{taskA, taskB} {
+		ready := mgrA.ReadyForDispatch(runID)
+		require.Len(t, ready, 1)
+		require.Equal(t, tid, ready[0].TaskID)
+		require.NoError(t, store.ClaimTaskForDispatch(runID, tid, "worker-gen3", 3, time.Minute, true))
+		mgrA.MarkDispatched(runID, ready[0].ExecutionRef(), "worker-gen3", ready[0].Attempt, time.Now().Add(time.Minute).UnixMilli())
+		res, cErr := mgrA.CompleteInstanceForGeneration(runID, tid, uuid.Nil, 3, TaskStatusSucceeded, "success", "", "worker-gen3", nil, nil, nil)
+		require.NoError(t, cErr)
+		require.True(t, res.Owned)
+		require.Equal(t, idx == 1, res.Complete)
+	}
+
+	var completedA models.TaskRun
+	require.NoError(t, db.Where("job_run_id = ? AND task_id = ?", runID, taskA).First(&completedA).Error)
+	require.Equal(t, int64(3), completedA.OwnerGeneration)
+
+	finalRun, err := store.Get(runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusSucceeded, finalRun.Status)
+}
+
+// TestOwnerManager_RecoverFinalizesCompletedRunStillMarkedRunning pins recovery
+// when every task row already reached a terminal state (e.g., the prior owner
+// crashed or hit transient DB contention between CompleteTaskOwner and
+// store.Complete): Recover must finalize job_runs before publishing, and abort
+// recovery if finalization fails so the next dispatch tick retries.
+func TestOwnerManager_RecoverFinalizesCompletedRunStillMarkedRunning(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	store := NewStore(db)
+	runID, taskA, taskB := seedTwoTaskRun(t, db, store, "node-1")
+	require.NoError(t, db.Model(&models.TaskRun{}).Where("job_run_id = ?", runID).Update("claimed_by", "node-1").Error)
+
+	// Persist terminal task rows directly without finalizing job_runs, matching
+	// an owner crash or transient finalize failure right after CompleteTaskOwner.
+	require.NoError(t, store.CompleteTaskOwner(runID, taskA, TaskStatusSucceeded, "success", "", "node-1", nil, nil, 1, 1, nil, nil))
+	require.NoError(t, store.CompleteTaskOwner(runID, taskB, TaskStatusSucceeded, "success", "", "node-1", nil, nil, 2, 1, nil, nil))
+
+	before, err := store.Get(runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusRunning, before.Status)
+
+	// A transient failure while finalizing must abort recovery before publishing
+	// so the next tick retries instead of stranding the run in "running".
+	armed := failNextUpdate(t, db)
+	armed.Store(true)
+	mgr := NewOwnerManager(store, CheckpointConfig{Events: 1, Interval: time.Hour, KeepFulls: 3})
+	_, err = mgr.Recover(runID, 2)
+	require.Error(t, err)
+	require.False(t, armed.Load())
+	require.False(t, mgr.Owns(runID), "failed finalization must not publish ownership")
+
+	// Next tick recovers and finalizes the run.
+	res, err := mgr.Recover(runID, 2)
+	require.NoError(t, err)
+	require.True(t, res.Complete)
+
+	after, err := store.Get(runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusSucceeded, after.Status)
+}

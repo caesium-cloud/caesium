@@ -3,6 +3,7 @@ package run
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -199,18 +200,32 @@ func (m *OwnerManager) forget(runID uuid.UUID) (*ownedRun, bool) {
 }
 
 // put publishes a freshly-built ownedRun into the map, unless the run was
-// invalidated after epoch was taken or another goroutine published first.
-// Idempotent: a second put for an already-tracked run keeps the existing entry.
+// invalidated after epoch was taken or another goroutine already published the
+// same or a newer generation.  A higher lease generation replaces an older
+// tracked entry (e.g., this node lost the lease to a peer and later took it
+// back at a higher generation), marking the superseded copy stale so no
+// in-flight goroutine can checkpoint it.
 func (m *OwnerManager) put(runID uuid.UUID, or *ownedRun, epoch uint64) putOutcome {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.epochs[runID] != epoch {
+		m.mu.Unlock()
 		return putStale
 	}
-	if _, ok := m.runs[runID]; ok {
-		return putAlreadyTracked
+	var replaced *ownedRun
+	if existing, ok := m.runs[runID]; ok {
+		if existing.gen >= or.gen {
+			m.mu.Unlock()
+			return putAlreadyTracked
+		}
+		replaced = existing
 	}
 	m.runs[runID] = or
+	m.mu.Unlock()
+	if replaced != nil {
+		replaced.mu.Lock()
+		replaced.stale = true
+		replaced.mu.Unlock()
+	}
 	// The stamp is deliberately KEPT. Deleting it here would reset the run to
 	// the "never invalidated" value of 0, and a rebuild that snapshotted 0
 	// before the first invalidation would then match again after an
@@ -223,10 +238,11 @@ func (m *OwnerManager) put(runID uuid.UUID, or *ownedRun, epoch uint64) putOutco
 
 // Adopt seeds a fresh in-memory state for a run this node created and owns at
 // the given generation.  Topology is loaded from the catalog (outside any lock).
-// Idempotent: a second Adopt for an already-tracked run is a no-op.
+// Idempotent: a second Adopt for an already-tracked run at the same or newer
+// generation is a no-op.
 func (m *OwnerManager) Adopt(runID uuid.UUID, generation int64) error {
 	for attempt := 1; ; attempt++ {
-		if _, ok := m.get(runID); ok {
+		if existing, ok := m.get(runID); ok && existing.gen >= generation {
 			return nil
 		}
 		epoch := m.invalidationEpoch(runID)
@@ -342,6 +358,7 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 	}
 	var allRows []models.TaskRun
 	var catalog []models.Task
+	var jobRun models.JobRun
 	if m.store != nil && m.store.DB() != nil {
 		if err := m.store.DB().Where("job_run_id = ?", runID).Find(&allRows).Error; err != nil {
 			return RecoveryResult{}, nil, err
@@ -351,8 +368,7 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 		// disagree after a partial write, so the catalog stays authoritative.
 		// Without them a takeover drops the group's in-flight cap for the rest
 		// of the run.
-		var jobRun models.JobRun
-		if err := m.store.DB().Select("job_id").First(&jobRun, "id = ?", runID).Error; err == nil {
+		if err := m.store.DB().Select("job_id", "status").First(&jobRun, "id = ?", runID).Error; err == nil {
 			if err := m.store.DB().Where("job_id = ?", jobRun.JobID).Find(&catalog).Error; err != nil {
 				return RecoveryResult{}, nil, err
 			}
@@ -379,6 +395,43 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 	// skips a row that already finished; reap deletes that leftover pod too.
 	StopRecoveredRuntimes("owner_takeover", recovered)
 	m.store.ReapAbandonedKubernetesPods(runID)
+	// If every task already reached a terminal row (e.g., the prior owner
+	// crashed or hit transient contention between CompleteTaskOwner and
+	// store.Complete), finalize job_runs before publishing the completed state.
+	// Failing here aborts recovery so the next tick retries instead of leaving
+	// the run stuck "running" with a published complete snapshot.
+	//
+	// Match finalizeFoldedRun's contract for abandoned partition retries: a
+	// failure-free completion carrying a skipped fan-out instance belongs to the
+	// caller that abandoned the retry so Complete(nil) cannot race ahead of the
+	// caller's abandon failure reason.
+	if res.Complete && jobRun.Status != "" && !slices.Contains(terminalRunStatuses(), jobRun.Status) {
+		abandonedPartition := false
+		if !rs.HasFailures() {
+			for i := range allRows {
+				row := &allRows[i]
+				if row.Status == string(TaskStatusSkipped) && (row.PartitionCount > 0 || row.PartitionValue != "") {
+					abandonedPartition = true
+					break
+				}
+			}
+		}
+		if !abandonedPartition {
+			var runErr error
+			if rs.HasFailures() {
+				runErr = fmt.Errorf("run %s completed with failed task(s)", runID)
+			}
+			if cErr := m.store.Complete(runID, runErr); cErr != nil {
+				if errors.Is(cErr, ErrRunHasPendingWork) {
+					if rErr := m.store.InvalidateRunCheckpoints(runID); rErr != nil {
+						log.Warn("owner manager: failed to invalidate checkpoints after recovered finalize refusal",
+							"run_id", runID, "error", rErr)
+					}
+				}
+				return RecoveryResult{}, nil, fmt.Errorf("run owner: finalize recovered run %s: %w", runID, cErr)
+			}
+		}
+	}
 	or := &ownedRun{
 		state:  rs,
 		writer: NewCheckpointWriter(m.store, runID, m.cfg),
@@ -391,6 +444,19 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 func (m *OwnerManager) Owns(runID uuid.UUID) bool {
 	_, ok := m.get(runID)
 	return ok
+}
+
+// OwnsGeneration reports whether this node is tracking in-memory state for
+// runID at the exact lease generation. A stale generation (e.g., this node lost
+// the lease to a peer and later took it back at a higher generation) returns
+// false so the dispatch loop rebuilds state and resets the prior owner's
+// in-flight tasks.
+func (m *OwnerManager) OwnsGeneration(runID uuid.UUID, generation int64) bool {
+	or, ok := m.get(runID)
+	if !ok {
+		return false
+	}
+	return or.gen == generation
 }
 
 // HeldRunIDs returns the runs this process is tracking in memory.  The dispatch
@@ -674,8 +740,18 @@ func (m *OwnerManager) Complete(runID, taskID uuid.UUID, status TaskStatus, resu
 }
 
 func (m *OwnerManager) CompleteInstance(runID, taskID, taskRunID uuid.UUID, status TaskStatus, result, errMsg, claimedBy string, output map[string]string, branchSelections []string, partitions []pkgtask.Partition) (CompleteResult, error) {
+	return m.CompleteInstanceForGeneration(runID, taskID, taskRunID, 0, status, result, errMsg, claimedBy, output, branchSelections, partitions)
+}
+
+// CompleteInstanceForGeneration is CompleteInstance fenced to ownerGeneration
+// when ownerGeneration > 0. If this manager still holds an older generation
+// (re-acquired lease not yet recovered by the dispatch loop) or a superseded
+// entry, it reports Owned: false so /internal/complete answers 503
+// owner_not_ready and the worker retries once recovery publishes the new
+// generation.
+func (m *OwnerManager) CompleteInstanceForGeneration(runID, taskID, taskRunID uuid.UUID, ownerGeneration int64, status TaskStatus, result, errMsg, claimedBy string, output map[string]string, branchSelections []string, partitions []pkgtask.Partition) (CompleteResult, error) {
 	or, ok := m.get(runID)
-	if !ok {
+	if !ok || (ownerGeneration > 0 && or.gen != ownerGeneration) {
 		return CompleteResult{Owned: false}, nil
 	}
 
@@ -692,6 +768,10 @@ func (m *OwnerManager) CompleteInstance(runID, taskID, taskRunID uuid.UUID, stat
 	status = effectiveTerminalStatus(status, result)
 
 	or.mu.Lock()
+	if or.stale {
+		or.mu.Unlock()
+		return CompleteResult{Owned: false}, nil
+	}
 
 	// Every transition below is staged on a CLONE and published only after the
 	// durable write commits.  Applying to the authoritative state first and
@@ -949,17 +1029,22 @@ func (m *OwnerManager) ReclaimExpiredClaims(runID uuid.UUID) []uuid.UUID {
 	stale := or.stale
 	or.mu.Unlock()
 	if stale {
-		// A release that could not discard the run's checkpoints kept the
-		// run so the stale snapshot cannot be restored. This tick is the
-		// retry: once the store cooperates the run is forgotten and a
-		// recovering owner rebuilds it from the rows.
-		if err := m.Release(runID); err != nil {
-			log.Warn("owner manager: stale run release still failing; will retry", "run_id", runID, "error", err)
+		// Only retry Release when this stale entry is still the map's active
+		// entry (a failed checkpoint-invalidation Release kept it there). A
+		// superseded entry replaced by a newer generation is already out of
+		// m.runs and must not release the new generation.
+		if current, ok := m.get(runID); ok && current == or {
+			if err := m.Release(runID); err != nil {
+				log.Warn("owner manager: stale run release still failing; will retry", "run_id", runID, "error", err)
+			}
 		}
 		return nil
 	}
 	or.mu.Lock()
 	defer or.mu.Unlock()
+	if or.stale {
+		return nil
+	}
 
 	now := time.Now()
 	// Two cheap gates before the query, in order of cost: nothing in flight whose

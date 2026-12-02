@@ -714,7 +714,8 @@ func start(cmd *cobra.Command, args []string) error {
 		runStore.WithLeaseStore(leaseStore)
 
 		token := strings.TrimSpace(vars.InternalWakeupToken)
-		ownerDispatchHandler = dispatch.NewHandler(runStore, leaseStore, vars.NodeAddress, token)
+		ownerDispatchHandler = dispatch.NewHandler(runStore, leaseStore, vars.NodeAddress, token).
+			WithClaimLeaseTTL(vars.WorkerLeaseTTL)
 
 		// B3: when the in-memory advancement flag is on, build the OwnerManager
 		// and route both completion application (handler) and dispatch (loop)
@@ -752,6 +753,7 @@ func start(cmd *cobra.Command, args []string) error {
 			Interval:         vars.RunOwnerDispatchInterval,
 			BatchSize:        vars.RunOwnerDispatchBatch,
 			Deadline:         vars.RunOwnerDispatchDeadline,
+			WorkerLeaseTTL:   vars.WorkerLeaseTTL,
 			ProgressDeadline: vars.RunOwnerDispatchProgressDeadline,
 			LeaseTTL:         vars.RunLeaseTTL,
 			LeaseStore:       leaseStore,
