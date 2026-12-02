@@ -1,0 +1,124 @@
+diff --git a/src/raft/replication.c b/src/raft/replication.c
+index d8711d7..febdc96 100644
+--- a/src/raft/replication.c
++++ b/src/raft/replication.c
+@@ -576,8 +576,17 @@ out:
+ 	index = request->index;
+ 	raft_free(request);
+ 	if (status != 0) {
+-		if (index <= logLastIndex(r->log)) {
+-			logTruncate(r->log, index);
++		/* Never truncate while shutting down (logClose frees the log)
++		 * or at/below commit_index: a majority of followers may have
++		 * already committed and applied these entries while the
++		 * leader's own disk write was still pending, so truncating
++		 * them would both violate Raft safety and abort in sm_move. */
++		if (r->state != RAFT_UNAVAILABLE) {
++			raft_index truncate_index =
++			    index > r->commit_index ? index : r->commit_index + 1;
++			if (truncate_index <= logLastIndex(r->log)) {
++				logTruncate(r->log, truncate_index);
++			}
+ 		}
+ 		if (r->state == RAFT_LEADER) {
+ 			convertToFollower(r);
+@@ -1025,10 +1034,13 @@ out:
+ 	logRelease(r->log, request->index, request->args.entries,
+ 		   request->args.n_entries);
+ 
+-	/* If the write failed, we need to truncate the log. */
+-	if (status != 0) {
+-		if (request->index <= logLastIndex(r->log)) {
+-			logTruncate(r->log, request->index);
++	/* If the write failed, we need to truncate any uncommitted entries,
++	 * unless the server is shutting down. */
++	if (status != 0 && r->state != RAFT_UNAVAILABLE) {
++		raft_index truncate_index =
++		    request->index > r->commit_index ? request->index : r->commit_index + 1;
++		if (truncate_index <= logLastIndex(r->log)) {
++			logTruncate(r->log, truncate_index);
+ 		}
+ 	}
+ 
+diff --git a/test/raft/integration/test_replication.c b/test/raft/integration/test_replication.c
+index f5a9c7a..c8f2694 100644
+--- a/test/raft/integration/test_replication.c
++++ b/test/raft/integration/test_replication.c
+@@ -1275,3 +1275,77 @@ TEST(replication, receiveSameWithPendingSend, setUp, tearDown, 0, NULL)
+     CLUSTER_STEP_UNTIL_APPLIED(2, 3, 1000);
+     return MUNIT_OK;
+ }
++
++/* A leader with slow disk commits and applies an entry via follower quorum
++ * before its own local disk write fails. appendLeaderCb must not truncate
++ * already-committed entries, which would violate the entry state machine and
++ * abort in sm_move (#587). */
++TEST(replication, failPersistCommittedEntry, setUp, tearDown, 0, NULL)
++{
++    struct fixture *f = data;
++    CLUSTER_GROW;
++
++    /* Server 0's local disk write for entry 2 (initial barrier) is slow and
++     * will fail after followers 1 and 2 have already committed it. */
++    CLUSTER_SET_DISK_LATENCY(0, 1000);
++    raft_fixture_append_fault(&f->cluster, 0, 0);
++
++    BOOTSTRAP_START_AND_ELECT;
++
++    /* Followers 1 and 2 form a majority, so server 0 commits and applies
++     * entry 2 while its own disk write is still pending. */
++    CLUSTER_STEP_UNTIL_APPLIED(0, 2, 500);
++    munit_assert_int(CLUSTER_RAFT(0)->last_stored, ==, 1);
++    munit_assert_int(CLUSTER_RAFT(0)->commit_index, ==, 2);
++    munit_assert_int(CLUSTER_RAFT(0)->last_applied, ==, 2);
++
++    /* Let server 0's local disk write fail and verify it steps down cleanly
++     * without aborting in sm_move or truncating committed entry 2. */
++    CLUSTER_STEP_UNTIL_STATE_IS(0, RAFT_FOLLOWER, 2000);
++    munit_assert_int(CLUSTER_RAFT(0)->commit_index, ==, 2);
++    munit_assert_int(CLUSTER_RAFT(0)->last_applied, ==, 2);
++
++    return MUNIT_OK;
++}
++
++/* Same slow-disk leader scenario as failPersistCommittedEntry, plus an
++ * uncommitted entry appended right behind the committed one. When the
++ * committed entry's local disk write fails, appendLeaderCb must preserve the
++ * committed entry while still truncating the uncommitted suffix. */
++TEST(replication, failPersistCommittedAndUncommittedEntries, setUp, tearDown, 0, NULL)
++{
++    struct fixture *f = data;
++    struct raft_apply req;
++    CLUSTER_GROW;
++
++    CLUSTER_SET_DISK_LATENCY(0, 1000);
++    raft_fixture_append_fault(&f->cluster, 0, 0);
++
++    BOOTSTRAP_START_AND_ELECT;
++
++    /* Entry 2 (initial barrier) is committed and applied by followers 1 and 2
++     * while server 0's own disk write for entry 2 is still pending. */
++    CLUSTER_STEP_UNTIL_APPLIED(0, 2, 500);
++    munit_assert_int(CLUSTER_RAFT(0)->last_stored, ==, 1);
++    munit_assert_int(CLUSTER_RAFT(0)->commit_index, ==, 2);
++    munit_assert_int(CLUSTER_RAFT(0)->last_applied, ==, 2);
++
++    /* Disconnect followers so entry 3 cannot commit before entry 2's disk
++     * write fails. */
++    CLUSTER_DISCONNECT(0, 1);
++    CLUSTER_DISCONNECT(0, 2);
++    req.data = (void *)(intptr_t)RAFT_LEADERSHIPLOST;
++    CLUSTER_APPLY_ADD_X(0, &req, 1, NULL);
++
++    /* Entry 2's disk write fails: entry 2 stays committed, uncommitted entry 3
++     * is truncated, and server 0 steps down cleanly. */
++    CLUSTER_STEP_UNTIL_STATE_IS(0, RAFT_FOLLOWER, 2000);
++    munit_assert_int(CLUSTER_RAFT(0)->commit_index, ==, 2);
++    munit_assert_int(CLUSTER_RAFT(0)->last_applied, ==, 2);
++    munit_assert_ullong(raft_last_index(CLUSTER_RAFT(0)), ==, 2);
++
++    /* Let entry 3's queued disk write drain as well. */
++    CLUSTER_STEP_UNTIL_ELAPSED(2000);
++
++    return MUNIT_OK;
++}

@@ -15,6 +15,13 @@ WORKDIR /bld/dqlite
 COPY build/patches/dqlite-query-schema.patch /tmp/dqlite-query-schema.patch
 RUN git apply --check /tmp/dqlite-query-schema.patch && \
     git apply /tmp/dqlite-query-schema.patch
+# A leader in a 3+ node cluster can commit and apply an entry via follower
+# quorum before its own disk append completes. Closing the node or hitting a
+# disk error then fires appendLeaderCb(status != 0) and must not truncate
+# committed entries or truncate during shutdown, which aborts in sm_move (#587).
+COPY build/patches/dqlite-append-truncate.patch /tmp/dqlite-append-truncate.patch
+RUN git apply --check /tmp/dqlite-append-truncate.patch && \
+    git apply /tmp/dqlite-append-truncate.patch
 # --enable-static also emits /usr/lib/libdqlite.a alongside the shared library.
 # The shared library is what the release image links (unchanged); the archive is
 # what build/Dockerfile's `cli-static` stage links for the bare-host CLI
@@ -24,7 +31,10 @@ RUN autoreconf -i && \
     CFLAGS="-Wno-error=maybe-musttail-local-addr" \
     CXXFLAGS="-Wno-error=maybe-musttail-local-addr" \
     ./configure --disable-backtrace --prefix=/usr --enable-static && \
-    make -j$(nproc) install
+    make -j$(nproc) install && \
+    make -j$(nproc) CFLAGS="-Wno-error=maybe-musttail-local-addr -Wno-error=suggest-attribute=noreturn" raft-core-integration-test && \
+    ./raft-core-integration-test replication/failPersistCommittedEntry && \
+    ./raft-core-integration-test replication/failPersistCommittedAndUncommittedEntries
 
 # -------- Stage 2: Lean builder for compiling the release binary --------
 FROM golang:1.27.1-alpine3.23 AS builder
