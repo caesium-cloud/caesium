@@ -114,7 +114,10 @@ RELEASE_LANES = tuple(job for job, lane in LANES.items() if lane.role == RELEASE
 RELEASE_LANE_SELECTION = ",".join(LANES[job].token for job in RELEASE_LANES)
 
 # ci.yml jobs whose own result must be `success` before anything is published.
-RELEASE_REQUIRED_JOBS = ("changes", "ci-ok", "images", "images-arm64", "qualification")
+RELEASE_REQUIRED_JOBS = (
+    "changes", "ci-ok", "images", "images-arm64",
+    "cli-darwin-arm64", "cli-darwin-amd64", "qualification",
+)
 
 # Report artifact (one directory per artifact under --evidence-dir) -> gate.
 RELEASE_REQUIRED_EVIDENCE = {
@@ -122,8 +125,15 @@ RELEASE_REQUIRED_EVIDENCE = {
     **{job: (LANES[job].artifact, LANES[job].gate) for job in RELEASE_LANES},
 }
 
-# Native CLI smoke gate (scripts/ci-cli-smoke.sh): binary -> runner `uname -m`.
+# Native CLI smoke gate (scripts/ci-cli-smoke.sh, scripts/ci-cli-darwin-smoke.sh):
+# arch -> expected native runner `uname -m`.
 CLI_ARCHES = {"amd64": "x86_64", "arm64": "aarch64"}
+DARWIN_CLI_ARCHES = {"amd64": "x86_64", "arm64": "arm64"}
+CLI_BINARIES = tuple(
+    (f"caesium-linux-{arch}", machine) for arch, machine in CLI_ARCHES.items()
+) + tuple(
+    (f"caesium-darwin-{arch}", machine) for arch, machine in DARWIN_CLI_ARCHES.items()
+)
 
 # Lanes that exist but are never required to publish, and why.
 NOT_REQUIRED_TO_PUBLISH = {
@@ -191,30 +201,30 @@ def read_marker(path):
 def verify_cli(cli_dir):
     """The native CLI smoke/checksum gate, re-checked before anything publishes."""
     problems, lines = [], []
-    for arch, machine in CLI_ARCHES.items():
-        name = f"caesium-linux-{arch}"
+    for name, machine in CLI_BINARIES:
+        label = name.removeprefix("caesium-")
         binary = Path(cli_dir) / name
         marker = Path(cli_dir) / f"{name}.smoke-ok"
         if not binary.is_file():
-            problems.append(f"native CLI {arch}: {binary} is absent")
+            problems.append(f"native CLI {label}: {binary} is absent")
             continue
         if not marker.is_file():
-            problems.append(f"native CLI {arch}: {marker.name} is absent; the {arch} build never smoke-tested it")
+            problems.append(f"native CLI {label}: {marker.name} is absent; the {label} build never smoke-tested it")
             continue
         try:
             fields = read_marker(marker)
         except OSError as err:
-            problems.append(f"native CLI {arch}: unreadable marker: {err}")
+            problems.append(f"native CLI {label}: unreadable marker: {err}")
             continue
         actual = hashlib.sha256(binary.read_bytes()).hexdigest()
         if fields.get("binary") != name:
-            problems.append(f"native CLI {arch}: marker names binary {fields.get('binary')!r}, want {name!r}")
+            problems.append(f"native CLI {label}: marker names binary {fields.get('binary')!r}, want {name!r}")
         if fields.get("sha256") != actual:
-            problems.append(f"native CLI {arch}: marker sha256 {fields.get('sha256')!r} != binary sha256 {actual!r}")
+            problems.append(f"native CLI {label}: marker sha256 {fields.get('sha256')!r} != binary sha256 {actual!r}")
         if fields.get("runner_arch") != machine:
             problems.append(
-                f"native CLI {arch}: smoke ran on {fields.get('runner_arch')!r}, not natively on {machine!r}")
-        lines.append(f"native CLI {arch}: sha256 {actual}, smoke on {fields.get('runner_arch')}")
+                f"native CLI {label}: smoke ran on {fields.get('runner_arch')!r}, not natively on {machine!r}")
+        lines.append(f"native CLI {label}: sha256 {actual}, smoke on {fields.get('runner_arch')}")
     return problems, lines
 
 

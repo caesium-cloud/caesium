@@ -339,11 +339,11 @@ push-multiarch:
 #   just tag=v0.1.0 cli     # a specific release
 #   just cli                # newest published release (resolved with gh)
 #
-# On Linux the statically linked binary attached to the release is used when
-# it is available (a real host binary, no container). Everywhere else — macOS
-# included — the CLI is a thin wrapper that runs the release image, because
-# the executable inside that image is dynamically linked against musl,
-# libdqlite, libuv, lz4 and sqlite3 and is not portable to the host.
+# On Linux and macOS the native release binary (`caesium-linux-<arch>` or
+# `caesium-darwin-<arch>`) is used when attached to the release (a real host
+# binary, no container). Everywhere else — or for releases published before
+# native darwin binaries — the CLI falls back to a thin wrapper that runs the
+# release image.
 #
 # The wrapper resolves the host Docker/Podman socket at invocation time
 # (DOCKER_HOST unix://, CAESIUM_SOCK, Docker Desktop paths, then the engine
@@ -371,22 +371,27 @@ cli:
     out_dir="{{ repo_dir }}/.tmp/caesium-cli"
     mkdir -p "$out_dir"
 
-    # Preferred on Linux: the static binary attached to the release.
-    if [ "$(uname -s)" = "Linux" ] && command -v gh >/dev/null 2>&1; then
+    # Preferred on Linux and macOS: the native binary attached to the release.
+    os_name="$(uname -s)"
+    if { [ "$os_name" = "Linux" ] || [ "$os_name" = "Darwin" ]; } && command -v gh >/dev/null 2>&1; then
+        case "$os_name" in
+            Linux) os_slug="linux" ;;
+            Darwin) os_slug="darwin" ;;
+        esac
         case "$(uname -m)" in
-            x86_64|amd64) asset="caesium-linux-amd64" ;;
-            aarch64|arm64) asset="caesium-linux-arm64" ;;
+            x86_64|amd64) asset="caesium-${os_slug}-amd64" ;;
+            aarch64|arm64) asset="caesium-${os_slug}-arm64" ;;
             *) asset="" ;;
         esac
         if [ -n "$asset" ] && \
            gh release download "$tag" --pattern "$asset" \
                --output "$out_dir/caesium" --clobber >/dev/null 2>&1; then
             chmod +x "$out_dir/caesium"
-            echo "Installed the static ${asset} from release ${tag}:"
+            echo "Installed the native ${asset} from release ${tag}:"
             echo "  $out_dir/caesium"
             exit 0
         fi
-        echo "No ${asset:-static} asset on release ${tag}; falling back to the container wrapper."
+        echo "No ${asset:-native} asset on release ${tag}; falling back to the container wrapper."
     fi
 
     image="{{ publish_image_ref }}:${tag}"
@@ -415,6 +420,11 @@ cli:
     if [ "$(uname -s)" != "Linux" ]; then
         echo "note: on $(uname -s) the wrapper cannot use host networking; address a server on this machine as http://host.docker.internal:8080"
     fi
+
+# Build a native macOS `caesium` CLI binary from this checkout into
+# ./.tmp/caesium-cli/caesium (arm64 or amd64, defaults to host arch).
+build-darwin-cli arch="":
+    bash "{{ repo_dir }}/scripts/build-darwin-cli.sh" "{{ repo_dir }}/.tmp/caesium-cli/caesium" "{{ arch }}"
 
 unit-test: builder-full
     {{ container_cli }} run --rm --platform {{ platform }} \

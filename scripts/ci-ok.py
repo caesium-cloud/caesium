@@ -80,6 +80,8 @@ SELECTORS = {
     # failure reports as this job rather than as a skipped consumer.
     "robustness-image": ("images",),
     "images-arm64": ("images",),
+    "cli-darwin-arm64": ("go", "ui", "ci"),
+    "cli-darwin-amd64": ("go", "ui", "ci"),
     "reagents": ("go", "reagents", "ci"),
     "reagents-arm64": ("go", "reagents", "ci"),
     "lint": ("go", "reagents", "ci"),
