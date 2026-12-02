@@ -24,18 +24,19 @@ SHUTDOWN_RESULT_TESTS = {
 class HermeticIntegrationSelectorTests(unittest.TestCase):
     def test_all_original_requirements_and_shutdown_validators_are_selected(self):
         expected = [name for names in runner.TESTS.values() for name in names]
-        self.assertEqual(len(expected), 45)
-        self.assertEqual(len(set(expected)), 45)
+        self.assertEqual(len(expected), 46)
+        self.assertEqual(len(set(expected)), 46)
         self.assertEqual(
             {package: len(names) for package, names in runner.TESTS.items()},
             {
                 "./test/connectors/fixture": 7,
-                "./test/robustness": 10,
+                "./test/robustness": 11,
                 "./test/lifecycle": 8,
                 "./test/robustness/cluster": 15,
                 "./test/performance": 5,
             },
         )
+        self.assertIn("TestOwnerCrashRecoveryReadHistory", runner.TESTS["./test/robustness"])
         self.assertTrue(SHUTDOWN_RESULT_TESTS <= set(runner.TESTS["./test/robustness"]))
         self.assertEqual(set(runner.TESTS["./test/connectors/fixture"][-4:]), {
             "TestFixtureProxyRecordsSanitizedTerminalReadOutcome",
