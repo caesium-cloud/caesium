@@ -255,7 +255,10 @@ egress. The rest of the fixture is otherwise fully hermetic
 
 ### `tf-runner` (`tf-plan`, `tf-apply`, `tf-drift`)
 
-One binary, three subcommands selected by the manifest's `command:`.
+One binary, three subcommands selected by the manifest's `command:`. Docker
+and Podman pass the subcommand to the image's entrypoint, for example
+`["tf-plan"]`. For Kubernetes, include the executable in the command
+array, as in `["/usr/local/bin/tf-runner", "tf-plan"]`.
 
 Shared env:
 

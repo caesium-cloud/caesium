@@ -1,0 +1,37 @@
+# Hermetic RWX static PV/PVC for infra-deploy reagent scenarios on single-node
+# kind CI clusters.
+#
+# Uses the `caesium-rwx` StorageClass defined in rwx-storage-kind.yaml. The
+# hostPath `/var/lib/caesium-infra-fixtures` inside the kind control-plane node
+# is bind-mounted from `<repo>/.tmp/infra-fixtures` via kind `extraMounts`, so
+# the integration test runner can stage/edit git fixture repositories and
+# inspect Terraform state/cache files while Kubernetes pods mount per-scenario
+# subdirectories via `volumeMounts[].subPath`.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: caesium-integration-infra-rwx
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: caesium-rwx
+  hostPath:
+    path: /var/lib/caesium-infra-fixtures
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: caesium-integration-infra-rwx
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: caesium-rwx
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: caesium-integration-infra-rwx

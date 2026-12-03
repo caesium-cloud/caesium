@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,22 +22,31 @@ import (
 const (
 	// infraLaneEnv gates every TestInfra* scenario. Lanes that bring up a
 	// server without building/loading the reagent images (e.g. default Docker
-	// shards, helm/kubernetes) keep this unset so they skip explicitly instead
-	// of drifting red when reagent images are absent. Both the Docker infra
-	// lanes (`just integration-test-infra`) and the Podman lanes
+	// shards) keep this unset so they skip explicitly instead of drifting red
+	// when reagent images are absent. The Docker infra lanes
+	// (`just integration-test-infra`), Podman lanes
 	// (`just integration-test-podman` / `just integration-test-infra-podman` /
-	// CI `podman-integration-test`) build/load the reagents and enable this.
+	// CI `podman-integration-test`), and Kubernetes/Helm lanes
+	// (CI `helm-integration-test`)
+	// build/load the reagents and enable this.
 	infraLaneEnv = "CAESIUM_INFRA_LANE"
 
 	// reagentImageTagEnv selects which locally built reagent images the
-	// scenarios reference. `just integration-up-infra` and
-	// `just integration-up-podman` build/load them at the lane's tag.
+	// scenarios reference. `just integration-up-infra`,
+	// `just integration-up-podman`, and the Helm/kind lane build/load them at
+	// the lane's tag.
 	reagentImageTagEnv = "CAESIUM_REAGENT_IMAGE_TAG"
 
 	// hostProjectRootEnv carries the repo root as the *host* container daemon
 	// (Docker or Podman) sees it. See hostProjectRoot below for why that is not
 	// the same path this process uses.
 	hostProjectRootEnv = "CAESIUM_HOST_PROJECT_ROOT"
+
+	// k8sInfraPVCEnv names the pre-provisioned ReadWriteMany PVC backed by
+	// `<repo>/.tmp/infra-fixtures` (via kind extraMounts) that Kubernetes
+	// infra-lane pods mount with per-fixture subPaths.
+	k8sInfraPVCEnv     = "CAESIUM_K8S_INFRA_PVC"
+	defaultK8sInfraPVC = "caesium-integration-infra-rwx"
 )
 
 // requireInfraLane skips with an explicit, actionable reason unless the infra
@@ -45,12 +55,69 @@ func (s *IntegrationTestSuite) requireInfraLane() {
 	s.T().Helper()
 	if strings.TrimSpace(os.Getenv(infraLaneEnv)) != "true" {
 		s.T().Skipf(
-			"infra lane not enabled: set %s=true and run `just integration-test-infra` (docker) "+
-				"or `just integration-test-infra-podman` (podman), which builds/loads the "+
-				"caesiumcloud/{git-source,tf-discover,tf-warm,tf-runner} images this scenario mounts",
+			"infra lane not enabled: set %s=true and run `just integration-test-infra` (docker), "+
+				"`just integration-test-infra-podman` (podman), or the Helm CI infra phase "+
+				"(kubernetes). These lanes build/load the caesiumcloud/{git-source,tf-discover,tf-warm,tf-runner} "+
+				"images this scenario mounts",
 			infraLaneEnv,
 		)
 	}
+}
+
+func (s *IntegrationTestSuite) k8sInfraPVC() string {
+	if pvc := strings.TrimSpace(os.Getenv(k8sInfraPVCEnv)); pvc != "" {
+		return pvc
+	}
+	return defaultK8sInfraPVC
+}
+
+// infraVolumeSource renders a job-level volume `source:` entry: a bind mount
+// on Docker/Podman, or the pre-provisioned RWX PVC on Kubernetes.
+func (s *IntegrationTestSuite) infraVolumeSource(hostPath string) string {
+	if s.engineType == "kubernetes" {
+		return fmt.Sprintf("pvc: %q", s.k8sInfraPVC())
+	}
+	return fmt.Sprintf("bind: %q", hostPath)
+}
+
+// infraVolumeMount renders one `volumeMounts:` flow entry. On Kubernetes the
+// shared RWX PVC is partitioned per fixture/role via `subPath`.
+func (s *IntegrationTestSuite) infraVolumeMount(volume, mountPath, subPath string, readOnly bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "{volume: %s, path: %s", volume, mountPath)
+	if readOnly {
+		b.WriteString(", readOnly: true")
+	}
+	if s.engineType == "kubernetes" && subPath != "" {
+		fmt.Fprintf(&b, ", subPath: %q", subPath)
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// Kubernetes sets the pod's command (entrypoint). Docker and Podman
+// supply the subcommand to the entrypoint from the image.
+func (s *IntegrationTestSuite) infraRunnerCommand(subcommand string) string {
+	if s.engineType == "kubernetes" {
+		return fmt.Sprintf(`["/usr/local/bin/tf-runner", %q]`, subcommand)
+	}
+	return fmt.Sprintf(`[%q]`, subcommand)
+}
+
+// infraCacheMetadata returns optional job-level `metadata.cache` YAML.
+//
+// On Kubernetes, locally built reagent images loaded via `kind load` have no
+// remote registry manifest, and Kubernetes digest resolution intentionally
+// treats unpushed mutable tags as unresolvable (see
+// test/kubernetes_cache_identity.py). Disabling digest pinning at the job
+// level keeps `CAESIUM_CACHE_ENABLED=true` active for change-gating assertions
+// while preserving the server-wide `CAESIUM_CACHE_PIN_DIGESTS=true` default
+// for registry-backed images.
+func (s *IntegrationTestSuite) infraCacheMetadata() string {
+	if s.engineType == "kubernetes" {
+		return "\n  cache:\n    pinDigests: false"
+	}
+	return ""
 }
 
 // reagentImage returns the reference for one reagent role image. The tag is
@@ -101,26 +168,40 @@ type infraFixture struct {
 	hostRoot      string
 	hostRepo      string
 	hostWorkspace string
+
+	// fixtureSubPath is this fixture's directory name relative to
+	// `.tmp/infra-fixtures`, used as the PVC subPath prefix on Kubernetes.
+	fixtureSubPath string
+}
+
+// subPath returns the forward-slash subPath within the shared Kubernetes infra
+// PVC for a path under this fixture root.
+func (f *infraFixture) subPath(parts ...string) string {
+	elems := append([]string{f.fixtureSubPath}, parts...)
+	return path.Join(elems...)
 }
 
 // newInfraFixture copies reagents/testdata/infra to a fresh directory, commits it
 // as a git repository, and registers cleanup.
 //
 // The copy lives under the repo's own .tmp/ rather than os.TempDir(): the
-// directory has to be reachable from the host daemon, and the repo root is the
-// one path this container and the host agree on.
+// directory has to be reachable from the host daemon (and from kind via
+// extraMounts), and the repo root is the one path this container and the host
+// agree on.
 func (s *IntegrationTestSuite) newInfraFixture(name string) *infraFixture {
 	s.T().Helper()
 
-	rel := filepath.Join(".tmp", "infra-fixtures", fmt.Sprintf("%s-%d", name, time.Now().UnixNano()))
+	dirName := fmt.Sprintf("%s-%d", name, time.Now().UnixNano())
+	rel := filepath.Join(".tmp", "infra-fixtures", dirName)
 	f := &infraFixture{
-		s:             s,
-		root:          filepath.Join(s.projectRoot, rel),
-		repo:          filepath.Join(s.projectRoot, rel, "repo"),
-		workspace:     filepath.Join(s.projectRoot, rel, "workspace"),
-		hostRoot:      filepath.Join(s.hostProjectRoot(), rel),
-		hostRepo:      filepath.Join(s.hostProjectRoot(), rel, "repo"),
-		hostWorkspace: filepath.Join(s.hostProjectRoot(), rel, "workspace"),
+		s:              s,
+		root:           filepath.Join(s.projectRoot, rel),
+		repo:           filepath.Join(s.projectRoot, rel, "repo"),
+		workspace:      filepath.Join(s.projectRoot, rel, "workspace"),
+		hostRoot:       filepath.Join(s.hostProjectRoot(), rel),
+		hostRepo:       filepath.Join(s.hostProjectRoot(), rel, "repo"),
+		hostWorkspace:  filepath.Join(s.hostProjectRoot(), rel, "workspace"),
+		fixtureSubPath: dirName,
 	}
 
 	require.NoError(s.T(), os.MkdirAll(f.workspace, 0o755))

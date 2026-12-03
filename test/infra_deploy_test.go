@@ -77,10 +77,14 @@ type infraDeployFixture struct {
 	hostSrc, hostState, hostCache string
 
 	// namedVolumes maps a logical volume name (src, tfstate, tfcache) to a
-	// Docker named volume, replacing the bind source for that volume. It is
-	// empty for every scenario but the fresh-volume one; see
-	// newInfraNamedVolumeFixture.
+	// Docker/Podman named volume, replacing the bind source for that volume. It
+	// is empty for every scenario but the fresh-volume one; see
+	// newInfraFreshVolumeFixture.
 	namedVolumes map[string]string
+	// freshVolumes omits the `prepare` step on the first-run fresh-volume
+	// scenario (both Docker/Podman named volumes and fresh Kubernetes RWX PVC
+	// subPaths).
+	freshVolumes bool
 }
 
 // reagentImageUID/GID are the unprivileged user every reagent role runs as
@@ -90,9 +94,13 @@ const (
 	reagentImageGID = 10001
 )
 
-// volumeSource renders one volume's `source:` body: a Docker named volume when
-// the scenario asked for one, otherwise the host bind path.
+// volumeSource renders one volume's `source:` body: the pre-provisioned RWX PVC
+// on Kubernetes, a Docker/Podman named volume when the scenario asked for one,
+// otherwise the host bind path.
 func (f *infraDeployFixture) volumeSource(logical, hostPath string) string {
+	if f.s.engineType == "kubernetes" {
+		return fmt.Sprintf("pvc: %q", f.s.k8sInfraPVC())
+	}
 	if name, ok := f.namedVolumes[logical]; ok {
 		return fmt.Sprintf("volume: %q", name)
 	}
@@ -131,9 +139,9 @@ func (s *IntegrationTestSuite) newInfraDeployFixture(name string) *infraDeployFi
 // On Docker (rootful daemon, no userns remap), a BIND mount takes the host
 // directory's ownership as it finds it — the image's own /src, /cache and
 // /state (and their 10001:10001 ownership) only reach a volume the engine
-// populates from the image, i.e. a fresh NAMED volume or a PVC. So the
-// operator action for a bind is to chown the directory to 10001:10001 with
-// mode 0775, exactly as docs/infrastructure-deployment.md prescribes.
+// populates from the image, i.e. a fresh named volume. For a bind mount or
+// Kubernetes PVC subPath, the fixture directory supplies the ownership and
+// permissions.
 //
 // On rootless Podman, container uid 10001 maps into the host user's subuid
 // range (not host uid 10001), while this test runner container runs as host
@@ -142,7 +150,7 @@ func (s *IntegrationTestSuite) newInfraDeployFixture(name string) *infraDeployFi
 // (the reagent roles) with only the read/execute `other` bits and fail every
 // bind-backed scenario with EACCES. Opening the bind mount root to 0777 lets
 // rootless Podman's mapped uids write into the fixture dirs while
-// TestInfraFreshNamedVolumesAreWritableByTheReagentImages still exercises
+// TestInfraFreshVolumesAreWritable still exercises
 // fresh Podman named volumes with zero bind-mount chmodding.
 func (s *IntegrationTestSuite) prepareBindDirForReagent(dir string) {
 	s.T().Helper()
@@ -155,19 +163,21 @@ func (s *IntegrationTestSuite) prepareBindDirForReagent(dir string) {
 	s.Require().NoError(os.Chmod(dir, 0o775))
 }
 
-// newInfraNamedVolumeFixture is the deploy fixture with the three pipeline
-// volumes on FRESH Docker/Podman named volumes rather than bind mounts.
-//
-// This is the shape both shipped manifests use and the one a bind mount cannot
-// exercise: Docker and Podman create a named volume by copying the image's
-// content and ownership from the path it is first mounted at, so it is the
-// image — not the operator — that decides whether the volume is writable. The
-// volume names carry the scenario and a timestamp so a re-run never inherits a
-// volume an earlier run already made writable.
-func (s *IntegrationTestSuite) newInfraNamedVolumeFixture(name string) *infraDeployFixture {
+// newInfraFreshVolumeFixture gives the first pipeline run empty storage.
+// Docker and Podman copy mount-point ownership from the first image to mount a
+// named volume. Kubernetes gets fresh subPaths with the fixture's UID and GID.
+func (s *IntegrationTestSuite) newInfraFreshVolumeFixture(name string) *infraDeployFixture {
 	s.T().Helper()
 
 	f := s.newInfraDeployFixture(name)
+	f.freshVolumes = true
+	if s.engineType == "kubernetes" {
+		// On Kubernetes, image mount-point ownership does not populate a PVC
+		// (docs/infrastructure-deployment.md): the cluster-side prerequisite is
+		// pre-provisioned 10001:10001 ownership (or fsGroup). newInfraDeployFixture
+		// already prepared fresh empty 10001:10001 subPaths under the RWX PVC.
+		return f
+	}
 	stamp := time.Now().UnixNano()
 	f.namedVolumes = map[string]string{}
 	for _, logical := range []string{"src", "tfstate", "tfcache"} {
@@ -237,7 +247,7 @@ func (s *IntegrationTestSuite) writePipelinePreamble(b *strings.Builder, f *infr
 apiVersion: v1
 kind: Job
 metadata:
-  alias: %s
+  alias: %s%s
 trigger:
   type: cron
   configuration:
@@ -245,7 +255,7 @@ trigger:
 volumes:
   - name: fixture
     source:
-      bind: %q
+      %s
   - name: src
     source:
       %s
@@ -256,7 +266,8 @@ volumes:
     source:
       %s
 steps:
-`, alias, f.hostRepo,
+`, alias, s.infraCacheMetadata(),
+		s.infraVolumeSource(f.hostRepo),
 		f.volumeSource("src", f.hostSrc),
 		f.volumeSource("tfstate", f.hostState),
 		f.volumeSource("tfcache", f.hostCache))
@@ -275,16 +286,16 @@ steps:
 	// it. Letting a reagent image touch the volume first is what makes the image's
 	// own ownership apply.
 	checkoutDeps := ""
-	if len(f.namedVolumes) == 0 {
-		b.WriteString(`  - name: prepare
+	if !f.freshVolumes {
+		fmt.Fprintf(b, `  - name: prepare
     image: alpine:3.23
     cache: false
     command: ["sh", "-c", "find /src -mindepth 1 -delete && echo cleared"]
     volumeMounts:
-      - {volume: src, path: /src}
+      - %s
     next: [checkout]
 
-`)
+`, s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), false))
 		checkoutDeps = "    dependsOn: [prepare]\n"
 	}
 	fmt.Fprintf(b, `  - name: checkout
@@ -296,8 +307,8 @@ steps:
       GIT_SPARSE: %q
       DEST: "/src"
     volumeMounts:
-      - {volume: fixture, path: /fixture, readOnly: true}
-      - {volume: src, path: /src}
+      - %s
+      - %s
 
   - name: warm-cache
     image: %s
@@ -307,9 +318,14 @@ steps:
       SRC: "/src"
       CACHE_DIR: "/cache"
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
-      - {volume: tfcache, path: /cache}
-`, s.reagentImage("git-source"), checkoutDeps, sparse, s.reagentImage("tf-warm"))
+      - %s
+      - %s
+`, s.reagentImage("git-source"), checkoutDeps, sparse,
+		s.infraVolumeMount("fixture", "/fixture", f.subPath("repo"), true),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), false),
+		s.reagentImage("tf-warm"),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true),
+		s.infraVolumeMount("tfcache", "/cache", f.subPath("workspace", "cache"), false))
 }
 
 // deployManifest renders the hand-written three-step-per-stack pipeline.
@@ -330,16 +346,18 @@ func (s *IntegrationTestSuite) deployManifest(f *infraDeployFixture, alias, spar
       SCAN_ROOT: "/src/%[3]s"
       TF_WORKSPACE: "default"
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
+      - %[6]s
 
   - name: plan-%[1]s
     image: %[4]s
-    command: ["tf-plan"]
+    command: %[7]s
     cache:
       version: 1
       chain: values
     dependsOn: [%[5]s]
-`, stack.Name, s.reagentImage("tf-discover"), stack.root(), s.reagentImage("tf-runner"), strings.Join(planDeps, ", "))
+`, stack.Name, s.reagentImage("tf-discover"), stack.root(), s.reagentImage("tf-runner"), strings.Join(planDeps, ", "),
+			s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true),
+			s.infraRunnerCommand("tf-plan"))
 
 		if stack.Leaf {
 			fmt.Fprintf(&b, "    type: branch\n    next: [apply-%s]\n", stack.Name)
@@ -352,7 +370,7 @@ func (s *IntegrationTestSuite) deployManifest(f *infraDeployFixture, alias, spar
 		if stack.Leaf {
 			fmt.Fprintf(&b, "      APPLY_STEP: %q\n", "apply-"+stack.Name)
 		}
-		s.writeRunnerMounts(&b)
+		s.writeRunnerMounts(&b, f)
 
 		// The dataset name carries the job alias as its environment segment.
 		// A dataset is global — Caesium rejects two jobs producing the same
@@ -364,7 +382,7 @@ func (s *IntegrationTestSuite) deployManifest(f *infraDeployFixture, alias, spar
 		fmt.Fprintf(&b, `
   - name: apply-%[1]s
     image: %[2]s
-    command: ["tf-apply"]
+    command: %[4]s
     cache:
       version: 1
       chain: values
@@ -375,9 +393,9 @@ func (s *IntegrationTestSuite) deployManifest(f *infraDeployFixture, alias, spar
         - name: "stack:%[3]s/%[1]s"
     env:
       PLAN_STEP: "plan-%[1]s"
-`, stack.Name, s.reagentImage("tf-runner"), alias)
+`, stack.Name, s.reagentImage("tf-runner"), alias, s.infraRunnerCommand("tf-apply"))
 		s.writeRunnerEnv(&b, f, stack)
-		s.writeRunnerMounts(&b)
+		s.writeRunnerMounts(&b, f)
 	}
 
 	return b.String()
@@ -422,12 +440,16 @@ func (s *IntegrationTestSuite) writeRunnerEnv(b *strings.Builder, _ *infraDeploy
 // single-writer invariant of design §3.4: a filesystem mirror is safe under
 // parallel `init` only because nothing else writes to it, and `readOnly: true`
 // is the shipped primitive that enforces it (§5.7).
-func (s *IntegrationTestSuite) writeRunnerMounts(b *strings.Builder) {
-	b.WriteString(`    volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
-      - {volume: tfstate, path: /state}
-      - {volume: tfcache, path: /cache, readOnly: true}
-`)
+func (s *IntegrationTestSuite) writeRunnerMounts(b *strings.Builder, f *infraDeployFixture) {
+	fmt.Fprintf(b, `    volumeMounts:
+      - %s
+      - %s
+      - %s
+`,
+		s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true),
+		s.infraVolumeMount("tfstate", "/state", f.subPath("workspace", "state"), false),
+		s.infraVolumeMount("tfcache", "/cache", f.subPath("workspace", "cache"), true),
+	)
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -852,13 +874,13 @@ func (s *IntegrationTestSuite) driftManifest(f *infraDeployFixture, alias, spars
 		fmt.Fprintf(&b, `
   - name: drift-%[1]s
     image: %[2]s
-    command: ["tf-drift"]
+    command: %[4]s
     cache: false
     dependsOn: [%[3]s]
     env:
-`, stack.Name, s.reagentImage("tf-runner"), previous)
+`, stack.Name, s.reagentImage("tf-runner"), previous, s.infraRunnerCommand("tf-drift"))
 		s.writeRunnerEnv(&b, f, stack)
-		s.writeRunnerMounts(&b)
+		s.writeRunnerMounts(&b, f)
 		// Serialized rather than parallel so a failing stack cannot race a
 		// healthy one into being skipped, which would make the "the other
 		// stacks still report clean" half of the assertion flaky.
@@ -1067,25 +1089,13 @@ func (s *IntegrationTestSuite) TestInfraDeployEmptyPlanIsGreenInBothForms() {
 // Fresh volumes are writable by the reagent images
 // ---------------------------------------------------------------------------
 
-// TestInfraFreshNamedVolumesAreWritableByTheReagentImages is the first-run
-// scenario: brand-new volumes, nothing pre-created, nothing chowned by hand.
-//
-// Every role image ends as uid 10001, and Docker and Podman create a named
-// volume by copying the image's content — ownership included — from the path it
-// is first mounted at. So if the image does not carry /src, /cache and /state
-// owned by that user, a fresh volume is created root:root and the first role to
-// write to it fails with a bare "Permission denied": the reference manifests
-// break at checkout, warm or plan on their very first run against a new
-// environment, and a Kubernetes PVC has the same shape.
-//
-// The rest of this file uses bind mounts, where ownership comes from the host
-// directory and the image contributes nothing — so no other scenario here can
-// see this. That is precisely why it went unnoticed: the fixture's `chmod 0777`
-// made the lane pass whatever the images did with their mount points.
-func (s *IntegrationTestSuite) TestInfraFreshNamedVolumesAreWritableByTheReagentImages() {
+// TestInfraFreshVolumesAreWritable runs the first deployment against empty
+// storage without a prepare step. It exercises image ownership on Docker and
+// Podman named volumes and pre-provisioned ownership on Kubernetes PVCs.
+func (s *IntegrationTestSuite) TestInfraFreshVolumesAreWritable() {
 	s.requireInfraLane()
 
-	f := s.newInfraNamedVolumeFixture("fresh-volume")
+	f := s.newInfraFreshVolumeFixture("fresh-volume")
 	alias := fmt.Sprintf("infra-fresh-volume-%d", time.Now().UnixNano())
 
 	// One stack is enough, and it is the cheapest shape that still touches all
@@ -1095,7 +1105,7 @@ func (s *IntegrationTestSuite) TestInfraFreshNamedVolumesAreWritableByTheReagent
 	// scheduled container as well.
 	job := s.applyDeployJob(f, alias, "stacks/** modules/**", []deployStack{{Name: "network"}})
 
-	run := s.runDeploy(job, "fresh named volumes")
+	run := s.runDeploy(job, "fresh volumes")
 	if run.run.Status != "succeeded" {
 		for _, task := range run.run.Tasks {
 			if task.Error != "" {
@@ -1110,9 +1120,7 @@ func (s *IntegrationTestSuite) TestInfraFreshNamedVolumesAreWritableByTheReagent
 		}
 	}
 	s.Require().Equal("succeeded", run.run.Status,
-		"a pipeline over FRESH named volumes must work with no manual chown: if a role reports "+
-			"\"permission denied\" on /src, /cache or /state, the runtime stage of build/Dockerfile.reagents "+
-			"is no longer creating them owned by 10001. Statuses: %v", run.statuses)
+		"reagents must be able to write to fresh storage on %s; statuses: %v", s.engineType, run.statuses)
 
 	// Each volume was actually written, so a green run cannot mean the steps
 	// quietly did nothing.
@@ -1155,7 +1163,7 @@ func (s *IntegrationTestSuite) keyedCacheManifest(
 apiVersion: v1
 kind: Job
 metadata:
-  alias: %s
+  alias: %s%s
 trigger:
   type: cron
   configuration:
@@ -1163,26 +1171,26 @@ trigger:
 volumes:
   - name: fixture
     source:
-      bind: %q
+      %s
   - name: src
     source:
-      bind: %q
+      %s
   - name: tfstate-network
     source:
-      bind: %q
+      %s
   - name: tfstate-canary
     source:
-      bind: %q
+      %s
   - name: tfcache
     source:
-      bind: %q
+      %s
 steps:
   - name: prepare
     image: alpine:3.23
     cache: false
     command: ["sh", "-c", "find /src -mindepth 1 -delete && echo cleared"]
     volumeMounts:
-      - {volume: src, path: /src}
+      - %s
     next: [checkout]
 
   - name: checkout
@@ -1195,8 +1203,8 @@ steps:
       GIT_SPARSE: "stacks/network/** modules/** drift/canary/**"
       DEST: "/src"
     volumeMounts:
-      - {volume: fixture, path: /fixture, readOnly: true}
-      - {volume: src, path: /src}
+      - %s
+      - %s
     next: [warm-network]
 
   - name: warm-network
@@ -1208,8 +1216,8 @@ steps:
       CACHE_DIR: "/cache"
       CACHE_KEY: "network"
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
-      - {volume: tfcache, path: /cache}
+      - %s
+      - %s
     next: [warm-canary]
 
   - name: warm-canary
@@ -1221,23 +1229,40 @@ steps:
       CACHE_DIR: "/cache"
       CACHE_KEY: "canary"
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
-      - {volume: tfcache, path: /cache}
+      - %s
+      - %s
     next: [plan-network, plan-canary]
-`, alias, f.hostRepo, f.hostSrc, hostNetworkState, hostCanaryState, f.hostCache,
-		s.reagentImage("git-source"), s.reagentImage("tf-warm"), s.reagentImage("tf-warm"))
+`, alias, s.infraCacheMetadata(),
+		s.infraVolumeSource(f.hostRepo),
+		s.infraVolumeSource(f.hostSrc),
+		s.infraVolumeSource(hostNetworkState),
+		s.infraVolumeSource(hostCanaryState),
+		s.infraVolumeSource(f.hostCache),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), false),
+		s.reagentImage("git-source"),
+		s.infraVolumeMount("fixture", "/fixture", f.subPath("repo"), true),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), false),
+		s.reagentImage("tf-warm"),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true),
+		s.infraVolumeMount("tfcache", "/cache", f.subPath("workspace", "cache"), false),
+		s.reagentImage("tf-warm"),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true),
+		s.infraVolumeMount("tfcache", "/cache", f.subPath("workspace", "cache"), false))
 
 	type chain struct {
-		name, root, stateVolume, variable string
+		name, root, stateVolume, stateSubPath, variable string
 	}
+	srcRO := s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true)
+	cacheRO := s.infraVolumeMount("tfcache", "/cache", f.subPath("workspace", "cache"), true)
 	for _, stack := range []chain{
-		{name: "network", root: "stacks/network", stateVolume: "tfstate-network"},
-		{name: "canary", root: "drift/canary", stateVolume: "tfstate-canary", variable: `      TF_VAR_canary_path: "/state/canary.txt"`},
+		{name: "network", root: "stacks/network", stateVolume: "tfstate-network", stateSubPath: f.subPath("workspace", "state", "keyed-network")},
+		{name: "canary", root: "drift/canary", stateVolume: "tfstate-canary", stateSubPath: f.subPath("workspace", "state", "keyed-canary"), variable: `      TF_VAR_canary_path: "/state/canary.txt"`},
 	} {
+		stateRW := s.infraVolumeMount(stack.stateVolume, "/state", stack.stateSubPath, false)
 		fmt.Fprintf(&b, `
   - name: plan-%[1]s
     image: %[2]s
-    command: ["tf-plan"]
+    command: %[8]s
     cache: false
     dependsOn: [warm-canary]
     env:
@@ -1249,16 +1274,16 @@ steps:
       CHECKPOINT_DISABLE: "1"
       HTTP_PROXY: "http://127.0.0.1:1"
       HTTPS_PROXY: "http://127.0.0.1:1"
-%[5]s
+%[4]s
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
-      - {volume: %[4]s, path: /state}
-      - {volume: tfcache, path: /cache, readOnly: true}
+      - %[5]s
+      - %[6]s
+      - %[7]s
     next: [apply-%[1]s]
 
   - name: apply-%[1]s
     image: %[2]s
-    command: ["tf-apply"]
+    command: %[9]s
     cache: false
     dependsOn: [plan-%[1]s]
     env:
@@ -1271,16 +1296,16 @@ steps:
       CHECKPOINT_DISABLE: "1"
       HTTP_PROXY: "http://127.0.0.1:1"
       HTTPS_PROXY: "http://127.0.0.1:1"
-%[5]s
+%[4]s
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
-      - {volume: %[4]s, path: /state}
-      - {volume: tfcache, path: /cache, readOnly: true}
+      - %[5]s
+      - %[6]s
+      - %[7]s
     next: [drift-%[1]s]
 
   - name: drift-%[1]s
     image: %[2]s
-    command: ["tf-drift"]
+    command: %[10]s
     cache: false
     dependsOn: [apply-%[1]s]
     env:
@@ -1292,12 +1317,13 @@ steps:
       CHECKPOINT_DISABLE: "1"
       HTTP_PROXY: "http://127.0.0.1:1"
       HTTPS_PROXY: "http://127.0.0.1:1"
-%[5]s
+%[4]s
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
-      - {volume: %[4]s, path: /state}
-      - {volume: tfcache, path: /cache, readOnly: true}
-`, stack.name, s.reagentImage("tf-runner"), stack.root, stack.stateVolume, stack.variable)
+      - %[5]s
+      - %[6]s
+      - %[7]s
+`, stack.name, s.reagentImage("tf-runner"), stack.root, stack.variable, srcRO, stateRW, cacheRO,
+			s.infraRunnerCommand("tf-plan"), s.infraRunnerCommand("tf-apply"), s.infraRunnerCommand("tf-drift"))
 	}
 	return b.String()
 }
