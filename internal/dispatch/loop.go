@@ -451,6 +451,20 @@ type nsDispatchQueue struct {
 	candIdx   []int
 }
 
+func (q *nsDispatchQueue) nextCandidate() (*preparedRunBatch, dispatchCandidate, bool) {
+	for range len(q.batches) {
+		idx := q.runIdx % len(q.batches)
+		q.runIdx = (idx + 1) % len(q.batches)
+		if q.candIdx[idx] < len(q.batches[idx].candidates) {
+			batch := q.batches[idx]
+			cand := batch.candidates[q.candIdx[idx]]
+			q.candIdx[idx]++
+			return batch, cand, true
+		}
+	}
+	return nil, dispatchCandidate{}, false
+}
+
 type plannedDispatch struct {
 	batch     *preparedRunBatch
 	candidate dispatchCandidate
@@ -609,78 +623,88 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 		return
 	}
 
-	// Single active namespace (quota-capped): honor its task budget while
-	// preserving bounded concurrent dispatch.
-	if len(queues) == 1 {
-		q := queues[0]
-		for _, batch := range q.batches {
-			if ctx.Err() != nil {
-				return
-			}
-			cands := batch.candidates
-			if q.hasQuota {
-				if q.remaining <= 0 {
-					return
-				}
-				if len(cands) > q.remaining {
-					cands = cands[:q.remaining]
-				}
-				q.remaining -= len(cands)
-			}
-			l.dispatchPreparedBatch(ctx, batch, cands, peers)
-		}
-		return
-	}
-
-	// Multiple active namespaces: select tasks in strict round-robin order
-	// across namespaces (cycling across runs within each namespace and
-	// honoring maxConcurrentTasks budgets), then send them through the bounded
-	// concurrent dispatch pool so a slow or unreachable peer never blocks
-	// healthy namespaces and rate-limit tokens are only spent after worker
-	// capability/placement checks pass.
-	planned := l.planRoundRobinDispatches(ctx, queues)
-	if len(planned) == 0 {
-		return
-	}
-	l.dispatchPlanned(ctx, planned, peers)
+	// Dispatch round-robin across active namespaces (and runs within each
+	// namespace) through the bounded concurrent pool. Checking worker
+	// capability/placement before rate-limit acquisition ensures unschedulable
+	// tasks never spend tokens, and decrementing a namespace's task budget only
+	// after both checks pass ensures rate-limited or unschedulable candidates
+	// never waste a maxConcurrentTasks slot.
+	l.dispatchRoundRobinQueues(ctx, queues, peers)
 }
 
-func (l *DispatchLoop) planRoundRobinDispatches(ctx context.Context, queues []*nsDispatchQueue) []plannedDispatch {
-	var planned []plannedDispatch
+func (l *DispatchLoop) dispatchRoundRobinQueues(ctx context.Context, queues []*nsDispatchQueue, peers []peer) {
+	const maxConcurrent = 16
+	total := 0
+	for _, q := range queues {
+		for _, b := range q.batches {
+			total += len(b.candidates)
+		}
+	}
+	if total == 0 {
+		return
+	}
+	sem := make(chan struct{}, min(total, maxConcurrent))
+	members := l.currentMembers(peers)
+	var wg sync.WaitGroup
+
+roundLoop:
 	for {
 		progressed := false
 		for _, q := range queues {
 			if ctx.Err() != nil {
-				return planned
+				break roundLoop
 			}
 			if q.hasQuota && q.remaining <= 0 {
 				continue
 			}
-			var pickedBatch *preparedRunBatch
-			var pickedCand dispatchCandidate
-			for range len(q.batches) {
-				idx := q.runIdx % len(q.batches)
-				q.runIdx = (idx + 1) % len(q.batches)
-				if q.candIdx[idx] < len(q.batches[idx].candidates) {
-					pickedBatch = q.batches[idx]
-					pickedCand = pickedBatch.candidates[q.candIdx[idx]]
-					q.candIdx[idx]++
+			for {
+				if ctx.Err() != nil {
+					break roundLoop
+				}
+				batch, cand, ok := q.nextCandidate()
+				if !ok {
 					break
 				}
+				progressed = true
+				select {
+				case <-ctx.Done():
+					break roundLoop
+				case sem <- struct{}{}:
+				}
+				if ctx.Err() != nil {
+					<-sem
+					break roundLoop
+				}
+				// Refresh healthy peers right before building each request so a
+				// peer benched by an earlier network failure in this tick is
+				// skipped immediately.
+				activePeers := l.healthyPeers(members)
+				req, p, buildOK := l.buildDispatchRequest(ctx, batch, cand, activePeers)
+				if !buildOK {
+					<-sem
+					continue
+				}
+				if !l.acquireRateLimit(ctx, batch.runID, req.TaskID, cand.executionRef) {
+					<-sem
+					continue
+				}
+				if q.hasQuota {
+					q.remaining--
+				}
+				wg.Add(1)
+				go func(p peer, req DispatchRequest, runID uuid.UUID, quarantine bool) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					l.postOne(ctx, runID, p, req, quarantine)
+				}(p, req, batch.runID, cand.quarantine)
+				break
 			}
-			if pickedBatch == nil {
-				continue
-			}
-			progressed = true
-			if q.hasQuota {
-				q.remaining--
-			}
-			planned = append(planned, plannedDispatch{batch: pickedBatch, candidate: pickedCand})
 		}
 		if !progressed {
-			return planned
+			break
 		}
 	}
+	wg.Wait()
 }
 
 // takeOverExpiredLeases sweeps expired run leases for the in-memory owner.

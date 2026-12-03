@@ -124,9 +124,9 @@ func seedOwnedRunWithPendingTasks(t *testing.T, db *gorm.DB, leaseStore *run.Lea
 }
 
 // TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks verifies that
-// push-dispatch plans tasks in strict round-robin order across namespaces
-// within a single tick, rotates the starting namespace across ticks, and
-// dispatches every planned task across namespaces.
+// push-dispatch interleaves tasks in strict round-robin order across
+// namespaces within a single tick, rotates the starting namespace across
+// ticks, and dispatches every task across namespaces.
 func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 	db := testutil.OpenTestDB(t)
 	t.Cleanup(func() { testutil.CloseDB(db) })
@@ -136,15 +136,23 @@ func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 	store := run.NewStore(db)
 	leaseStore := run.NewLeaseStore(db)
 
+	const (
+		peerA = "peer-a:9001"
+		peerB = "peer-b:9001"
+	)
+
 	var mu sync.Mutex
 	countsByNS := map[string]int{}
+	workersByNS := map[string][]string{}
 	nsByRun := map[uuid.UUID]string{}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req DispatchRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		mu.Lock()
-		countsByNS[nsByRun[req.RunID]]++
+		ns := nsByRun[req.RunID]
+		countsByNS[ns]++
+		workersByNS[ns] = append(workersByNS[ns], req.WorkerNode)
 		mu.Unlock()
 		// Mark dispatched row running so the next tick does not re-dispatch it.
 		require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", req.TaskRunID).
@@ -153,49 +161,39 @@ func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	nodeID, apiPort := serverNodeID(t, srv)
-	runA, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "alpha", 3, "", 0)
-	runB, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "beta", 3, "", 0)
+	runA, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, peerA, "alpha", 3, "", 0)
+	runB, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, peerA, "beta", 3, "", 0)
 	nsByRun[runA] = "alpha"
 	nsByRun[runB] = "beta"
 
 	loop := NewDispatchLoop(DispatchLoopConfig{
-		NodeID:     nodeID,
-		APIPort:    apiPort,
-		Token:      loopToken,
-		LeaseStore: leaseStore,
-		Store:      store,
-		Peers:      &testPeerLister{peers: []string{nodeID}},
+		NodeID:      peerA,
+		Token:       loopToken,
+		LeaseStore:  leaseStore,
+		Store:       store,
+		Peers:       &testPeerLister{peers: []string{peerA, peerB}},
+		PeerBaseURL: func(string) string { return srv.URL },
 	})
 
-	// Verify exact round-robin selection order across namespaces.
-	batchA := loop.prepareRunBatch(t.Context(), runA, 1, "alpha", []peer{{nodeID: nodeID, baseURL: srv.URL}})
-	batchB := loop.prepareRunBatch(t.Context(), runB, 1, "beta", []peer{{nodeID: nodeID, baseURL: srv.URL}})
-	require.NotNil(t, batchA)
-	require.NotNil(t, batchB)
-	planned := loop.planRoundRobinDispatches(t.Context(), []*nsDispatchQueue{
-		{namespace: "alpha", remaining: -1, batches: []*preparedRunBatch{batchA}, candIdx: []int{0}},
-		{namespace: "beta", remaining: -1, batches: []*preparedRunBatch{batchB}, candIdx: []int{0}},
-	})
-	var plannedOrder []string
-	for _, item := range planned {
-		plannedOrder = append(plannedOrder, item.batch.namespace)
-	}
-	require.Equal(t, []string{"alpha", "beta", "alpha", "beta", "alpha", "beta"}, plannedOrder)
-
-	// Tick 1: serves alpha first (sets fairNsCursor="alpha") and dispatches all 6 tasks.
+	// Tick 1: alpha and beta interleave strictly (alpha gets even counter slots
+	// -> peerA; beta gets odd counter slots -> peerB), proving strict
+	// round-robin selection order even under concurrent HTTP dispatch.
 	loop.tick(t.Context())
 	mu.Lock()
 	require.Equal(t, 3, countsByNS["alpha"])
 	require.Equal(t, 3, countsByNS["beta"])
+	require.Equal(t, []string{peerA, peerA, peerA}, workersByNS["alpha"], "alpha must get counter slots 0,2,4")
+	require.Equal(t, []string{peerB, peerB, peerB}, workersByNS["beta"], "beta must get counter slots 1,3,5")
+	workersByNS = map[string][]string{}
 	mu.Unlock()
 	loop.fairMu.Lock()
 	require.Equal(t, "alpha", loop.fairNsCursor)
 	loop.fairMu.Unlock()
 
-	// Tick 2: rotates past "alpha" so "beta" goes first.
-	runA2, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "alpha", 1, "", 0)
-	runB2, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "beta", 1, "", 0)
+	// Tick 2: rotates past "alpha" so "beta" goes first (slot 6 -> peerA) and
+	// "alpha" goes second (slot 7 -> peerB).
+	runA2, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, peerA, "alpha", 1, "", 0)
+	runB2, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, peerA, "beta", 1, "", 0)
 	nsByRun[runA2] = "alpha"
 	nsByRun[runB2] = "beta"
 
@@ -203,6 +201,8 @@ func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 	mu.Lock()
 	require.Equal(t, 4, countsByNS["alpha"])
 	require.Equal(t, 4, countsByNS["beta"])
+	require.Equal(t, []string{peerA}, workersByNS["beta"], "tick 2 rotates to serve beta first")
+	require.Equal(t, []string{peerB}, workersByNS["alpha"], "tick 2 serves alpha second")
 	mu.Unlock()
 	loop.fairMu.Lock()
 	require.Equal(t, "beta", loop.fairNsCursor)
@@ -753,4 +753,132 @@ namespaces:
 	var tok models.NamespaceRateLimitToken
 	require.NoError(t, db.First(&tok, "namespace = ? AND resource = ?", "alpha", "vendor-api").Error)
 	require.Equal(t, 1, tok.Consumed)
+}
+
+// TestDispatchLoopRateLimitedCandidateDoesNotWasteTaskQuotaSlot verifies that
+// when a namespace carries quotas.maxConcurrentTasks (e.g., 1) and its first
+// candidate is rejected by a rate limit, the namespace's task-quota budget is
+// NOT wasted: the next runnable candidate in that namespace is selected and
+// dispatched in the exact same tick (for both multi-namespace and single-
+// namespace quota-capped ticks).
+func TestDispatchLoopRateLimitedCandidateDoesNotWasteTaskQuotaSlot(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	useDispatchPolicy(t, `apiVersion: v1
+kind: AccessPolicy
+namespaces:
+  default: {}
+  alpha:
+    quotas:
+      maxConcurrentTasks: 1
+  beta: {}
+`)
+
+	store := run.NewStore(db)
+	leaseStore := run.NewLeaseStore(db)
+	now := time.Date(2026, 12, 3, 12, 0, 15, 0, time.UTC)
+	limiter := ratelimit.NewLimiter(db, ratelimit.WithClock(func() time.Time { return now }))
+
+	// Pre-exhaust "busy-api" (limit 1/1m) in alpha so candidate 0 will be
+	// rate-limited while candidate 1 (on "free-api") and candidate 2 remain
+	// runnable.
+	ok, err := limiter.AcquireInNamespace(t.Context(), "alpha", "busy-api", 1, 1, time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	var mu sync.Mutex
+	var dispatched []uuid.UUID
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req DispatchRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		mu.Lock()
+		dispatched = append(dispatched, req.TaskRunID)
+		mu.Unlock()
+		require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", req.TaskRunID).
+			Updates(map[string]any{"status": string(run.TaskStatusRunning), "claimed_by": req.WorkerNode}).Error)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	nodeID, apiPort := serverNodeID(t, srv)
+
+	// Seed one run in alpha with 3 ready tasks:
+	//   task 0: rate-limited on exhausted "busy-api"
+	//   task 1: runnable on "free-api"
+	//   task 2: runnable on "free-api" (must NOT dispatch since maxConcurrentTasks=1)
+	triggerID := uuid.New()
+	jobID := uuid.New()
+	atomID := uuid.New()
+	runA := uuid.New()
+	require.NoError(t, db.Create(&models.Trigger{ID: triggerID, Alias: "trig-rl-slot", Type: models.TriggerTypeCron, CreatedAt: now, UpdatedAt: now}).Error)
+	require.NoError(t, db.Create(&models.Job{
+		ID:         jobID,
+		Alias:      "alpha-rl-slot",
+		Namespace:  "alpha",
+		TriggerID:  triggerID,
+		RateLimits: datatypes.JSON(`[{"resource":"busy-api","limit":1,"window":"1m"},{"resource":"free-api","limit":5,"window":"1m"}]`),
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}).Error)
+	require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}).Error)
+	require.NoError(t, db.Create(&models.JobRun{
+		ID: runA, JobID: jobID, Namespace: "alpha", TriggerID: triggerID,
+		TriggerType: string(models.TriggerTypeCron), Status: string(run.StatusRunning),
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+	}).Error)
+	_, err = leaseStore.AcquireLease(t.Context(), runA, nodeID, 5*time.Minute)
+	require.NoError(t, err)
+
+	resources := []string{"busy-api", "free-api", "free-api"}
+	alphaTaskRunIDs := make([]uuid.UUID, len(resources))
+	for i, res := range resources {
+		tid := uuid.New()
+		ts := now.Add(time.Duration(i) * time.Millisecond)
+		require.NoError(t, db.Create(&models.Task{
+			ID: tid, JobID: jobID, AtomID: atomID, Name: fmt.Sprintf("step-%d", i),
+			RateLimitResource: res, RateLimitUnits: 1, CreatedAt: ts, UpdatedAt: ts,
+		}).Error)
+		tr := &models.TaskRun{
+			ID: uuid.New(), JobRunID: runA, TaskID: tid, AtomID: atomID,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+			Status: string(run.TaskStatusPending), OutstandingPredecessors: 0,
+			CreatedAt: ts, UpdatedAt: ts,
+		}
+		require.NoError(t, db.Create(tr).Error)
+		alphaTaskRunIDs[i] = tr.ID
+	}
+
+	// Seed a sibling namespace beta so the multi-namespace round-robin path runs.
+	_, betaTaskRunIDs := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "beta", 1, "", 0)
+
+	loop := NewDispatchLoop(DispatchLoopConfig{
+		NodeID:      nodeID,
+		APIPort:     apiPort,
+		Token:       loopToken,
+		LeaseStore:  leaseStore,
+		Store:       store,
+		RateLimitDB: db,
+		RateLimiter: limiter,
+		Peers:       &testPeerLister{peers: []string{nodeID}},
+	})
+
+	// Single tick: alpha's task 0 is rate-limited, so alpha MUST immediately
+	// fill its maxConcurrentTasks=1 slot with task 1 (while task 2 waits), and
+	// beta's task dispatches too.
+	loop.tick(t.Context())
+
+	mu.Lock()
+	got := append([]uuid.UUID(nil), dispatched...)
+	mu.Unlock()
+	require.ElementsMatch(t, []uuid.UUID{alphaTaskRunIDs[1], betaTaskRunIDs[0]}, got,
+		"rate-limited task 0 must not waste alpha's maxConcurrentTasks=1 slot; task 1 must replace it in the same tick")
+
+	// Confirm task 0 was parked with rate_limit_retry_after and task 2 stayed pending.
+	var tr0, tr2 models.TaskRun
+	require.NoError(t, db.First(&tr0, "id = ?", alphaTaskRunIDs[0]).Error)
+	require.Equal(t, string(run.TaskStatusPending), tr0.Status)
+	require.NotNil(t, tr0.RateLimitRetryAfter)
+	require.NoError(t, db.First(&tr2, "id = ?", alphaTaskRunIDs[2]).Error)
+	require.Equal(t, string(run.TaskStatusPending), tr2.Status)
+	require.Nil(t, tr2.RateLimitRetryAfter)
 }
