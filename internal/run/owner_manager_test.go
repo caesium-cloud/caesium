@@ -717,7 +717,10 @@ func TestOwnerManager_RecoverFinalizesOrdinarySkippedPartitionButRespectsAbandon
 		setInstanceOutcome(t, f.db, rows[1].ID, TaskStatusSkipped, nil)
 		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", f.producerRow(t).ID).Update("terminal_sequence", 1).Error)
 		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", rows[0].ID).Update("terminal_sequence", 2).Error)
-		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", rows[1].ID).Update("terminal_sequence", 3).Error)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", rows[1].ID).Updates(map[string]any{
+			"terminal_sequence": 3,
+			"error":             "branch not selected",
+		}).Error)
 
 		var skipped models.TaskRun
 		require.NoError(t, f.db.First(&skipped, "id = ?", rows[1].ID).Error)
@@ -776,5 +779,63 @@ func TestOwnerManager_RecoverFinalizesOrdinarySkippedPartitionButRespectsAbandon
 
 		// retryResetColumns must clear the marker if the partition is later retried again.
 		require.Equal(t, false, retryResetColumns()["partition_retry_abandoned"])
+	})
+
+	t.Run("legacy pre-upgrade abandoned partition retry without marker leaves failure finalization to caller", func(t *testing.T) {
+		f := newFanOutFixture(t, &jobdefschema.FanOut{
+			From: "discover", MaxPartitions: 16, FailurePolicy: jobdefschema.FanOutFailureContinue,
+		})
+		_, err := f.expand(t, strParts("legacy-abandon", "keep-me"))
+		require.NoError(t, err)
+		rows := finishFannedRun(t, f, TaskStatusFailed, TaskStatusSucceeded)
+		abandonID, keepID := rows[0].ID, rows[1].ID
+
+		_, _, err = f.store.RetryPartition(context.Background(), f.runID, abandonID)
+		require.NoError(t, err)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", f.producerRow(t).ID).Update("terminal_sequence", 1).Error)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", keepID).Update("terminal_sequence", 2).Error)
+
+		// Simulate an older binary during a rolling upgrade calling
+		// AbandonPartitionRetries without setting PartitionRetryAbandoned.
+		reason := PartitionRetryAbandonedReasonPrefix + " the replacement engine could not dispatch the reset instance; retry the run"
+		now := time.Now().UTC()
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", abandonID).Updates(map[string]any{
+			"status":                    string(TaskStatusSkipped),
+			"completed_at":              now,
+			"error":                     reason,
+			"terminal_sequence":         3,
+			"partition_retry_pending":   false,
+			"partition_retry_abandoned": false,
+		}).Error)
+
+		var legacy models.TaskRun
+		require.NoError(t, f.db.First(&legacy, "id = ?", abandonID).Error)
+		require.Equal(t, string(TaskStatusSkipped), legacy.Status)
+		require.False(t, legacy.PartitionRetryAbandoned, "precondition: older node left PartitionRetryAbandoned unset")
+
+		// Newer owner recovering before the older node calls Complete(err) must
+		// NOT finalize the run as succeeded.
+		mgr := NewOwnerManager(f.store, CheckpointConfig{Events: 1, Interval: time.Hour, KeepFulls: 3})
+		res, err := mgr.Recover(f.runID, 1)
+		require.NoError(t, err)
+		require.True(t, res.Complete)
+
+		stillRunning, err := f.store.Get(f.runID)
+		require.NoError(t, err)
+		require.Equal(t, StatusRunning, stillRunning.Status, "legacy abandoned retry must not be finalized as succeeded by a newer owner")
+
+		// The transactional fence must also reject a stale success completion
+		// against a legacy abandoned retry row.
+		finalized, err := f.store.CompleteForRecoveredOwner(f.runID, "", 1, nil)
+		require.False(t, finalized)
+		require.ErrorIs(t, err, ErrRunHasPendingWork)
+
+		// The older node's subsequent failure finalization records StatusFailed
+		// with the exact abandon reason.
+		require.NoError(t, f.store.Complete(f.runID, errors.New(reason)))
+		failed, err := f.store.Get(f.runID)
+		require.NoError(t, err)
+		require.Equal(t, StatusFailed, failed.Status)
+		require.Equal(t, reason, failed.Error)
 	})
 }

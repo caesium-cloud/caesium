@@ -858,6 +858,27 @@ var (
 	ErrRunLeaseFenced = errors.New("run: lease no longer owned at expected generation")
 )
 
+// PartitionRetryAbandonedReasonPrefix is the durable skip error prefix written
+// by every production AbandonPartitionRetries caller, including pre-upgrade
+// nodes during a rolling upgrade that do not yet set TaskRun.PartitionRetryAbandoned.
+const PartitionRetryAbandonedReasonPrefix = "partition retry abandoned:"
+
+// isAbandonedPartitionRetryRow reports whether a skipped task_runs row belongs
+// to an abandoned per-partition retry rather than an ordinary branch,
+// trigger-rule, or empty-fan-out skip. It recognizes both the explicit
+// PartitionRetryAbandoned marker written by current binaries and the legacy
+// error-prefix shape written by pre-upgrade nodes during a rolling upgrade.
+func isAbandonedPartitionRetryRow(row *models.TaskRun) bool {
+	if row == nil || row.Status != string(TaskStatusSkipped) {
+		return false
+	}
+	if row.PartitionRetryAbandoned {
+		return true
+	}
+	return (row.PartitionCount > 0 || row.PartitionValue != "") &&
+		strings.HasPrefix(row.Error, PartitionRetryAbandonedReasonPrefix)
+}
+
 type admissionDecision int
 
 const (
@@ -5687,8 +5708,14 @@ func (s *Store) CompleteForRecoveredOwner(runID uuid.UUID, ownerNode string, gen
 			if result == nil {
 				var blocked int64
 				if err := tx.Model(&models.TaskRun{}).
-					Where("job_run_id = ? AND (status = ? OR partition_retry_abandoned = ?)",
-						runID, string(TaskStatusFailed), true).
+					Where(
+						"job_run_id = ? AND (status = ? OR (status = ? AND (partition_retry_abandoned = ? OR ((partition_count > 0 OR partition_value <> '') AND error LIKE ?))))",
+						runID,
+						string(TaskStatusFailed),
+						string(TaskStatusSkipped),
+						true,
+						PartitionRetryAbandonedReasonPrefix+"%",
+					).
 					Count(&blocked).Error; err != nil {
 					return err
 				}

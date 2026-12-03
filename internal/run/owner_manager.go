@@ -461,19 +461,19 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 	// publishing the completed state.
 	//
 	// Match finalizeFoldedRun's contract for abandoned partition retries: a
-	// failure-free completion carrying a row durably marked
-	// PartitionRetryAbandoned belongs to the caller that abandoned the retry so
-	// Complete(nil) cannot race ahead of the caller's abandon failure reason.
-	// Ordinary branch or trigger-rule skips on fanned instances leave
-	// PartitionRetryAbandoned=false and are finalized normally.
+	// failure-free completion carrying a row marked PartitionRetryAbandoned (or
+	// a legacy rolling-upgrade skip written by an older node whose error carries
+	// PartitionRetryAbandonedReasonPrefix) belongs to the caller that abandoned
+	// the retry so Complete(nil) cannot race ahead of the caller's abandon
+	// failure reason. Ordinary branch or trigger-rule skips on fanned instances
+	// match neither and are finalized normally.
 	var needsFinalize bool
 	var finalizeErr error
 	if res.Complete && jobRun.Status != "" && !slices.Contains(terminalRunStatuses(), jobRun.Status) {
 		abandonedPartition := false
 		if !rs.HasFailures() {
 			for i := range allRows {
-				row := &allRows[i]
-				if row.Status == string(TaskStatusSkipped) && row.PartitionRetryAbandoned {
+				if isAbandonedPartitionRetryRow(&allRows[i]) {
 					abandonedPartition = true
 					break
 				}
