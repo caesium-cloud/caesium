@@ -169,13 +169,19 @@ var unitPipelineSteps = []string{
 // carry `chain: values` and whose containment is the property under test.
 var unitPipelineUnitSteps = []string{"propose-a", "propose-b", "apply-a", "apply-b"}
 
+const k8sRWXEnabledEnv = "CAESIUM_K8S_RWX_ENABLED"
+
 // TestGenericUnitPipelineCachesPerUnit drives the whole pattern with no
 // Terraform and no reagent image: a second run caches both units, a fingerprint
 // bump re-runs exactly one unit, and a changed apply OUTPUT re-runs its
 // consumer.
 func (s *IntegrationTestSuite) TestGenericUnitPipelineCachesPerUnit() {
-	if s.engineType == "kubernetes" {
-		s.T().Skipf("needs an RWX-capable storage class; the kind cluster's default class is RWO — covered on the docker + podman lanes")
+	if s.engineType == "kubernetes" && strings.TrimSpace(os.Getenv(k8sRWXEnabledEnv)) != "true" {
+		s.T().Skipf(
+			"needs the pre-provisioned RWX PVC %s-rwx (apply test/testdata/k8s/rwx-storage-kind.yaml and set %s=true); "+
+				"kind's default local-path storage class is RWO — covered on the docker, podman, and CI helm/kind lanes",
+			unitPipelineVolume, k8sRWXEnabledEnv,
+		)
 	}
 
 	alias := fmt.Sprintf("integration-unit-pipeline-%d", time.Now().UnixNano())

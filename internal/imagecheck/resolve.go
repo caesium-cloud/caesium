@@ -2,15 +2,20 @@ package imagecheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/models"
+	"github.com/caesium-cloud/caesium/pkg/env"
 	"github.com/caesium-cloud/caesium/pkg/log"
 	"github.com/docker/docker/api/types/image"
 	dockerregistry "github.com/docker/docker/api/types/registry"
@@ -138,10 +143,14 @@ func WithCredentialSource(fn CredentialFunc) ResolverOption {
 //     asks the registry directly (a manifest HEAD, no layers pulled) and, only
 //     if that fails too, pulls the image with the configured registry
 //     credentials and inspects it.
-//   - Podman and Kubernetes resolve through the engine-independent registry
-//     client: neither exposes a pre-run digest source (the kubelet resolves
-//     digests in the pod's pull status, after the pod exists), so the server
-//     asks the registry itself.
+//   - Podman asks the engine-independent registry client first (so moved tags
+//     on a registry are always detected) and falls back to inspecting the local
+//     Podman daemon (`CAESIUM_PODMAN_URI`) when registry resolution fails, so
+//     locally built or `podman load`ed images resolve to their content-addressed
+//     image ID instead of bypassing result caching.
+//   - Kubernetes resolves through the engine-independent registry client: the
+//     kubelet resolves digests in the pod's pull status only after the pod
+//     exists, so the server asks the registry itself.
 //
 // Registry credentials come from SetCredentials / WithCredentialSource
 // (CredentialsFromSecrets over CAESIUM_REGISTRY_AUTH in the server). Without a
@@ -163,7 +172,7 @@ func NewResolver(opts ...ResolverOption) *Resolver {
 	}
 	defaults := map[models.AtomEngine]DigestFunc{
 		models.AtomEngineDocker:     r.dockerDigest,
-		models.AtomEnginePodman:     r.registry.ResolveDigest,
+		models.AtomEnginePodman:     r.podmanDigest,
 		models.AtomEngineKubernetes: r.registry.ResolveDigest,
 	}
 	for engine, fn := range defaults {
@@ -312,6 +321,180 @@ func (r *Resolver) dockerDigest(ctx context.Context, imageRef string) (string, e
 		return "", fmt.Errorf("docker client: %w", err)
 	}
 	return dockerResolve(ctx, cli, r.registry.ResolveDigest, r.lookupCredentials, imageRef)
+}
+
+const (
+	podmanInspectTimeout      = 10 * time.Second
+	podmanInspectMaxBodyBytes = 1 << 20
+)
+
+type podmanImageInspect struct {
+	ID          string   `json:"Id"`
+	RepoDigests []string `json:"RepoDigests"`
+}
+
+type podmanImageInspector func(ctx context.Context, imageRef string) (*podmanImageInspect, error)
+
+// podmanDigest is the Podman engine's DigestFunc: the registry first, then the
+// local Podman daemon for locally built or loaded images (see podmanResolve).
+func (r *Resolver) podmanDigest(ctx context.Context, imageRef string) (string, error) {
+	return podmanResolve(ctx, r.registry.ResolveDigest, podmanLocalInspect, imageRef)
+}
+
+func podmanLocalInspect(ctx context.Context, imageRef string) (*podmanImageInspect, error) {
+	uri := strings.TrimSpace(env.Variables().PodmanURI)
+	if uri == "" {
+		return nil, fmt.Errorf("podman URI not configured")
+	}
+	return podmanHTTPInspect(ctx, uri, imageRef)
+}
+
+// podmanHTTPInspect queries Podman's unversioned compat image-inspect endpoint
+// (`GET /images/{name}/json`) directly over unix:// or http(s):// so
+// internal/imagecheck stays free of Podman's heavy CGO/libgpgme bindings.
+func podmanHTTPInspect(ctx context.Context, podmanURI, imageRef string) (*podmanImageInspect, error) {
+	parsed, err := url.Parse(podmanURI)
+	if err != nil {
+		return nil, fmt.Errorf("podman URI %q: %w", podmanURI, err)
+	}
+
+	inspectCtx, cancel := context.WithTimeout(ctx, podmanInspectTimeout)
+	defer cancel()
+
+	var (
+		transport *http.Transport
+		baseURL   string
+	)
+	switch parsed.Scheme {
+	case "unix":
+		sockPath := parsed.Path
+		if sockPath == "" {
+			return nil, fmt.Errorf("podman unix URI %q has empty path", podmanURI)
+		}
+		transport = &http.Transport{
+			DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(dialCtx, "unix", sockPath)
+			},
+		}
+		baseURL = "http://d"
+	case "http", "https":
+		transport = &http.Transport{}
+		baseURL = strings.TrimRight(podmanURI, "/")
+	case "tcp":
+		transport = &http.Transport{}
+		baseURL = "http://" + strings.TrimRight(parsed.Host+parsed.Path, "/")
+	default:
+		return nil, fmt.Errorf("unsupported podman URI scheme %q", parsed.Scheme)
+	}
+	defer transport.CloseIdleConnections()
+
+	endpoint := baseURL + "/images/" + url.PathEscape(imageRef) + "/json"
+	req, err := http.NewRequestWithContext(inspectCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("podman inspect request: %w", err)
+	}
+
+	resp, err := (&http.Client{Transport: transport}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("podman inspect %s: %w", imageRef, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, podmanInspectMaxBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("podman inspect %s: read body: %w", imageRef, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("podman inspect %s: status %d: %s", imageRef, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var info podmanImageInspect
+	if err := json.Unmarshal(body, &info); err != nil {
+		return nil, fmt.Errorf("podman inspect %s: decode response: %w", imageRef, err)
+	}
+	return &info, nil
+}
+
+// podmanResolve resolves a digest for the Podman engine in two tiers:
+//
+//  1. Ask the registry for the manifest digest (a HEAD; no layers move) with
+//     the configured credentials. Registry-backed tags always get the
+//     registry's current manifest digest so moved tags are detected even when
+//     an older copy sits in local Podman storage.
+//  2. When the registry cannot resolve the reference (e.g. a locally built or
+//     `podman load`ed image that was never pushed, or an unreachable registry),
+//     inspect the local Podman daemon. Local images return their normalized
+//     config ID marked with ImageIDPrefix (`id:sha256:...`), so PinReference
+//     addresses the exact image ID in Podman's local storage without attempting
+//     a registry pull.
+func podmanResolve(ctx context.Context, registryResolve DigestFunc, localInspect podmanImageInspector, imageRef string) (string, error) {
+	var registryErr error
+	if registryResolve != nil {
+		digest, err := registryResolve(ctx, imageRef)
+		if err == nil && digest != "" {
+			return digest, nil
+		}
+		registryErr = err
+	}
+
+	if localInspect != nil {
+		digest, inspectErr := podmanInspectDigest(ctx, localInspect, imageRef)
+		if inspectErr == nil && digest != "" {
+			return digest, nil
+		}
+		if registryErr != nil {
+			return "", fmt.Errorf("%w (local podman inspect: %v)", registryErr, inspectErr)
+		}
+		if inspectErr != nil {
+			return "", inspectErr
+		}
+	}
+
+	if registryErr != nil {
+		return "", registryErr
+	}
+	return "", ErrDigestUnavailable
+}
+
+// podmanInspectDigest extracts a content-addressed digest from a local Podman
+// image inspect response. Because it runs only after registry resolution fails
+// (a locally built/loaded image or offline daemon), it prefers the normalized
+// local image ID marked with ImageIDPrefix (`id:sha256:...`) so PinReference
+// addresses the exact local image ID (`sha256:...`) without relying on a
+// registry pull or short-name RepoDigests lookup.
+func podmanInspectDigest(ctx context.Context, inspectFn podmanImageInspector, imageRef string) (string, error) {
+	info, err := inspectFn(ctx, imageRef)
+	if err != nil {
+		return "", err
+	}
+	if info == nil {
+		return "", fmt.Errorf("podman: empty inspect response for %s", imageRef)
+	}
+	if id, ok := normalizeLocalImageID(info.ID); ok {
+		return MarkImageIDDigest(id), nil
+	}
+	if digest := repoDigest(imageRef, info.RepoDigests); digest != "" {
+		return digest, nil
+	}
+	return "", fmt.Errorf("podman: no digest for %s", imageRef)
+}
+
+// normalizeLocalImageID converts a daemon image ID (either `sha256:<64-hex>`
+// as Docker returns or bare `<64-hex>` as Podman returns) into canonical
+// `sha256:<64-hex>` form.
+func normalizeLocalImageID(raw string) (string, bool) {
+	raw = strings.TrimSpace(strings.ToLower(raw))
+	if raw == "" {
+		return "", false
+	}
+	if !strings.HasPrefix(raw, "sha256:") {
+		raw = "sha256:" + raw
+	}
+	if !digestPattern.MatchString(raw) {
+		return "", false
+	}
+	return raw, true
 }
 
 // dockerResolve resolves a digest for the Docker engine in three tiers:

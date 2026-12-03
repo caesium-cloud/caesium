@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -205,4 +208,96 @@ func TestDockerResolve_CredentialLookupErrorAbortsPull(t *testing.T) {
 	_, err := dockerResolve(context.Background(), cli, registryResolve, creds, "registry.example.com/app:1.0")
 	require.Error(t, err)
 	assert.Equal(t, 0, cli.pullCalls, "a failing credential source must not degrade to an anonymous pull that would mask the misconfiguration")
+}
+
+func TestPodmanResolve_PrefersRegistry(t *testing.T) {
+	const registryDigest = "sha256:7f1e5d050b1c1a32025ef438e239d8725a56c8889cfc3ca557249e1b2a4d8393"
+	localCalled := false
+	localInspect := func(_ context.Context, _ string) (*podmanImageInspect, error) {
+		localCalled = true
+		return &podmanImageInspect{ID: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, nil
+	}
+	registryResolve := func(_ context.Context, ref string) (string, error) {
+		assert.Equal(t, "registry.example.com/app:1.0", ref)
+		return registryDigest, nil
+	}
+
+	got, err := podmanResolve(context.Background(), registryResolve, localInspect, "registry.example.com/app:1.0")
+	require.NoError(t, err)
+	assert.Equal(t, registryDigest, got)
+	assert.False(t, localCalled, "registry-resolvable tags must not consult local Podman storage")
+}
+
+func TestPodmanResolve_FallsBackToLocalImageID(t *testing.T) {
+	// Podman reports ImageData.ID as bare 64-hex without a sha256: prefix.
+	// Locally built or `podman load`ed images fail registry lookup (404) and
+	// must fall back to the local image ID marked with ImageIDPrefix so
+	// PinReference addresses the local ID directly and caching stays active.
+	const rawHexID = "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910"
+	const fullID = "sha256:" + rawHexID
+	registryResolve := func(_ context.Context, _ string) (string, error) {
+		return "", errors.New("404 Not Found")
+	}
+	localInspect := func(_ context.Context, ref string) (*podmanImageInspect, error) {
+		assert.Equal(t, "caesiumcloud/tf-runner:abc-amd64", ref)
+		return &podmanImageInspect{ID: rawHexID}, nil
+	}
+
+	got, err := podmanResolve(context.Background(), registryResolve, localInspect, "caesiumcloud/tf-runner:abc-amd64")
+	require.NoError(t, err)
+	assert.Equal(t, MarkImageIDDigest(fullID), got)
+	assert.Equal(t, fullID, PinReference("caesiumcloud/tf-runner:abc-amd64", got))
+
+	// A prefixed sha256:<hex> ID is accepted identically.
+	prefixedInspect := func(_ context.Context, _ string) (*podmanImageInspect, error) {
+		return &podmanImageInspect{ID: fullID}, nil
+	}
+	gotPrefixed, err := podmanResolve(context.Background(), registryResolve, prefixedInspect, "caesiumcloud/tf-runner:abc-amd64")
+	require.NoError(t, err)
+	assert.Equal(t, MarkImageIDDigest(fullID), gotPrefixed)
+}
+
+func TestPodmanResolve_FailsWhenRegistryAndLocalInspectBothFail(t *testing.T) {
+	registryResolve := func(_ context.Context, _ string) (string, error) {
+		return "", errors.New("404 Not Found")
+	}
+	localInspect := func(_ context.Context, _ string) (*podmanImageInspect, error) {
+		return nil, errors.New("image not known")
+	}
+
+	_, err := podmanResolve(context.Background(), registryResolve, localInspect, "caesiumcloud/missing:dev")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "404 Not Found")
+	assert.Contains(t, err.Error(), "image not known")
+}
+
+func TestPodmanHTTPInspect_UnixSocketWireContract(t *testing.T) {
+	const rawHexID = "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910"
+	sock := filepath.Join(t.TempDir(), "podman.sock")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", sock)
+	require.NoError(t, err)
+	defer func() { _ = ln.Close() }()
+
+	var seenPath string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"Id":"` + rawHexID + `","RepoDigests":[]}`))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+
+	got, err := podmanResolve(
+		context.Background(),
+		func(context.Context, string) (string, error) { return "", errors.New("404 Not Found") },
+		func(ctx context.Context, ref string) (*podmanImageInspect, error) {
+			return podmanHTTPInspect(ctx, "unix://"+sock, ref)
+		},
+		"caesiumcloud/tf-runner:abc-amd64",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "/images/caesiumcloud%2Ftf-runner:abc-amd64/json", seenPath)
+	assert.Equal(t, MarkImageIDDigest("sha256:"+rawHexID), got)
+	assert.Equal(t, "sha256:"+rawHexID, PinReference("caesiumcloud/tf-runner:abc-amd64", got))
 }

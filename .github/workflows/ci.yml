@@ -519,6 +519,84 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # Native macOS CLI binaries (#418). Canonical's embedded libdqlite is
+  # Linux-only, so darwin builds compile via a separate native macOS toolchain
+  # path (Apple Clang + mattn/go-sqlite3, no embedded dqlite) and smoke-test
+  # natively on Apple Silicon (macos-15) and Intel (macos-15-intel).
+  cli-darwin-arm64:
+    permissions:
+      contents: read
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build console UI bundle
+        working-directory: ui
+        run: npm ci --prefer-offline && npm run build:ci
+      - name: Build native darwin CLI (arm64)
+        run: bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-arm64 arm64
+      - name: Bare-host smoke test (darwin/arm64, native)
+        run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-arm64 arm64
+      - name: Run darwin platform unit tests (arm64)
+        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+      - name: Publish native darwin arm64 CLI
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-cli-darwin-arm64
+          path: |
+            /tmp/caesium-darwin-arm64
+            /tmp/caesium-darwin-arm64.smoke-ok
+          retention-days: 1
+          compression-level: 0
+
+  cli-darwin-amd64:
+    permissions:
+      contents: read
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build console UI bundle
+        working-directory: ui
+        run: npm ci --prefer-offline && npm run build:ci
+      - name: Build native darwin CLI (amd64)
+        run: bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-amd64 amd64
+      - name: Bare-host smoke test (darwin/amd64, native)
+        run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-amd64 amd64
+      - name: Run darwin platform unit tests (amd64)
+        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+      - name: Publish native darwin amd64 CLI
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-cli-darwin-amd64
+          path: |
+            /tmp/caesium-darwin-amd64
+            /tmp/caesium-darwin-amd64.smoke-ok
+          retention-days: 1
+          compression-level: 0
+
   # Parallel with `images`: lint/unit-test only need the reagent toolchain,
   # and the infra lane needs the four role images. Keeping this off the
   # product bake means Docker integration can start as soon as `images`
@@ -1553,6 +1631,14 @@ jobs:
           fi
       - name: Helm test
         run: helm test caesium --timeout 90s
+      - name: Provision RWX storage class and PVC for unit-pipeline
+        run: |
+          set -euo pipefail
+          kubectl apply -f test/testdata/k8s/rwx-storage-kind.yaml
+          kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/caesium-integration-unit-pipeline-rwx --timeout=60s
+          access_modes="$(kubectl get pvc caesium-integration-unit-pipeline-rwx -o jsonpath='{.status.accessModes[*]}')"
+          echo "RWX PVC accessModes: ${access_modes}"
+          [[ " ${access_modes} " == *" ReadWriteMany "* ]]
       - name: Pre-load job images into kind
         run: |
           set -euo pipefail
@@ -1595,17 +1681,51 @@ jobs:
       - name: Full integration suite (Kubernetes, shard ${{ matrix.shard }}/3)
         run: |
           set -euo pipefail
+          mkdir -p .tmp
+          k8s_log=".tmp/helm-integration-shard-${{ matrix.shard }}.log"
           docker run --rm \
             -v "$(pwd)":/bld/caesium \
             -e CAESIUM_TEST_SHARD_INDEX=${{ matrix.shard }} \
             -e CAESIUM_TEST_SHARD_COUNT=3 \
             -e CAESIUM_TEST_ENGINE=kubernetes \
+            -e CAESIUM_K8S_RWX_ENABLED=true \
             -e CAESIUM_RESOURCE_STRESS_IMAGE=caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 \
             -e CAESIUM_CLI_PATH=/bld/caesium/.tmp/caesium-cli/caesium \
             --network=host \
             -w /bld/caesium \
             caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
-            sh scripts/integration-test.sh
+            sh scripts/integration-test.sh | tee "$k8s_log"
+          if grep -Eq -- '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit([[:space:]]|/|$)' "$k8s_log"; then
+            echo "Helm shard ${{ matrix.shard }} skipped TestGenericUnitPipelineCachesPerUnit despite RWX PVC provisioning" >&2
+            exit 1
+          fi
+      - name: Kubernetes RWX unit-pipeline verification (shard 2)
+        if: matrix.shard == 2
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp
+          rwx_log=.tmp/kubernetes-rwx-unit-pipeline.log
+          docker run --rm \
+            -v "$(pwd)":/bld/caesium \
+            -e CAESIUM_TEST_ENGINE=kubernetes \
+            -e CAESIUM_K8S_RWX_ENABLED=true \
+            -e CAESIUM_RESOURCE_STRESS_IMAGE=caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 \
+            -e CAESIUM_CLI_PATH=/bld/caesium/.tmp/caesium-cli/caesium \
+            --network=host \
+            -w /bld/caesium \
+            caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
+            sh scripts/integration-test.sh \
+              -test.run '^TestIntegrationTestSuite$' \
+              -testify.m '^TestGenericUnitPipelineCachesPerUnit$' | tee "$rwx_log"
+          # A missing, renamed, filtered-out, or skipped scenario must not report green RWX coverage.
+          if ! grep -Eq -- '^[[:space:]]*--- PASS: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit \(' "$rwx_log"; then
+            echo "Kubernetes RWX unit-pipeline scenario did not pass" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit([[:space:]]|/|$)' "$rwx_log"; then
+            echo "Kubernetes RWX unit-pipeline scenario skipped required coverage" >&2
+            exit 1
+          fi
       # identity-and-access C3: a second release (`c3`, namespace caesium-c3)
       # serving a policy that maps `kubeteam` to caesium-mapped, with the
       # chart's per-namespace RBAC; TestKubernetesMappedNamespace proves
@@ -2526,8 +2646,8 @@ jobs:
       performance-runs: ${{ inputs.performance-runs || '[1]' }}
 
   podman-integration-test:
-    needs: [changes, images]
-    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ci == 'true'
+    needs: [changes, images, reagents]
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.reagents == 'true' || needs.changes.outputs.ci == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -2542,6 +2662,9 @@ jobs:
       - uses: ./.github/actions/load-docker-images
         with:
           name: integration-runner-amd64
+      - uses: ./.github/actions/load-docker-images
+        with:
+          name: reagents-amd64
       # Ubuntu 24.04's conmon 2.1.10 loses cgroup-v2 OOM notifications.
       # Keep the distro Podman API, but use the fixed upstream monitor.
       - name: Install conmon with cgroup-v2 OOM fixes
@@ -2561,19 +2684,24 @@ jobs:
         run: |
           systemctl --user enable --now podman.socket
           podman info
-      - name: Load exact stress fixture and pre-pull job images via Podman
+      - name: Load exact stress fixture, reagents, and pre-pull job images via Podman
         run: |
           set -euo pipefail
           docker save caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 | podman load
           podman image inspect caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 >/dev/null
+          for role in git-source tf-discover tf-warm tf-runner; do
+            docker save "caesiumcloud/${role}:${{ env.IMAGE_TAG }}-amd64" | podman load
+            podman image inspect "caesiumcloud/${role}:${{ env.IMAGE_TAG }}-amd64" >/dev/null
+          done
           podman pull alpine:3.23
       - name: Verify real OOM evidence through Podman
         run: bash build/stress/smoke.sh podman caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64
       - name: Start Caesium with Podman engine
         # This lane starts its OWN server rather than going through
-        # `just integration-up`, so it silently drifts red whenever a feature
-        # adds env there and not here. Keep this block a superset of
-        # `integration-up`'s `-e` flags (justfile) plus the podman-only ones.
+        # `just integration-up-podman`, so it silently drifts red whenever a
+        # feature adds env there and not here. Keep this block a superset of
+        # `integration-up`'s `-e` flags (justfile, minus CAESIUM_AUTH_POLICY_FILE
+        # for B1 compatibility) plus the podman and infra-lane vars.
         run: |
           PODMAN_SOCK="/run/user/$(id -u)/podman/podman.sock"
           docker run -d --name caesium-server-podman \
@@ -2602,8 +2730,11 @@ jobs:
             -e CAESIUM_CACHE_ENABLED=true \
             -e CAESIUM_REGISTRY_AUTH=127.0.0.1=secret://env/CAESIUM_IT_REGISTRY_CREDS \
             -e CAESIUM_IT_REGISTRY_CREDS=ci-user:ci-pass \
+            -e MARKETING_IT_TOKEN=it-marketing-token \
             -e CAESIUM_DATABASE_SHARDS=4 \
             -e CAESIUM_FANOUT_MAX_PARTITIONS=8 \
+            -e CAESIUM_CANCEL_RECONCILE_INTERVAL=2s \
+            -e CAESIUM_INFRA_FAKE_DEPLOY_KEY=caesium-infra-lane-canary-not-a-real-key \
             --user 0:0 \
             caesiumcloud/caesium:${{ env.IMAGE_TAG }}-amd64 start
       - name: Extract caesium CLI
@@ -2616,6 +2747,8 @@ jobs:
       - name: Full integration suite (Podman, shard ${{ matrix.shard }}/3)
         run: |
           set -euo pipefail
+          mkdir -p .tmp
+          podman_log=".tmp/podman-integration-shard-${{ matrix.shard }}.log"
           docker run --rm \
             -v "$(pwd)":/bld/caesium \
             -e CAESIUM_TEST_SHARD_INDEX=${{ matrix.shard }} \
@@ -2625,10 +2758,19 @@ jobs:
             -v "/run/user/$(id -u)/podman/podman.sock:/run/podman/podman.sock" \
             -e CAESIUM_PODMAN_URI=unix:///run/podman/podman.sock \
             -e CAESIUM_CLI_PATH=/bld/caesium/.tmp/caesium-cli/caesium \
+            -e CAESIUM_INFRA_LANE=true \
+            -e CAESIUM_REAGENT_IMAGE_TAG=${{ env.IMAGE_TAG }}-amd64 \
+            -e CAESIUM_HOST_PROJECT_ROOT="$(pwd)" \
+            -e CAESIUM_INFRA_DEPLOY_KEY_REF=secret://env/CAESIUM_INFRA_FAKE_DEPLOY_KEY \
+            -e CAESIUM_INFRA_DEPLOY_KEY_CANARY=caesium-infra-lane-canary-not-a-real-key \
             --network=container:caesium-server-podman \
             -w /bld/caesium \
             caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
-            sh scripts/integration-test.sh
+            sh scripts/integration-test.sh | tee "$podman_log"
+          if grep -Eq '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestInfra' "$podman_log"; then
+            echo "Podman shard ${{ matrix.shard }} skipped a TestInfra scenario" >&2
+            exit 1
+          fi
       - name: Dump Caesium logs on failure
         if: failure()
         run: docker logs caesium-server-podman || true
@@ -2695,6 +2837,8 @@ jobs:
       - images
       - robustness-image
       - images-arm64
+      - cli-darwin-arm64
+      - cli-darwin-amd64
       - reagents
       - lint
       - unit-test
@@ -2806,6 +2950,8 @@ jobs:
             images \
             robustness-image \
             images-arm64 \
+            cli-darwin-arm64 \
+            cli-darwin-amd64 \
             reagents \
             lint \
             unit-test \
@@ -2835,7 +2981,7 @@ jobs:
   # Performance and soak are advisory and never required to publish.
   release-qualification:
     if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish-dry-run)
-    needs: [changes, ci-ok, images, images-arm64, qualification]
+    needs: [changes, ci-ok, images, images-arm64, cli-darwin-arm64, cli-darwin-amd64, qualification]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -2903,6 +3049,8 @@ jobs:
       - ui-e2e-keycloak
       - images
       - images-arm64
+      - cli-darwin-arm64
+      - cli-darwin-amd64
       - reagents
       - reagents-arm64
       - integration
@@ -2951,16 +3099,23 @@ jobs:
         with:
           name: release-cli-arm64
           path: /tmp/cli
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-cli-darwin-amd64
+          path: /tmp/cli
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-cli-darwin-arm64
+          path: /tmp/cli
       - name: Verify CLI smoke markers and checksums
         run: |
           set -euo pipefail
           cd /tmp/cli
-          for arch in amd64 arm64; do
-            bin="caesium-linux-${arch}"
+          for bin in caesium-linux-amd64 caesium-linux-arm64 caesium-darwin-amd64 caesium-darwin-arm64; do
             marker="${bin}.smoke-ok"
             test -f "$bin" || { echo "missing $bin"; exit 1; }
             test -f "$marker" || {
-              echo "missing $marker - the $arch build job did not smoke-test its binary"
+              echo "missing $marker - the build job for $bin did not smoke-test its binary"
               exit 1
             }
             expected="$(sed -n 's/^sha256=//p' "$marker")"
@@ -2972,7 +3127,7 @@ jobs:
             echo "verified $bin ($actual)"
             cat "$marker"
           done
-          sha256sum caesium-linux-amd64 caesium-linux-arm64 > SHA256SUMS
+          sha256sum caesium-linux-amd64 caesium-linux-arm64 caesium-darwin-amd64 caesium-darwin-arm64 > SHA256SUMS
           cat SHA256SUMS
       # Everything below the verification steps writes outside this run; a
       # publish dry run skips all of it.
@@ -3023,12 +3178,12 @@ jobs:
           cat > /tmp/release-notes.md <<EOF
           ## Install
 
-          ### CLI binary (Linux only)
+          ### CLI binary (Linux & macOS)
 
-          \`caesium-linux-amd64\` and \`caesium-linux-arm64\` are **statically
-          linked** executables: they need no shared libraries and run on any
-          Linux host of the matching architecture. Verify against
-          \`SHA256SUMS\`, then:
+          **Linux** — \`caesium-linux-amd64\` and \`caesium-linux-arm64\` are
+          **statically linked** executables (including the embedded dqlite
+          server): they need no shared libraries and run on any Linux host of
+          the matching architecture. Verify against \`SHA256SUMS\`, then:
 
           \`\`\`sh
           curl -fsSLo caesium https://github.com/${GITHUB_REPOSITORY}/releases/download/${IMAGE_TAG}/caesium-linux-\$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
@@ -3036,16 +3191,26 @@ jobs:
           caesium --help
           \`\`\`
 
-          There is **no macOS or Windows binary**: the toolchain builds
-          \`GOOS=linux\` against a CGO dqlite. On macOS run the CLI through the
-          container image instead — \`just tag=${IMAGE_TAG} cli\` writes a
-          wrapper to \`./.tmp/caesium-cli/caesium\`.
+          **macOS** — \`caesium-darwin-arm64\` (Apple Silicon) and
+          \`caesium-darwin-amd64\` (Intel) are native macOS executables linked
+          only against Apple system libraries. All client and local-dev commands
+          (\`job\`, \`dev\`, \`test\`, \`reproduce\`, \`why\`, \`blame\`,
+          \`receipt\`, \`login\`, etc.) run natively; embedded-dqlite
+          \`caesium start\` is Linux-only and runs via the container image below.
 
-          Each binary was smoke-tested **natively on its own architecture's
-          runner** (\`ubuntu-26.04\` / \`ubuntu-26.04-arm\`, no emulation) inside
-          a plain \`ubuntu:24.04\` container carrying none of the caesium
-          runtime libraries: \`caesium --help\` and \`caesium job lint\` both
-          succeed there.
+          \`\`\`sh
+          curl -fsSLo caesium https://github.com/${GITHUB_REPOSITORY}/releases/download/${IMAGE_TAG}/caesium-darwin-\$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+          chmod +x caesium && sudo mv caesium /usr/local/bin/caesium
+          caesium --help
+          \`\`\`
+
+          There is **no Windows binary** yet; anywhere Docker is available,
+          \`just tag=${IMAGE_TAG} cli\` also provides a container-wrapped CLI.
+
+          Each binary was smoke-tested **natively on its own platform and
+          architecture's runner** (\`ubuntu-26.04\` / \`ubuntu-26.04-arm\` in a
+          plain \`ubuntu:24.04\` container, and \`macos-15\` / \`macos-15-intel\`
+          on bare macOS, no emulation).
 
           ### Container image
 
@@ -3064,7 +3229,7 @@ jobs:
           un-overridden \`helm install caesium ./helm/caesium\` deploys this
           release.
           EOF
-          assets=(/tmp/cli/caesium-linux-amd64 /tmp/cli/caesium-linux-arm64 /tmp/cli/SHA256SUMS)
+          assets=(/tmp/cli/caesium-linux-amd64 /tmp/cli/caesium-linux-arm64 /tmp/cli/caesium-darwin-amd64 /tmp/cli/caesium-darwin-arm64 /tmp/cli/SHA256SUMS)
           if gh release view "${IMAGE_TAG}" >/dev/null 2>&1; then
             echo "release ${IMAGE_TAG} already exists; re-uploading assets with --clobber"
             gh release upload "${IMAGE_TAG}" --clobber "${assets[@]}"

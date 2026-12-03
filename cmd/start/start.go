@@ -403,7 +403,20 @@ var (
 	}
 )
 
+func validateDatabasePlatform(databaseType string, dqliteSupported bool) error {
+	if usesInternalDqlite(databaseType) && !dqliteSupported {
+		return dqlite.ErrUnsupportedPlatform
+	}
+	return nil
+}
+
 func start(cmd *cobra.Command, args []string) error {
+	vars := env.Variables()
+	if err := validateDatabasePlatform(vars.DatabaseType, dqlite.Supported()); err != nil {
+		cmd.SilenceUsage = true
+		return err
+	}
+
 	// The server logs to stdout (main() defaulted the CLI to stderr). Restore
 	// stdout BEFORE CaptureStderr redirects fd 2 through a pipe back into the
 	// logger — routing logs to stderr here would feed that pipe in a loop.
@@ -413,7 +426,6 @@ func start(cmd *cobra.Command, args []string) error {
 		log.Warn("failed to capture stderr for unified logging", "error", err)
 	}
 
-	vars := env.Variables()
 	if err := loadConnectorFile(vars); err != nil {
 		return err
 	}
@@ -561,6 +573,23 @@ func start(cmd *cobra.Command, args []string) error {
 			dequeuer.Run(ctx)
 		})
 	}
+	// The data circuit breaker's `park` disposition (metadata.onUpstreamHold:
+	// park) owns its own leader-gated release-drain loop, independent of the
+	// concurrency dequeuer and CAESIUM_RUN_QUEUE_ENABLED. It always runs (even
+	// when CAESIUM_DATA_ASSERTIONS_ENABLED is false and the queue is empty at
+	// startup) so a disabled replacement follower that takes over leadership
+	// during a rolling disable drains any dataset_hold row the old enabled
+	// leader parked before rolling out. Idle ticks do zero writes on followers
+	// and only read indexed dataset_hold rows on the leader.
+	holdDrainer := newHoldDrainer(db.Connection(), runStore, bus, vars, dequeuerLeaderCheck(vars.DatabaseType))
+	runAsync(func() {
+		log.Info("launching dataset hold release drainer",
+			"interval", vars.RunQueueDequeueInterval,
+			"stale_claim_after", vars.RunQueueClaimStaleAfter,
+			"force_start_buffer", vars.HoldParkForceStartBuffer,
+			"p95_samples", vars.HoldParkP95Samples)
+		holdDrainer.Run(ctx)
+	})
 	if vars.FreshnessEnabled {
 		conn := db.Connection()
 		// Wire the process-wide arrival observer (used by the ingest/webhook
@@ -714,7 +743,8 @@ func start(cmd *cobra.Command, args []string) error {
 		runStore.WithLeaseStore(leaseStore)
 
 		token := strings.TrimSpace(vars.InternalWakeupToken)
-		ownerDispatchHandler = dispatch.NewHandler(runStore, leaseStore, vars.NodeAddress, token)
+		ownerDispatchHandler = dispatch.NewHandler(runStore, leaseStore, vars.NodeAddress, token).
+			WithClaimLeaseTTL(vars.WorkerLeaseTTL)
 
 		// B3: when the in-memory advancement flag is on, build the OwnerManager
 		// and route both completion application (handler) and dispatch (loop)
@@ -724,7 +754,7 @@ func start(cmd *cobra.Command, args []string) error {
 			ownerManager = run.NewOwnerManager(runStore, run.CheckpointConfig{
 				Events:   vars.RunCheckpointEvents,
 				Interval: vars.RunCheckpointInterval,
-			})
+			}).WithOwnerNode(vars.NodeAddress)
 			ownerDispatchHandler = ownerDispatchHandler.WithOwnerManager(ownerManager)
 		}
 
@@ -752,6 +782,7 @@ func start(cmd *cobra.Command, args []string) error {
 			Interval:         vars.RunOwnerDispatchInterval,
 			BatchSize:        vars.RunOwnerDispatchBatch,
 			Deadline:         vars.RunOwnerDispatchDeadline,
+			WorkerLeaseTTL:   vars.WorkerLeaseTTL,
 			ProgressDeadline: vars.RunOwnerDispatchProgressDeadline,
 			LeaseTTL:         vars.RunLeaseTTL,
 			LeaseStore:       leaseStore,
@@ -1194,6 +1225,30 @@ func runQueueDrainMode(ctx context.Context, vars env.Environment, hasQuotaHeld f
 		log.Info("run_queue holds runs a namespace quota parked and no access policy file is configured; starting the quota-only dequeuer to drain them")
 	}
 	return held, true
+}
+
+// newHoldDrainer constructs the leader-gated dataset-hold release drainer.
+// It is started unconditionally so rolling feature disables never leave a
+// successor leader without a drainer when the previous enabled leader parked
+// rows after the replacement member booted.
+func newHoldDrainer(
+	conn *gorm.DB,
+	runStore *run.Store,
+	bus event.Bus,
+	vars env.Environment,
+	leaderCheck runqueue.LeaderCheck,
+) *runqueue.HoldDrainer {
+	return runqueue.NewHoldDrainer(runqueue.HoldDrainerConfig{
+		DB:                  conn,
+		Store:               runStore,
+		Bus:                 bus,
+		NodeID:              vars.NodeAddress,
+		Interval:            vars.RunQueueDequeueInterval,
+		StaleClaimThreshold: vars.RunQueueClaimStaleAfter,
+		ForceStartBuffer:    vars.HoldParkForceStartBuffer,
+		P95Samples:          vars.HoldParkP95Samples,
+		LeaderCheck:         leaderCheck,
+	})
 }
 
 // dequeuerLeaderCheck gates the run-queue dequeuer on dqlite leadership. A

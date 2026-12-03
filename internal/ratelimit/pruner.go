@@ -32,12 +32,24 @@ func NewPruner(db *gorm.DB, opts ...Option) *Pruner {
 	return p
 }
 
-// Prune removes expired windows and returns the number of deleted rows.
+// Prune removes expired windows from both the default-namespace and
+// non-default-namespace token tables and returns the total deleted row count.
 func (p *Pruner) Prune(ctx context.Context) (int, error) {
-	result := p.db.WithContext(ctx).
-		Where("expires_at <= ?", p.now().UTC()).
-		Delete(&models.RateLimitToken{})
-	return int(result.RowsAffected), result.Error
+	cutoff := p.now().UTC()
+	var deleted int
+	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		resDefault := tx.Where("expires_at <= ?", cutoff).Delete(&models.RateLimitToken{})
+		if resDefault.Error != nil {
+			return resDefault.Error
+		}
+		resNamespaced := tx.Where("expires_at <= ?", cutoff).Delete(&models.NamespaceRateLimitToken{})
+		if resNamespaced.Error != nil {
+			return resNamespaced.Error
+		}
+		deleted = int(resDefault.RowsAffected + resNamespaced.RowsAffected)
+		return nil
+	})
+	return deleted, err
 }
 
 // Run starts the pruning loop and returns when ctx is cancelled.

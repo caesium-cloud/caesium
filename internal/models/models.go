@@ -32,6 +32,7 @@ var All = []any{
 	&NotificationChannel{},
 	&NotificationPolicy{},
 	&RateLimitToken{},
+	&NamespaceRateLimitToken{},
 	// Phase 2 run-owner coordination tables (catalog DB, cross-run, low-volume).
 	&RunLease{},
 	&InternalCAGeneration{},

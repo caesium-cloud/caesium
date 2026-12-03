@@ -134,11 +134,25 @@ steps:
 		assert.Contains(t, err.Error(), "metadata.onUpstreamHold")
 	})
 
-	t.Run("accepted", func(t *testing.T) {
+	t.Run("accepted run", func(t *testing.T) {
 		t.Setenv("CAESIUM_DATA_ASSERTIONS_ENABLED", "true")
 		def, err := parseAndValidate(t, fmt.Sprintf(y, "run"))
 		require.NoError(t, err)
 		assert.Equal(t, OnUpstreamHoldRun, def.Metadata.EffectiveOnUpstreamHold())
+	})
+
+	t.Run("accepted park", func(t *testing.T) {
+		t.Setenv("CAESIUM_DATA_ASSERTIONS_ENABLED", "true")
+		def, err := parseAndValidate(t, fmt.Sprintf(y, "park"))
+		require.NoError(t, err)
+		assert.Equal(t, OnUpstreamHoldPark, def.Metadata.EffectiveOnUpstreamHold())
+	})
+
+	t.Run("park gated off", func(t *testing.T) {
+		t.Setenv("CAESIUM_DATA_ASSERTIONS_ENABLED", "false")
+		_, err := parseAndValidate(t, fmt.Sprintf(y, "park"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "CAESIUM_DATA_ASSERTIONS_ENABLED=true")
 	})
 
 	t.Run("unset defaults to skip", func(t *testing.T) {

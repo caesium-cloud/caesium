@@ -71,14 +71,21 @@ func TestDataAssertionsTotalRecordsEveryDisposition(t *testing.T) {
 func TestDataAssertionsTotalIsRegisteredWithTheDefaultRegistry(t *testing.T) {
 	Register()
 	DataAssertionsTotal.WithLabelValues("pass").Inc()
+	RunsHoldParkedTotal.WithLabelValues("job-a", "ds/a").Inc()
+	RunsHoldDrainedTotal.WithLabelValues("job-a", "released").Inc()
 
 	families, err := prometheus.DefaultGatherer.Gather()
 	require.NoError(t, err)
 
+	seen := map[string]bool{}
 	for _, fam := range families {
-		if fam.GetName() == "caesium_data_assertions_total" {
-			return
-		}
+		seen[fam.GetName()] = true
 	}
-	t.Fatal("caesium_data_assertions_total must be registered by metrics.Register()")
+	for _, want := range []string{
+		"caesium_data_assertions_total",
+		"caesium_runs_hold_parked_total",
+		"caesium_runs_hold_drained_total",
+	} {
+		require.True(t, seen[want], "%s must be registered by metrics.Register()", want)
+	}
 }

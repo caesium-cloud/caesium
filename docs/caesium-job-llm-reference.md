@@ -56,7 +56,7 @@ steps:
 ### Structure at a glance
 
 - `apiVersion: v1` and `kind: Job` (both required)
-- `metadata` (required): `alias` (required, unique) · `labels` · `annotations` · `maxParallelTasks` · `taskTimeout` · `runTimeout` · `priority` (`high` | `normal` | `low`) · `concurrency` (`maxRuns` + `strategy`) · `rateLimits` · `schemaValidation` (`""` | `"warn"` | `"fail"`) · `replaySafe` · `cache` · `onUpstreamHold` (`skip` | `run`; data circuit breaker, [below](#data-assertions--the-circuit-breaker-server-gated)) · Kubernetes defaults (`serviceAccountName`, `podAnnotations`, `automountServiceAccountToken`)
+- `metadata` (required): `alias` (required, unique) · `labels` · `annotations` · `maxParallelTasks` · `taskTimeout` · `runTimeout` · `priority` (`high` | `normal` | `low`) · `concurrency` (`maxRuns` + `strategy`) · `rateLimits` · `schemaValidation` (`""` | `"warn"` | `"fail"`) · `replaySafe` · `cache` · `onUpstreamHold` (`skip` | `run` | `park`; data circuit breaker, [below](#data-assertions--the-circuit-breaker-server-gated)) · Kubernetes defaults (`serviceAccountName`, `podAnnotations`, `automountServiceAccountToken`)
 - `trigger` (required): `type` (`cron` | `http` | `event`) + `configuration` + optional `defaultParams` — see the snippets below
 - `volumes` (optional): named BYO storage sources mounted by steps
 - `steps` (required, ≥1): see the step quick-reference below
@@ -375,7 +375,7 @@ steps:
 ---
 metadata:
   alias: orders-report
-  onUpstreamHold: skip              # skip (default) | run
+  onUpstreamHold: skip              # skip (default) | run | park
 steps:
   - name: build-report
     image: alpine:3.23
@@ -387,7 +387,7 @@ steps:
 - **Assertions.** `rowCount` and `nullRate` (metrics `rowCount` / `nullRate`, or set `metric`), `custom[]` (`metric` required), each with at least one of `min` / `max` / `deltaFromBaseline` (a percentage string like `"50%"` of the median of the last clean samples); `freshness` takes a required `watermark` (an RFC3339 metric) and `maxLag` (positive duration). `min`/`max` enforce from run one; `deltaFromBaseline` is warn-only (`seeding`) until `CAESIUM_BASELINE_MIN_SAMPLES` (default 5) clean samples exist. A declared metric the step does not emit is a violation. Two assertions may not read the same metric on one dataset.
 - **`onViolation`** (needs `assertions`): `warn` records, `fail` fails the task, `hold` lets the task succeed and holds the dataset. Do not emit `onViolation` without `assertions`.
 - **`release`:** `auto` lets the holding job's next fully clean run release the hold; `manual` leaves it to `caesium dataset release <name> --reason ...` (auth required; refused under `CAESIUM_AUTH_MODE=none`) or an approved `release_hold` incident action.
-- **`metadata.onUpstreamHold`:** `skip` (default) admits a run that consumes a held dataset straight to `skipped` with reason `dataset_hold:<ns>/<name>`; `run` opts the job out.
+- **`metadata.onUpstreamHold`:** `skip` (default) admits a run that consumes a held dataset straight to `skipped` with reason `dataset_hold:<ns>/<name>`; `run` opts the job out; `park` parks a durable `run_queue` row (`held_reason=dataset_hold`) that drains on hold release or force-starts near `metadata.sla.completedBy` (`deadline - p95 - buffer`).
 - **Reads:** `caesium dataset holds|metrics|release`, `caesium why <run-id> --job-id <id> --task <name>` (names the hold behind a skipped run), `GET /v1/jobs/:id/runs/:run_id/assertions` (every check, passes included).
 
 ### Remediation (opt-in)

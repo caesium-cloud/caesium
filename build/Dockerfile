@@ -35,8 +35,9 @@ RUN ldd /dist/bin/caesium | tr -s '[:blank:]' '\n' | grep '^/' | \
 # final `cli-static` target exports only the validated executable. Nothing below
 # this line is reachable from `--target release` or `--target test`.
 #
-# Linux only: the toolchain is CGO against musl + a dqlite built in-stage, so
-# there is no darwin target here (macOS users run the container - `just cli`).
+# Linux only: this stage compiles CGO against musl + an in-stage libdqlite.
+# Native macOS binaries (`caesium-darwin-arm64` / `caesium-darwin-amd64`) are
+# built through the separate macOS toolchain path in scripts/build-darwin-cli.sh.
 FROM builder AS cli-static-build
 # The builder stage ends in /dist (it collects the .so closure there).
 WORKDIR /bld/caesium

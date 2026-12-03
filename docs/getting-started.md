@@ -16,18 +16,28 @@ chmod +x caesium-linux-amd64
 sudo mv caesium-linux-amd64 /usr/local/bin/caesium
 ```
 
-Linux only — there is no macOS or Windows binary; the toolchain builds `GOOS=linux` against CGO dqlite.
+**macOS** — download the native binary (`caesium-darwin-arm64` for Apple Silicon or `caesium-darwin-amd64` for Intel) from the latest GitHub release (or build from source with `just build-darwin-cli`):
 
-**macOS, or anywhere Docker is available** — clone the repo and run the CLI inside the release image instead:
+```bash
+curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/caesium-darwin-arm64   # or caesium-darwin-amd64
+curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/SHA256SUMS
+shasum -a 256 --ignore-missing -c SHA256SUMS
+chmod +x caesium-darwin-arm64
+sudo mv caesium-darwin-arm64 /usr/local/bin/caesium
+```
+
+The native macOS binary runs all client and local-dev commands (`job`, `dev`, `test`, `reproduce`, `why`, `blame`, `receipt`, `login`, etc.) directly on macOS and links only Apple system libraries. Embedded-dqlite `caesium start` is Linux-only; run the server via Docker in step 1 below.
+
+**Container-wrapped fallback (anywhere Docker is available, or releases before native darwin binaries)** — clone the repo and run `just cli`:
 
 ```bash
 git clone https://github.com/caesium-cloud/caesium.git
 cd caesium
-just tag=v0.1.0 cli   # writes ./.tmp/caesium-cli/caesium, a wrapper that runs the CLI inside caesiumcloud/caesium:v0.1.0
+just tag=v0.1.0 cli   # installs the native release binary when present, otherwise writes a Docker wrapper to ./.tmp/caesium-cli/caesium
 ./.tmp/caesium-cli/caesium job lint --path jobs/
 ```
 
-On macOS, address a server running on the Mac as `http://host.docker.internal:8080` rather than `localhost`.
+When using the Docker wrapper on macOS, address a server running on the Mac as `http://host.docker.internal:8080` rather than `localhost`. (With the native macOS binary, `http://localhost:8080` works directly.)
 
 `caesium dev --once` (step 3) needs the host Docker/Podman socket. The wrapper resolves it at invocation time: `DOCKER_HOST` when it is a `unix://` path, then `CAESIUM_SOCK`, then Docker Desktop's `$HOME/.docker/run/docker.sock` if present, then `/var/run/docker.sock` (or the Podman socket when `CAESIUM_PODMAN=true`). Override with:
 

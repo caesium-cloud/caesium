@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/metrics"
+	"github.com/caesium-cloud/caesium/internal/models"
 	jobdefschema "github.com/caesium-cloud/caesium/pkg/jobdef"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -51,10 +52,20 @@ func NewLimiter(db *gorm.DB, opts ...Option) *Limiter {
 	return l
 }
 
-// Acquire consumes units for resource if the current fixed window has capacity.
-// It is intentionally one guarded raw upsert; GORM's clause.OnConflict cannot
-// express the WHERE guard needed for atomic cross-node rejection.
+// Acquire consumes units for resource in the default namespace if the current
+// fixed window has capacity.
 func (l *Limiter) Acquire(ctx context.Context, resource string, units, limit int, window time.Duration) (bool, error) {
+	return l.AcquireInNamespace(ctx, models.DefaultNamespace, resource, units, limit, window)
+}
+
+// AcquireInNamespace consumes units for (namespace, resource) if the current
+// fixed window has capacity. Scoping buckets by namespace keeps one tenant
+// from exhausting another namespace's rate-limit budget for a resource of the
+// same name. It is intentionally one guarded raw upsert; GORM's
+// clause.OnConflict cannot express the WHERE guard needed for atomic
+// cross-node rejection.
+func (l *Limiter) AcquireInNamespace(ctx context.Context, namespace, resource string, units, limit int, window time.Duration) (bool, error) {
+	namespace = models.NamespaceOrDefault(strings.TrimSpace(namespace))
 	resource = strings.TrimSpace(resource)
 	if resource == "" {
 		return false, errors.New("rate limit resource is required")
@@ -77,18 +88,33 @@ func (l *Limiter) Acquire(ctx context.Context, resource string, units, limit int
 
 	var acquired bool
 	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// A resource's limit should be consistent across jobs. Within a window,
-		// every guard uses the caller's limit, and successful conflict updates
-		// persist that most-recent caller's limit.
-		result := tx.Exec(`
+		// Default-namespace buckets stay in rate_limit_tokens with its original
+		// (resource, window_key) primary key so older nodes running the legacy
+		// ON CONFLICT(resource, window_key) upsert continue working and share
+		// the default budget during rolling upgrades. Non-default namespaces
+		// use namespace_rate_limit_tokens keyed by (namespace, resource, window_key).
+		var result *gorm.DB
+		if namespace == models.DefaultNamespace {
+			result = tx.Exec(`
 	INSERT INTO rate_limit_tokens (resource, window_key, consumed, limit_val, expires_at)
 	VALUES (?, ?, ?, ?, ?)
 	ON CONFLICT(resource, window_key) DO UPDATE SET
 		consumed = consumed + ?,
 		limit_val = ?
 	WHERE consumed + ? <= ?`,
-			resource, windowKey, units, limit, expiresAt, units, limit, units, limit,
-		)
+				resource, windowKey, units, limit, expiresAt, units, limit, units, limit,
+			)
+		} else {
+			result = tx.Exec(`
+	INSERT INTO namespace_rate_limit_tokens (namespace, resource, window_key, consumed, limit_val, expires_at)
+	VALUES (?, ?, ?, ?, ?, ?)
+	ON CONFLICT(namespace, resource, window_key) DO UPDATE SET
+		consumed = consumed + ?,
+		limit_val = ?
+	WHERE consumed + ? <= ?`,
+				namespace, resource, windowKey, units, limit, expiresAt, units, limit, units, limit,
+			)
+		}
 		if result.Error != nil {
 			return result.Error
 		}
@@ -128,11 +154,12 @@ func RetryAfter(now time.Time, window time.Duration) time.Duration {
 
 // Rule is the resolved rate-limit contract for one task.
 type Rule struct {
-	Resource string
-	Units    int
-	Limit    int
-	Window   time.Duration
-	JobAlias string
+	Namespace string
+	Resource  string
+	Units     int
+	Limit     int
+	Window    time.Duration
+	JobAlias  string
 }
 
 // RuleForTask resolves the persisted task-level rate-limit fields and owning
@@ -143,6 +170,7 @@ func RuleForTask(ctx context.Context, db *gorm.DB, runID, taskID uuid.UUID) (*Ru
 	}
 
 	var row struct {
+		Namespace  string         `gorm:"column:namespace"`
 		Resource   string         `gorm:"column:resource"`
 		Units      int            `gorm:"column:units"`
 		RateLimits datatypes.JSON `gorm:"column:rate_limits"`
@@ -150,7 +178,7 @@ func RuleForTask(ctx context.Context, db *gorm.DB, runID, taskID uuid.UUID) (*Ru
 	}
 	err := db.WithContext(ctx).
 		Table("task_runs AS tr").
-		Select("t.rate_limit_resource AS resource, t.rate_limit_units AS units, j.rate_limits AS rate_limits, j.alias AS job_alias").
+		Select("jr.namespace AS namespace, t.rate_limit_resource AS resource, t.rate_limit_units AS units, j.rate_limits AS rate_limits, j.alias AS job_alias").
 		Joins("JOIN tasks AS t ON t.id = tr.task_id").
 		Joins("JOIN job_runs AS jr ON jr.id = tr.job_run_id").
 		Joins("JOIN jobs AS j ON j.id = jr.job_id").
@@ -166,7 +194,12 @@ func RuleForTask(ctx context.Context, db *gorm.DB, runID, taskID uuid.UUID) (*Ru
 		return nil, false, nil
 	}
 
-	return RuleFromDeclarations(row.JobAlias, row.RateLimits, row.Resource, row.Units)
+	rule, ok, err := RuleFromDeclarations(row.JobAlias, row.RateLimits, row.Resource, row.Units)
+	if err != nil || !ok {
+		return rule, ok, err
+	}
+	rule.Namespace = models.NamespaceOrDefault(strings.TrimSpace(row.Namespace))
+	return rule, true, nil
 }
 
 // RuleFromDeclarations resolves a task resource/units pair against serialized

@@ -329,7 +329,7 @@ func (j *job) recoverPendingPartitionRetries(ctx context.Context, store *run.Sto
 		if serverShutdown(ctx) {
 			return false, runlife.ErrServerShutdown, nil
 		}
-		reason := "partition retry abandoned: the replacement engine could not dispatch the reset instance; retry the run"
+		reason := run.PartitionRetryAbandonedReasonPrefix + " the replacement engine could not dispatch the reset instance; retry the run"
 		abandoned, abandonErr := store.AbandonPartitionRetries(runID, mine, reason)
 		log.Error("partition retry could not be dispatched by the replacement engine; abandoning it",
 			"job_id", j.id, "run_id", runID, "abandoned", abandoned, "error", abandonErr)
@@ -663,7 +663,7 @@ var errReplacementAbandonFailed = errors.New("replacement refusal could not reso
 // abandonRejectedReplacement resolves only the retry set whose launch was refused.
 // The original completion owner keeps a nonnil cause and finalizes the run.
 func (j *job) abandonRejectedReplacement(store *run.Store, runID uuid.UUID, ids []uuid.UUID, admissionErr error) error {
-	reason := fmt.Sprintf("partition retry abandoned: replacement engine admission refused: %v; retry the run", admissionErr)
+	reason := fmt.Sprintf("%s replacement engine admission refused: %v; retry the run", run.PartitionRetryAbandonedReasonPrefix, admissionErr)
 	abandoned, err := store.AbandonPartitionRetries(runID, ids, reason)
 	log.Error("partition retry replacement admission refused", "job_id", j.id, "run_id", runID, "abandoned", abandoned, "error", admissionErr, "abandon_error", err)
 	if err != nil {

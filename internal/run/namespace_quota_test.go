@@ -614,3 +614,138 @@ func TestNamespaceGateRefusesUntilTheConfiguredPolicyIsInstalled(t *testing.T) {
 	_, err = store.Start(job.ID, nil)
 	require.NoError(t, err, "a process that expects no policy file is unlimited, as before")
 }
+
+func TestNamespaceTaskQuotaEnforcedInClaimTaskForDispatch(t *testing.T) {
+	db, store := openIdempotencyStore(t)
+	useAccessPolicy(t, `apiVersion: v1
+kind: AccessPolicy
+namespaces:
+  default: {}
+  quota-a:
+    quotas:
+      maxConcurrentTasks: 2
+  quota-b: {}
+`)
+
+	limitA, err := NamespaceTaskLimit("quota-a")
+	require.NoError(t, err)
+	require.Equal(t, 2, limitA)
+	limitB, err := NamespaceTaskLimit("quota-b")
+	require.NoError(t, err)
+	require.Equal(t, 0, limitB)
+	require.Equal(t, map[string]int{"quota-a": 2}, TaskQuotaNamespaces())
+
+	now := time.Now().UTC()
+	seedPendingTask := func(ns, alias string) (uuid.UUID, uuid.UUID) {
+		job := createNamespacedJob(t, db, alias, ns, nil)
+		atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+		require.NoError(t, db.Create(atom).Error)
+		task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "step", CreatedAt: now, UpdatedAt: now}
+		require.NoError(t, db.Create(task).Error)
+		runID := seedNamespacedRun(t, db, job.ID, ns, StatusRunning, nil)
+		tr := &models.TaskRun{
+			ID:        uuid.New(),
+			JobRunID:  runID,
+			TaskID:    task.ID,
+			AtomID:    atom.ID,
+			Engine:    models.AtomEngineDocker,
+			Image:     "alpine:3.23",
+			Command:   `["true"]`,
+			Status:    string(TaskStatusPending),
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		require.NoError(t, db.Create(tr).Error)
+		return runID, tr.ID
+	}
+
+	runA1, taskA1 := seedPendingTask("quota-a", "task-quota-a1")
+	runA2, taskA2 := seedPendingTask("quota-a", "task-quota-a2")
+	runA3, taskA3 := seedPendingTask("quota-a", "task-quota-a3")
+	runB1, taskB1 := seedPendingTask("quota-b", "task-quota-b1")
+
+	require.NoError(t, store.ClaimTaskForDispatch(runA1, taskA1, "worker-1", 1, time.Minute, false))
+	require.NoError(t, store.ClaimTaskForDispatch(runA2, taskA2, "worker-1", 1, time.Minute, false))
+
+	err = store.ClaimTaskForDispatch(runA3, taskA3, "worker-1", 1, time.Minute, false)
+	require.ErrorIs(t, err, ErrNamespaceTaskQuota)
+	var quotaErr *NamespaceTaskQuotaError
+	require.ErrorAs(t, err, &quotaErr)
+	require.Equal(t, "quota-a", quotaErr.Namespace)
+	require.Equal(t, 2, quotaErr.Limit)
+
+	// Uncapped sibling namespace is unaffected while quota-a is at cap.
+	require.NoError(t, store.ClaimTaskForDispatch(runB1, taskB1, "worker-1", 1, time.Minute, false))
+
+	counts, err := store.RunningTasksByNamespace(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(2), counts["quota-a"])
+	require.Equal(t, int64(1), counts["quota-b"])
+
+	// Completing one task in quota-a frees a slot for taskA3.
+	require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", taskA1).Update("status", string(TaskStatusSucceeded)).Error)
+	require.NoError(t, store.ClaimTaskForDispatch(runA3, taskA3, "worker-1", 1, time.Minute, false))
+}
+
+func TestNamespaceTaskQuotaConcurrentClaimTaskForDispatch(t *testing.T) {
+	db, store := openIdempotencyStore(t)
+	useAccessPolicy(t, `apiVersion: v1
+kind: AccessPolicy
+namespaces:
+  default: {}
+  quota-a:
+    quotas:
+      maxConcurrentTasks: 2
+`)
+	now := time.Now().UTC()
+	const total = 6
+	type target struct{ runID, taskRunID uuid.UUID }
+	targets := make([]target, total)
+	for i := range total {
+		job := createNamespacedJob(t, db, "conc-task-"+uuid.NewString()[:8], "quota-a", nil)
+		atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+		require.NoError(t, db.Create(atom).Error)
+		task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "step", CreatedAt: now, UpdatedAt: now}
+		require.NoError(t, db.Create(task).Error)
+		runID := seedNamespacedRun(t, db, job.ID, "quota-a", StatusRunning, nil)
+		tr := &models.TaskRun{
+			ID:        uuid.New(),
+			JobRunID:  runID,
+			TaskID:    task.ID,
+			AtomID:    atom.ID,
+			Engine:    models.AtomEngineDocker,
+			Image:     "alpine:3.23",
+			Command:   `["true"]`,
+			Status:    string(TaskStatusPending),
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		require.NoError(t, db.Create(tr).Error)
+		targets[i] = target{runID: runID, taskRunID: tr.ID}
+	}
+
+	var admitted, quotaDenied int64
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for _, tgt := range targets {
+		wg.Add(1)
+		go func(tgt target) {
+			defer wg.Done()
+			err := store.ClaimTaskForDispatch(tgt.runID, tgt.taskRunID, "worker-1", 1, time.Minute, false)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				admitted++
+			case errors.Is(err, ErrNamespaceTaskQuota):
+				quotaDenied++
+			default:
+				t.Errorf("unexpected ClaimTaskForDispatch error: %v", err)
+			}
+		}(tgt)
+	}
+	wg.Wait()
+
+	require.Equal(t, int64(2), admitted, "concurrent claims must never exceed maxConcurrentTasks")
+	require.Equal(t, int64(total-2), quotaDenied)
+}

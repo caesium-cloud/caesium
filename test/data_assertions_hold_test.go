@@ -399,3 +399,99 @@ func (s *IntegrationTestSuite) TestHoldReleaseWithAPIKeyReopensTheGate() {
 	defer again.Body.Close()
 	s.Equal(http.StatusConflict, again.StatusCode)
 }
+
+// TestDataAssertionsOnUpstreamHoldParkDrainsOnRelease exercises the live
+// server's `park` disposition and leader-gated hold release-drainer end to end:
+// a breaching producer opens a real dataset hold, a consumer declaring
+// metadata.onUpstreamHold: park is started with an Idempotency-Key over HTTP,
+// the start returns 202 with outcome="queued", reason="dataset_hold", and a
+// queue_id visible on GET /v1/jobs/:id/queue, releasing the hold (clean
+// producer rerun) causes the live drainer to promote and complete the parked
+// run, and re-submitting the same Idempotency-Key resolves to that single
+// completed run.
+func (s *IntegrationTestSuite) TestDataAssertionsOnUpstreamHoldParkDrainsOnRelease() {
+	s.requireDataAssertionsLane()
+
+	suffix := time.Now().UnixNano()
+	producerAlias := fmt.Sprintf("integration-hold-park-producer-%d", suffix)
+	consumerAlias := fmt.Sprintf("integration-hold-park-consumer-%d", suffix)
+	dataset := fmt.Sprintf("integration.hold.park.%d", suffix)
+	idemKey := fmt.Sprintf("hold-park-%d", suffix)
+
+	// 1. Open a real dataset hold via a breaching producer run.
+	producer := s.applyHoldProducer(producerAlias, dataset, "auto", 12)
+	s.runProducer(producer)
+
+	// 2. Apply a consumer job declaring metadata.onUpstreamHold: park (no
+	// concurrency policy required).
+	consumer := s.applyAssertionsJob(consumerAlias, holdConsumerManifest(consumerAlias, dataset, "park"))
+
+	// 3. Start the consumer over HTTP with an Idempotency-Key while the hold is active.
+	first := s.postRunStart(consumer.ID, idemKey, "")
+	s.Require().Equal(http.StatusAccepted, first.status, first.body)
+	s.Empty(first.replayed)
+	s.Require().Equal("queued", first.str("outcome"), "parked start must report outcome=queued")
+	s.Require().Equal("dataset_hold", first.str("reason"), "parked start must report reason=dataset_hold")
+	queueID := first.str("queue_id")
+	s.Require().NotEmpty(queueID, "parked start must return its durable run_queue id")
+
+	// Verify GET /v1/jobs/:id/queue surfaces the parked row with held_reason=dataset_hold
+	// and does not falsely warn that the concurrency consumer is disabled.
+	var queueRows []struct {
+		ID            string `json:"id"`
+		HeldReason    string `json:"held_reason"`
+		PendingReason string `json:"pending_reason"`
+	}
+	s.getJSON(fmt.Sprintf("/v1/jobs/%s/queue", consumer.ID), &queueRows)
+	s.Require().Len(queueRows, 1, "exactly one parked row must sit in run_queue while held")
+	s.Equal(queueID, queueRows[0].ID)
+	s.Equal("dataset_hold", queueRows[0].HeldReason)
+	s.Empty(queueRows[0].PendingReason)
+
+	// Replaying the same Idempotency-Key while still held returns the same parked queue entry.
+	stillParked := s.postRunStart(consumer.ID, idemKey, "")
+	s.Require().Equal(http.StatusAccepted, stillParked.status, stillParked.body)
+	s.Equal("true", stillParked.replayed)
+	s.Equal("queued", stillParked.str("outcome"))
+	s.Equal("dataset_hold", stillParked.str("reason"))
+	s.Equal(queueID, stillParked.str("queue_id"))
+	s.Empty(s.fetchRuns(consumer.ID), "no consumer run may start while the upstream dataset is held")
+
+	// 4. Release the hold via the holder's next clean producer run (release: auto).
+	producer = s.applyHoldProducer(producerAlias, dataset, "auto", 5000)
+	clean := s.runProducer(producer)
+	s.Empty(s.requireRunTaskByName(producer.ID, clean, "load").DataViolations)
+
+	// 5. Observe the live hold release-drainer promote the parked row and the
+	// same Idempotency-Key resolve to one created run.
+	var promotedRunID string
+	s.Require().Eventually(func() bool {
+		replayed, err := s.tryPostRunStart(consumer.ID, idemKey, "")
+		if err != nil || replayed.status != http.StatusAccepted {
+			return false
+		}
+		if replayed.str("outcome") != "created" || replayed.replayed != "true" {
+			return false
+		}
+		id := replayed.str("id")
+		if id == "" {
+			return false
+		}
+		promotedRunID = id
+		return true
+	}, 60*time.Second, 500*time.Millisecond,
+		"releasing the hold must cause the live hold drainer to promote the parked row and resolve the idempotency key")
+
+	// 6. Wait for the single promoted run to succeed and verify the queue drained cleanly.
+	completed := s.awaitRun(consumer.ID, promotedRunID, runTimeout)
+	s.Equal("succeeded", completed.Status)
+	s.Empty(completed.SkipReason)
+
+	runs := s.fetchRuns(consumer.ID)
+	s.Require().Len(runs, 1, "idempotent parked request must resolve to exactly one run")
+	s.Equal(promotedRunID, runs[0].ID)
+
+	var afterQueue []map[string]any
+	s.getJSON(fmt.Sprintf("/v1/jobs/%s/queue", consumer.ID), &afterQueue)
+	s.Empty(afterQueue, "run_queue must be empty after the hold drainer promoted the parked row")
+}

@@ -32,13 +32,20 @@ type QueueItem struct {
 	ClaimedAt *time.Time `json:"claimed_at,omitempty"`
 	// HeldReason says why the run waits beyond the job's own policy:
 	// `namespace_quota` when its namespace is at quotas.maxConcurrentRuns
-	// (identity-and-access D2). Omitted otherwise.
+	// (identity-and-access D2), or `dataset_hold` when parked by
+	// metadata.onUpstreamHold: park. Omitted otherwise.
 	HeldReason string `json:"held_reason,omitempty"`
-	// PendingReason names a wait that is not a claim and not a quota hold.
-	// Set when the full queue consumer is off, so a row already parked is not
-	// described as waiting for a slot that will never be granted. Omitted on
-	// quota-held rows (the quota-only dequeuer still drains those) and whenever
-	// the consumer is on.
+	// SLADeadline is the resolved UTC completion deadline frozen when a
+	// dataset_hold row was parked (from metadata.sla.completedBy).
+	SLADeadline *time.Time `json:"sla_deadline,omitempty"`
+	// ForceStartAt is the latest safe start instant (deadline - p95 - buffer)
+	// at which the leader-gated hold drainer force-starts a dataset_hold row.
+	ForceStartAt *time.Time `json:"force_start_at,omitempty"`
+	// PendingReason names a wait that is not a claim, a quota hold, or a
+	// dataset hold. Set when the full queue consumer is off, so a row already
+	// parked is not described as waiting for a slot that will never be granted.
+	// Omitted on quota-held and dataset-hold-parked rows (each has its own
+	// drainer) and whenever the consumer is on.
 	PendingReason string `json:"pending_reason,omitempty"`
 }
 
@@ -86,20 +93,24 @@ func (j *jobService) Queue(id uuid.UUID) ([]QueueItem, error) {
 		}
 		state := rows[idx].ClaimState(staleCutoff)
 		item := QueueItem{
-			ID:         rows[idx].ID,
-			Position:   len(items) + 1,
-			Priority:   rows[idx].Priority,
-			Params:     params,
-			EnqueuedAt: rows[idx].CreatedAt,
-			ClaimState: state,
-			Stale:      state == models.RunQueueClaimStateStale,
-			ClaimedBy:  rows[idx].ClaimedBy,
-			ClaimedAt:  rows[idx].ClaimedAt,
+			ID:           rows[idx].ID,
+			Position:     len(items) + 1,
+			Priority:     rows[idx].Priority,
+			Params:       params,
+			EnqueuedAt:   rows[idx].CreatedAt,
+			ClaimState:   state,
+			Stale:        state == models.RunQueueClaimStateStale,
+			ClaimedBy:    rows[idx].ClaimedBy,
+			ClaimedAt:    rows[idx].ClaimedAt,
+			SLADeadline:  rows[idx].SLADeadline,
+			ForceStartAt: rows[idx].ForceStartAt,
 		}
 		if rows[idx].HeldReason != nil {
 			item.HeldReason = *rows[idx].HeldReason
 		}
-		if item.HeldReason != models.RunQueueHeldReasonNamespaceQuota && !runstorage.RunQueueConsumerEnabled() {
+		if item.HeldReason != models.RunQueueHeldReasonNamespaceQuota &&
+			item.HeldReason != models.RunQueueHeldReasonDatasetHold &&
+			!runstorage.RunQueueConsumerEnabled() {
 			item.PendingReason = runstorage.RunQueueConsumerDisabledMessage
 		}
 		items = append(items, item)

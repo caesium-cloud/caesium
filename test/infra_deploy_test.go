@@ -17,6 +17,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/containers/podman/v5/pkg/bindings"
+	podmanvolumes "github.com/containers/podman/v5/pkg/bindings/volumes"
 )
 
 // The Terraform end-to-end gate (design §9 #1–#6, #9, #11).
@@ -117,32 +120,50 @@ func (s *IntegrationTestSuite) newInfraDeployFixture(name string) *infraDeployFi
 		hostCache:    filepath.Join(base.hostWorkspace, "cache"),
 	}
 	for _, dir := range []string{f.src, f.state, f.cache} {
-		s.Require().NoError(os.MkdirAll(dir, 0o755))
-		// A BIND mount takes the host directory's ownership as it finds it —
-		// the image's own /src, /cache and /state (and their 10001:10001
-		// ownership) only reach a volume Docker populates from the image, i.e.
-		// a fresh NAMED volume or a PVC. So the operator action for a bind is
-		// to chown the directory to the user the reagent images run as, and that
-		// is what this does, exactly as
-		// docs/infrastructure-deployment.md prescribes. It is deliberately NOT
-		// `chmod 0777`: that would make the lane pass whatever the images did
-		// with their mount points, which is how the unwritable-fresh-volume
-		// defect stayed invisible.
-		s.Require().NoError(os.Chown(dir, reagentImageUID, reagentImageGID))
-		s.Require().NoError(os.Chmod(dir, 0o775))
+		s.prepareBindDirForReagent(dir)
 	}
 	return f
 }
 
+// prepareBindDirForReagent prepares one host directory for a bind-mounted
+// reagent volume.
+//
+// On Docker (rootful daemon, no userns remap), a BIND mount takes the host
+// directory's ownership as it finds it — the image's own /src, /cache and
+// /state (and their 10001:10001 ownership) only reach a volume the engine
+// populates from the image, i.e. a fresh NAMED volume or a PVC. So the
+// operator action for a bind is to chown the directory to 10001:10001 with
+// mode 0775, exactly as docs/infrastructure-deployment.md prescribes.
+//
+// On rootless Podman, container uid 10001 maps into the host user's subuid
+// range (not host uid 10001), while this test runner container runs as host
+// uid 0 outside Podman's user namespace. Chowning to host 10001:10001 with
+// 0775 would leave both container uid 0 (`prepare`) and container uid 10001
+// (the reagent roles) with only the read/execute `other` bits and fail every
+// bind-backed scenario with EACCES. Opening the bind mount root to 0777 lets
+// rootless Podman's mapped uids write into the fixture dirs while
+// TestInfraFreshNamedVolumesAreWritableByTheReagentImages still exercises
+// fresh Podman named volumes with zero bind-mount chmodding.
+func (s *IntegrationTestSuite) prepareBindDirForReagent(dir string) {
+	s.T().Helper()
+	s.Require().NoError(os.MkdirAll(dir, 0o755))
+	if s.engineType == "podman" {
+		s.Require().NoError(os.Chmod(dir, 0o777))
+		return
+	}
+	s.Require().NoError(os.Chown(dir, reagentImageUID, reagentImageGID))
+	s.Require().NoError(os.Chmod(dir, 0o775))
+}
+
 // newInfraNamedVolumeFixture is the deploy fixture with the three pipeline
-// volumes on FRESH Docker named volumes rather than bind mounts.
+// volumes on FRESH Docker/Podman named volumes rather than bind mounts.
 //
 // This is the shape both shipped manifests use and the one a bind mount cannot
-// exercise: Docker creates a named volume by copying the image's content and
-// ownership from the path it is first mounted at, so it is the image — not the
-// operator — that decides whether the volume is writable. The volume names
-// carry the scenario and a timestamp so a re-run never inherits a volume an
-// earlier run already made writable.
+// exercise: Docker and Podman create a named volume by copying the image's
+// content and ownership from the path it is first mounted at, so it is the
+// image — not the operator — that decides whether the volume is writable. The
+// volume names carry the scenario and a timestamp so a re-run never inherits a
+// volume an earlier run already made writable.
 func (s *IntegrationTestSuite) newInfraNamedVolumeFixture(name string) *infraDeployFixture {
 	s.T().Helper()
 
@@ -152,20 +173,38 @@ func (s *IntegrationTestSuite) newInfraNamedVolumeFixture(name string) *infraDep
 	for _, logical := range []string{"src", "tfstate", "tfcache"} {
 		volume := fmt.Sprintf("caesium-it-%s-%d-%s", name, stamp, logical)
 		f.namedVolumes[logical] = volume
-		s.T().Cleanup(func() { s.removeDockerVolume(volume) })
+		s.T().Cleanup(func() { s.removeNamedVolume(volume) })
 	}
 	return f
 }
 
-// removeDockerVolume deletes one named volume through the Docker API, so a lane
-// that runs this scenario repeatedly does not accumulate them. Best effort: a
-// volume that outlives the run is clutter, never a failed assertion.
-func (s *IntegrationTestSuite) removeDockerVolume(name string) {
+// removeNamedVolume deletes one named volume through the active engine's API
+// (Docker or Podman), so a lane that runs this scenario repeatedly does not
+// accumulate them. Best effort: a volume that outlives the run is clutter,
+// never a failed assertion.
+func (s *IntegrationTestSuite) removeNamedVolume(name string) {
 	s.T().Helper()
 
 	// t.Context() is already cancelled by the time cleanups run.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	if s.engineType == "podman" {
+		uri := strings.TrimSpace(os.Getenv("CAESIUM_PODMAN_URI"))
+		if uri == "" {
+			s.T().Logf("CAESIUM_PODMAN_URI unset; skipping cleanup of podman volume %s", name)
+			return
+		}
+		conn, err := bindings.NewConnection(ctx, uri)
+		if err != nil {
+			s.T().Logf("could not connect to podman to remove volume %s: %v", name, err)
+			return
+		}
+		if err := podmanvolumes.Remove(conn, name, &podmanvolumes.RemoveOptions{Force: new(true)}); err != nil {
+			s.T().Logf("could not remove podman volume %s: %v", name, err)
+		}
+		return
+	}
 
 	client := &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -1290,9 +1329,7 @@ func (s *IntegrationTestSuite) TestInfraKeyedProviderSetsShareOneCacheEndToEnd()
 	hostNetworkState := filepath.Join(f.hostState, "keyed-network")
 	hostCanaryState := filepath.Join(f.hostState, "keyed-canary")
 	for _, dir := range []string{networkState, canaryState} {
-		s.Require().NoError(os.MkdirAll(dir, 0o755))
-		s.Require().NoError(os.Chown(dir, reagentImageUID, reagentImageGID))
-		s.Require().NoError(os.Chmod(dir, 0o775))
+		s.prepareBindDirForReagent(dir)
 	}
 
 	alias := fmt.Sprintf("infra-keyed-cache-%d", time.Now().UnixNano())

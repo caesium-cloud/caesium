@@ -40,12 +40,18 @@ type queueItem struct {
 	Stale         bool              `json:"stale"`
 	ClaimedBy     string            `json:"claimed_by,omitempty"`
 	HeldReason    string            `json:"held_reason,omitempty"`
+	SLADeadline   *time.Time        `json:"sla_deadline,omitempty"`
+	ForceStartAt  *time.Time        `json:"force_start_at,omitempty"`
 	PendingReason string            `json:"pending_reason,omitempty"`
 }
 
 // queueHeldReasonNamespaceQuota is the held_reason of a row waiting on its
 // namespace's concurrent-run quota (identity-and-access D2).
 const queueHeldReasonNamespaceQuota = "namespace_quota"
+
+// queueHeldReasonDatasetHold is the held_reason of a row parked by
+// metadata.onUpstreamHold: park.
+const queueHeldReasonDatasetHold = "dataset_hold"
 
 var queueCmd = &cobra.Command{
 	Use:   "queue <alias>",
@@ -154,13 +160,17 @@ func renderQueueTable(cmd *cobra.Command, rows []queueItem) {
 	_, _ = fmt.Fprintln(tw, "POSITION\tPRIORITY\tSTATE\tREASON\tENQUEUED_AT\tPARAMS")
 	stale := make([]string, 0, len(rows))
 	quotaHeld := 0
+	holdParked := 0
 	disabledConsumer := false
 	for _, row := range rows {
 		if row.Stale {
 			stale = append(stale, fmt.Sprintf("#%d held by %s", row.Position, formatQueueClaimHolder(row)))
 		}
-		if strings.TrimSpace(row.HeldReason) == queueHeldReasonNamespaceQuota {
+		switch strings.TrimSpace(row.HeldReason) {
+		case queueHeldReasonNamespaceQuota:
 			quotaHeld++
+		case queueHeldReasonDatasetHold:
+			holdParked++
 		}
 		if strings.Contains(row.PendingReason, "run queue consumer is disabled") {
 			disabledConsumer = true
@@ -184,6 +194,15 @@ func renderQueueTable(cmd *cobra.Command, rows []queueItem) {
 			"\n%d queued run(s) wait on their namespace's concurrent-run quota (quotas.maxConcurrentRuns): "+
 				"they start as runs in the namespace finish, whatever this job's own concurrency allows.\n",
 			quotaHeld,
+		)
+	}
+
+	if holdParked > 0 {
+		_, _ = fmt.Fprintf(
+			out,
+			"\n%d queued run(s) are parked on an active upstream dataset hold (metadata.onUpstreamHold: park): "+
+				"they drain once blocking holds release, or force-start near the job's SLA deadline.\n",
+			holdParked,
 		)
 	}
 

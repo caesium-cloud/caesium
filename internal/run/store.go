@@ -852,7 +852,32 @@ var (
 	// dependency does — it is exactly as stranded by a terminal JobRun as a
 	// ready one, and the replacement engine is what releases it.
 	ErrRunHasPendingWork = errors.New("run: cannot complete while task work is pending")
+	// ErrRunLeaseFenced reports that a fenced run completion could not prove
+	// the caller still holds the live run_leases row at the expected owner and
+	// generation while the parent job_runs row is still non-terminal.
+	ErrRunLeaseFenced = errors.New("run: lease no longer owned at expected generation")
 )
+
+// PartitionRetryAbandonedReasonPrefix is the durable skip error prefix written
+// by every production AbandonPartitionRetries caller, including pre-upgrade
+// nodes during a rolling upgrade that do not yet set TaskRun.PartitionRetryAbandoned.
+const PartitionRetryAbandonedReasonPrefix = "partition retry abandoned:"
+
+// isAbandonedPartitionRetryRow reports whether a skipped task_runs row belongs
+// to an abandoned per-partition retry rather than an ordinary branch,
+// trigger-rule, or empty-fan-out skip. It recognizes both the explicit
+// PartitionRetryAbandoned marker written by current binaries and the legacy
+// error-prefix shape written by pre-upgrade nodes during a rolling upgrade.
+func isAbandonedPartitionRetryRow(row *models.TaskRun) bool {
+	if row == nil || row.Status != string(TaskStatusSkipped) {
+		return false
+	}
+	if row.PartitionRetryAbandoned {
+		return true
+	}
+	return (row.PartitionCount > 0 || row.PartitionValue != "") &&
+		strings.HasPrefix(row.Error, PartitionRetryAbandonedReasonPrefix)
+}
 
 type admissionDecision int
 
@@ -891,6 +916,10 @@ type admissionResult struct {
 	// transaction appended, for publication after commit.
 	heldBy     *models.DatasetHold
 	heldEvents []event.Event
+	// forceStart carries the deferred hold metadata for a force-started
+	// hold-parked run so the forced run_held_upstream event is persisted only
+	// after concurrency admission has actually created the JobRun row.
+	forceStart *holdForceStartContext
 	// queueID is the run_queue row an admissionQueued decision wrote.
 	queueID uuid.UUID
 	// heldReason is the run_queue held_reason an admissionQueued decision
@@ -922,6 +951,16 @@ type startRunRequest struct {
 	// enqueue (nil for a row queued before the column existed). Admission
 	// refuses to promote it into any other namespace.
 	queuedNamespace *string
+	// queueHeldReason records the held_reason of the promoted run_queue row, if
+	// any (e.g. models.RunQueueHeldReasonDatasetHold).
+	queueHeldReason string
+	// forceStartOnHold is set by the leader-gated hold-release drainer when a
+	// hold-parked row has reached its SLA force-start time (deadline - p95 -
+	// buffer). Admission proceeds past active holds and stamps
+	// HoldDispositionForced on the created run.
+	forceStartOnHold   bool
+	queuedSLADeadline  *time.Time
+	queuedForceStartAt *time.Time
 	// idempotencyKey makes this start idempotent (see start_idempotency.go);
 	// requestParams are the params as the caller sent them, before
 	// enrichment, which is what the key's request hash covers.
@@ -1602,7 +1641,7 @@ func (s *Store) admit(tx *gorm.DB, model *models.JobRun, req startRunRequest) (a
 	// excluded from the whole feature. One decision therefore covers them all,
 	// and a hold opened between a pre-check and the insert cannot slip a run
 	// through, because there is no pre-check.
-	held, err := s.admitDataHoldTx(tx, model)
+	held, forceStartCtx, err := s.admitDataHoldTx(tx, model, req)
 	if err != nil {
 		return admissionResult{}, err
 	}
@@ -1614,7 +1653,7 @@ func (s *Store) admit(tx *gorm.DB, model *models.JobRun, req startRunRequest) (a
 	if err != nil {
 		return admissionResult{}, err
 	}
-	result := admissionResult{decision: admissionNoPolicy, jobAlias: cfg.jobAlias, namespace: model.Namespace}
+	result := admissionResult{decision: admissionNoPolicy, jobAlias: cfg.jobAlias, namespace: model.Namespace, forceStart: forceStartCtx}
 	if quotaLimit > 0 {
 		// The namespace run quota (design §10.3), ahead of the job's own
 		// policy: at cap a trigger-originated start is parked whatever that
@@ -1863,6 +1902,7 @@ func (s *Store) startRun(req startRunRequest) (*JobRun, error) {
 				}
 				return recordStartOutcomeTx(tx, req, model, attemptAdmission)
 			case admissionQueued:
+				attemptEvents = append(attemptEvents, result.heldEvents...)
 				return recordStartOutcomeTx(tx, req, model, attemptAdmission)
 			case admissionFailed:
 				// Not terminal: the dequeuer releases its claim (claim-fenced).
@@ -1877,6 +1917,23 @@ func (s *Store) startRun(req startRunRequest) (*JobRun, error) {
 			}
 			if err := recordStartOutcomeTx(tx, req, model, attemptAdmission); err != nil {
 				return err
+			}
+			if result.forceStart != nil {
+				forcedEvt, err := s.appendRunHeldForceStartedEventTx(
+					tx,
+					model,
+					result.forceStart.job,
+					result.forceStart.hold,
+					req.queueID,
+					req.queuedSLADeadline,
+					req.queuedForceStartAt,
+				)
+				if err != nil {
+					return err
+				}
+				if forcedEvt != nil {
+					attemptEvents = append(attemptEvents, *forcedEvt)
+				}
 			}
 
 			evt, err := s.appendRunStartedEventTx(tx, model)
@@ -1964,8 +2021,20 @@ func (s *Store) startRun(req startRunRequest) (*JobRun, error) {
 		}
 		return nil, ErrMaxConcurrentRunsReached
 	case admissionQueued:
+		s.publishEvents(pendingEvents...)
 		if err := s.observeRunQueueDepth(req.jobID); err != nil {
 			log.Warn("run queue: failed to observe depth", "job_id", req.jobID, "error", err)
+		}
+		if admission.heldReason == models.RunQueueHeldReasonDatasetHold {
+			alias := metricJobAlias(req.jobID, admission.jobAlias)
+			dataset := ""
+			if admission.heldBy != nil {
+				dataset = admission.heldBy.Name
+			}
+			metrics.RunsHoldParkedTotal.WithLabelValues(alias, dataset).Inc()
+			log.Info("run parked in run_queue by an active upstream dataset hold",
+				"job_id", req.jobID, "job_alias", admission.jobAlias, "queue_id", admission.queueID, "dataset", dataset)
+			return nil, ErrRunParkedByHold
 		}
 		if admission.heldReason == models.RunQueueHeldReasonNamespaceQuota {
 			log.Info("run queued by its namespace's concurrent-run quota", "job_id", req.jobID, "job_alias", admission.jobAlias, "namespace", admission.namespace)
@@ -2915,6 +2984,12 @@ func (s *Store) ClaimTaskForDispatch(runID, taskID uuid.UUID, workerNode string,
 					return ErrTaskClaimMismatch
 				}
 				return loadErr
+			}
+			// Per-namespace concurrent-task quota (quotas.maxConcurrentTasks):
+			// enforced atomically inside the claim transaction so concurrent
+			// push dispatches cannot exceed the namespace's task cap.
+			if err := namespaceTaskCapacityTx(tx, runID); err != nil {
+				return err
 			}
 			// fanOut.maxParallel is enforced as part of the claim UPDATE, not as a
 			// separate pre-check, so the cap and the claim are one statement (see
@@ -4162,15 +4237,16 @@ func (s *Store) markInstanceSkippedWhereTx(
 		return false, err
 	}
 	updates := map[string]any{
-		"status":                  string(TaskStatusSkipped),
-		"completed_at":            time.Now().UTC(),
-		"error":                   reason,
-		"terminal_sequence":       seq,
-		"cache_hit":               false,
-		"cache_origin_run_id":     nil,
-		"cache_created_at":        nil,
-		"cache_expires_at":        nil,
-		"partition_retry_pending": false,
+		"status":                    string(TaskStatusSkipped),
+		"completed_at":              time.Now().UTC(),
+		"error":                     reason,
+		"terminal_sequence":         seq,
+		"cache_hit":                 false,
+		"cache_origin_run_id":       nil,
+		"cache_created_at":          nil,
+		"cache_expires_at":          nil,
+		"partition_retry_pending":   false,
+		"partition_retry_abandoned": false,
 	}
 	maps.Copy(updates, extraUpdates)
 	result := tx.Model(&models.TaskRun{}).
@@ -5612,9 +5688,98 @@ func (s *Store) CompleteIfActive(runID uuid.UUID, result error) (bool, error) {
 	return s.completeIfActive(runID, result, nil)
 }
 
-// completeIfActive takes an optional guard on the terminal UPDATE: a row the
-// guard excludes is left alone, reported like an already-terminal run.
-func (s *Store) completeIfActive(runID uuid.UUID, result error, guard func(*gorm.DB) *gorm.DB) (bool, error) {
+// completeFence carries optional transactional guards for completeIfActive.
+// updateGuard narrows the UPDATE on job_runs itself; onZeroAffected runs when
+// the guarded UPDATE matches zero rows (letting a caller distinguish an
+// already-terminal run from a lost lease); afterLockCheck runs inside the same
+// write-locked transaction after the UPDATE succeeds (returning an error rolls
+// back the terminal status write).
+type completeFence struct {
+	updateGuard    func(*gorm.DB) *gorm.DB
+	onZeroAffected func(*gorm.DB) error
+	afterLockCheck func(*gorm.DB) error
+}
+
+// CompleteForRecoveredOwner finalizes a run whose tasks already settled before
+// owner recovery, fencing the terminal update in a single transaction on:
+//  1. the expected live run_leases owner/generation (when ownerNode is set,
+//     when lease mode is attached to the store, or whenever a run_leases row
+//     exists for the run), and
+//  2. the current runnable task state (no running task, no ready pending task,
+//     no pending partition retry — and, for a success completion, no failed or
+//     abandoned-retry task row).
+//
+// If the run is still non-terminal and the lease predicate fails, returns
+// ErrRunLeaseFenced without modifying job_runs. If runnable work exists,
+// rolls back the transaction and returns ErrRunHasPendingWork.
+func (s *Store) CompleteForRecoveredOwner(runID uuid.UUID, ownerNode string, generation int64, result error) (bool, error) {
+	return s.completeIfActive(runID, result, &completeFence{
+		updateGuard: func(q *gorm.DB) *gorm.DB {
+			now := time.Now().UTC()
+			switch {
+			case ownerNode != "":
+				return q.Where(
+					"EXISTS (SELECT 1 FROM run_leases WHERE run_id = ? AND owner_node = ? AND generation = ? AND lease_expires_at > ?)",
+					runID.String(), ownerNode, generation, now,
+				)
+			case s.leaseStore != nil:
+				return q.Where(
+					"EXISTS (SELECT 1 FROM run_leases WHERE run_id = ? AND generation = ? AND lease_expires_at > ?)",
+					runID.String(), generation, now,
+				)
+			default:
+				return q.Where(
+					"(NOT EXISTS (SELECT 1 FROM run_leases WHERE run_id = ?) OR EXISTS (SELECT 1 FROM run_leases WHERE run_id = ? AND generation = ? AND lease_expires_at > ?))",
+					runID.String(), runID.String(), generation, now,
+				)
+			}
+		},
+		onZeroAffected: func(tx *gorm.DB) error {
+			var jr models.JobRun
+			if err := tx.Select("status").First(&jr, "id = ?", runID).Error; err != nil {
+				return err
+			}
+			if !slices.Contains(terminalRunStatuses(), jr.Status) {
+				return ErrRunLeaseFenced
+			}
+			return nil
+		},
+		afterLockCheck: func(tx *gorm.DB) error {
+			var runnable int64
+			if err := tx.Model(&models.TaskRun{}).
+				Where("job_run_id = ? AND (status = ? OR (status = ? AND (outstanding_predecessors = 0 OR partition_retry_pending = ?)))",
+					runID, string(TaskStatusRunning), string(TaskStatusPending), true).
+				Count(&runnable).Error; err != nil {
+				return err
+			}
+			if runnable > 0 {
+				return ErrRunHasPendingWork
+			}
+			if result == nil {
+				var blocked int64
+				if err := tx.Model(&models.TaskRun{}).
+					Where(
+						"job_run_id = ? AND (status = ? OR (status = ? AND (partition_retry_abandoned = ? OR ((partition_count > 0 OR partition_value <> '') AND error LIKE ?))))",
+						runID,
+						string(TaskStatusFailed),
+						string(TaskStatusSkipped),
+						true,
+						PartitionRetryAbandonedReasonPrefix+"%",
+					).
+					Count(&blocked).Error; err != nil {
+					return err
+				}
+				if blocked > 0 {
+					return ErrRunHasPendingWork
+				}
+			}
+			return nil
+		},
+	})
+}
+
+// completeIfActive takes an optional transactional fence on the terminal UPDATE.
+func (s *Store) completeIfActive(runID uuid.UUID, result error, fence *completeFence) (bool, error) {
 	if errors.Is(result, runlife.ErrServerShutdown) && !IsRunDeadlineError(result) {
 		// Shutdown relinquishes process ownership, never durable run/task claims.
 		return false, nil
@@ -5663,8 +5828,8 @@ func (s *Store) completeIfActive(runID uuid.UUID, result error, guard func(*gorm
 			// second call a no-op so run_completed/run_failed events fire once.
 			finalize := tx.Model(&models.JobRun{}).
 				Where("id = ? AND status NOT IN ?", runID, terminalRunStatuses())
-			if guard != nil {
-				finalize = guard(finalize)
+			if fence != nil && fence.updateGuard != nil {
+				finalize = fence.updateGuard(finalize)
 			}
 			res := finalize.Updates(map[string]any{
 				"status":       string(status),
@@ -5675,8 +5840,18 @@ func (s *Store) completeIfActive(runID uuid.UUID, result error, guard func(*gorm
 				return res.Error
 			}
 			if res.RowsAffected == 0 {
+				if fence != nil && fence.onZeroAffected != nil {
+					if err := fence.onZeroAffected(tx); err != nil {
+						return err
+					}
+				}
 				// Already finalized by another path; nothing more to do.
 				return errRunAlreadyTerminal
+			}
+			if fence != nil && fence.afterLockCheck != nil {
+				if err := fence.afterLockCheck(tx); err != nil {
+					return err
+				}
 			}
 
 			// Observe retry-reset TaskRuns after the JobRun write so this
@@ -6264,24 +6439,27 @@ func (s *Store) enqueueRunTx(tx *gorm.DB, jobID uuid.UUID, namespace string, par
 	}
 	var depth int64
 	if err := tx.Model(&models.RunQueue{}).
-		Where("job_id = ? AND claimed_by = ''", jobID).
+		Where("job_id = ? AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)", jobID, models.RunQueueHeldReasonDatasetHold).
 		Count(&depth).Error; err != nil {
 		return uuid.Nil, err
 	}
 	if overflow := int(depth) - maxDepth; overflow > 0 {
 		// The outer claimed_by test fences a row a drainer claims between
 		// the subquery and the delete (PostgreSQL re-checks it on the
-		// updated row); a claimed request is never evicted.
+		// updated row); a claimed request is never evicted. Hold-parked rows
+		// have their own depth budget and are never evicted by concurrency
+		// overflow.
 		if err := tx.Exec(`
 DELETE FROM run_queue
 WHERE id IN (
 	SELECT id
 	FROM run_queue
-	WHERE job_id = ? AND claimed_by = ''
+	WHERE job_id = ? AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)
 	ORDER BY created_at ASC
 	LIMIT ?
 )
-AND claimed_by = ''`, jobID, overflow).Error; err != nil {
+AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)`,
+			jobID, models.RunQueueHeldReasonDatasetHold, overflow, models.RunQueueHeldReasonDatasetHold).Error; err != nil {
 			return uuid.Nil, err
 		}
 	}
@@ -6309,6 +6487,11 @@ func (s *Store) dequeueNextRun(ctx context.Context, jobID uuid.UUID, claimedBy s
 	if quotaHeldOnly {
 		filter = " AND held_reason = ?"
 		args = append(args, models.RunQueueHeldReasonNamespaceQuota)
+	} else {
+		// Hold-parked rows (metadata.onUpstreamHold: park) belong to the
+		// leader-gated hold-release drainer, never the concurrency dequeuer.
+		filter = " AND (held_reason IS NULL OR held_reason <> ?)"
+		args = append(args, models.RunQueueHeldReasonDatasetHold)
 	}
 	result := s.db.WithContext(ctx).Exec(`
 UPDATE run_queue
@@ -7709,14 +7892,15 @@ func retryResetColumns() map[string]any {
 		"cache_created_at":    nil,
 		"cache_expires_at":    nil,
 		// Execution evidence from the previous attempt.
-		"output":                  nil,
-		"branch_selections":       nil,
-		"log_text":                "",
-		"log_truncated":           false,
-		"log_generation":          "",
-		"schema_violations":       nil,
-		"rate_limit_retry_after":  nil,
-		"partition_retry_pending": false,
+		"output":                    nil,
+		"branch_selections":         nil,
+		"log_text":                  "",
+		"log_truncated":             false,
+		"log_generation":            "",
+		"schema_violations":         nil,
+		"rate_limit_retry_after":    nil,
+		"partition_retry_pending":   false,
+		"partition_retry_abandoned": false,
 	})
 	return updates
 }
@@ -8230,7 +8414,7 @@ func (s *Store) AbandonPartitionRetries(runID uuid.UUID, taskRunIDs []uuid.UUID,
 					ok, err := s.markInstanceSkippedWhereTx(tx, runID, &rows[i], reason,
 						"status = ? AND started_at IS NULL AND partition_retry_pending = ?",
 						[]any{string(TaskStatusPending), true},
-						nil, &attemptEvents, &counts)
+						map[string]any{"partition_retry_abandoned": true}, &attemptEvents, &counts)
 					if err != nil {
 						return err
 					}

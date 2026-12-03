@@ -83,6 +83,10 @@ const (
 	// ReasonNoIsolationPolicy refuses an isolation re-check on a node that
 	// serves no access policy file: it cannot vouch for any secret rule.
 	ReasonNoIsolationPolicy = "no_isolation_policy"
+	// ReasonNamespaceTaskQuota refuses a dispatch whose namespace is already at
+	// its quotas.maxConcurrentTasks cap; the owner leaves the task pending and
+	// retries once a task in that namespace finishes.
+	ReasonNamespaceTaskQuota = "namespace_task_quota"
 )
 
 // CapabilityIsolationV1 is the capability a worker advertises in GET
@@ -357,6 +361,10 @@ type Handler struct {
 	// completions through the in-memory DAG state instead of the SQL-advancement
 	// path.  Nil keeps the proven B2 path.
 	ownerManager *run.OwnerManager
+	// claimLeaseTTL caps the initial task claim lease stamped by HandleDispatch
+	// (CAESIUM_WORKER_LEASE_TTL). Zero falls back to 5m for tests that construct
+	// Handler without calling WithClaimLeaseTTL.
+	claimLeaseTTL time.Duration
 }
 
 // NewHandler constructs a Handler.  store is the run.Store; leaseStore is the
@@ -385,6 +393,28 @@ func (h *Handler) WithWorkerSubmitter(s WorkerSubmitter) *Handler {
 func (h *Handler) WithOwnerManager(m *run.OwnerManager) *Handler {
 	h.ownerManager = m
 	return h
+}
+
+// WithClaimLeaseTTL configures the worker claim lease TTL (CAESIUM_WORKER_LEASE_TTL)
+// used to bound the initial claim_expires_at written by HandleDispatch. Without
+// this cap, a worker configured with a short lease TTL (e.g. 30s) still stamps
+// a 5-minute claim from CAESIUM_RUN_OWNER_DISPATCH_DEADLINE, delaying dead-worker
+// reclaim by 5 minutes.
+func (h *Handler) WithClaimLeaseTTL(ttl time.Duration) *Handler {
+	h.claimLeaseTTL = ttl
+	return h
+}
+
+func (h *Handler) dispatchClaimTTL(deadline time.Time) time.Duration {
+	fallbackTTL := h.claimLeaseTTL
+	if fallbackTTL <= 0 {
+		fallbackTTL = 5 * time.Minute
+	}
+	ttl := time.Until(deadline)
+	if ttl < 30*time.Second || ttl > fallbackTTL {
+		return fallbackTTL
+	}
+	return ttl
 }
 
 // authorized checks the Bearer token in the request's Authorization header.
@@ -505,15 +535,13 @@ func (h *Handler) HandleDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Derive the claim TTL from the envelope's deadline so a tight per-task
-	// deadline doesn't leave a stale 5-min claim if execution finishes early.
-	// Under 30s left is not clamped to 30s: the claim falls back to 5 minutes, so
-	// the renewal ticker has room to extend long-running tasks. The deadline is
-	// already running when it gets here, so a 30s deadline lands on this branch.
-	ttl := time.Until(req.Deadline)
-	if ttl < 30*time.Second {
-		ttl = 5 * time.Minute
-	}
+	// Bound the initial claim TTL by the worker's configured claim lease TTL
+	// (CAESIUM_WORKER_LEASE_TTL, default 5m) so a dead worker's claim expires on
+	// the configured lease budget instead of stranding the task for the full
+	// dispatch deadline. A tighter dispatch deadline (>= 30s remaining) still
+	// narrows the initial claim; anything shorter falls back to the worker lease
+	// TTL so the renewal ticker has room to extend long-running tasks.
+	ttl := h.dispatchClaimTTL(req.Deadline)
 
 	// A worker must be wired up to execute the task.  Without one, accepting the
 	// dispatch would claim the task with nobody to run it (the exact orphaning
@@ -553,6 +581,13 @@ func (h *Handler) HandleDispatch(w http.ResponseWriter, r *http.Request) {
 				Message: fmt.Sprintf(
 					"task %s is expanded into fan-out instances; dispatch must name task_run_id",
 					req.TaskID),
+			})
+			return
+		}
+		if errors.Is(err, run.ErrNamespaceTaskQuota) {
+			writeJSON(w, http.StatusConflict, ErrorResponse{
+				Code:    ReasonNamespaceTaskQuota,
+				Message: err.Error(),
 			})
 			return
 		}
@@ -804,8 +839,8 @@ func (h *Handler) HandleComplete(w http.ResponseWriter, r *http.Request) {
 	// (no per-transition SQL advancement). A run not yet tracked must retry:
 	// SQL fallback could otherwise commit across recovery's terminal-tail read.
 	if h.ownerManager != nil {
-		res, omErr := h.ownerManager.CompleteInstance(
-			req.RunID, req.TaskID, req.TaskRunID, run.TaskStatus(req.Status),
+		res, omErr := h.ownerManager.CompleteInstanceForGeneration(
+			req.RunID, req.TaskID, req.TaskRunID, req.OwnerGeneration, run.TaskStatus(req.Status),
 			req.Result, req.Error, req.WorkerNode, req.Outputs, req.BranchSelections, req.Partitions,
 		)
 		if omErr != nil {

@@ -47,6 +47,13 @@ func RunQueueStaleCutoff(now time.Time, staleAfter time.Duration) time.Time {
 // A row the job's own concurrency policy queued carries no reason (NULL).
 const RunQueueHeldReasonNamespaceQuota = "namespace_quota"
 
+// RunQueueHeldReasonDatasetHold is the held_reason of a queued run parked by
+// the data circuit breaker (metadata.onUpstreamHold: park). These rows are
+// owned by the leader-gated hold-release drainer rather than the concurrency
+// dequeuer: they drain when all blocking dataset holds release, or force-start
+// near the job's SLA deadline (deadline - p95 - buffer).
+const RunQueueHeldReasonDatasetHold = "dataset_hold"
+
 func (RunQueue) TableName() string { return "run_queue" }
 
 type RunQueue struct {
@@ -66,17 +73,31 @@ type RunQueue struct {
 	// AutoMigrate; see the identity-and-access plan's W2/W3 records).
 	Namespace *string `gorm:"type:text" json:"namespace,omitempty"`
 	// HeldReason says why the row waits beyond the job's own policy:
-	// RunQueueHeldReasonNamespaceQuota, or NULL. Once set it is never cleared:
-	// a quota-held row of a job without a queue policy is drained only because
-	// of it.
-	// Indexed for the quota-only dequeuer and the server's startup check for
-	// rows a since-removed policy file parked.
+	// RunQueueHeldReasonNamespaceQuota, RunQueueHeldReasonDatasetHold, or NULL.
+	// Indexed for the quota-only dequeuer, the hold-release drainer, and the
+	// server's startup checks for leftover held rows.
 	HeldReason *string `gorm:"type:text;index" json:"held_reason,omitempty"`
+	// SLADeadline is the resolved UTC completion deadline (from
+	// metadata.sla.completedBy) frozen when a run was parked by an upstream
+	// dataset hold. NULL when the job declares no completedBy SLA or on
+	// non-hold queue rows. Nullable with no default tag (dqlite AutoMigrate).
+	SLADeadline *time.Time `gorm:"index" json:"sla_deadline,omitempty"`
+	// ForceStartAt is the latest safe start instant (SLADeadline - p95 - buffer)
+	// derived for a hold-parked row. Recomputed from live p95 history by the
+	// hold-release drainer; once now >= ForceStartAt the leader force-starts the
+	// run even if upstream holds remain active. Nullable with no default tag.
+	ForceStartAt *time.Time `gorm:"index" json:"force_start_at,omitempty"`
 }
 
 // IsQuotaHeld reports whether the row waits on its namespace's run quota.
 func (r RunQueue) IsQuotaHeld() bool {
 	return r.HeldReason != nil && *r.HeldReason == RunQueueHeldReasonNamespaceQuota
+}
+
+// IsDatasetHoldParked reports whether the row was parked by an upstream
+// dataset hold (metadata.onUpstreamHold: park).
+func (r RunQueue) IsDatasetHoldParked() bool {
+	return r.HeldReason != nil && *r.HeldReason == RunQueueHeldReasonDatasetHold
 }
 
 // ClaimState classifies the row's claim against staleCutoff, which callers get

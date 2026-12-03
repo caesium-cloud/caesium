@@ -439,8 +439,9 @@ namespaces:
         - vault/secret/data/marketing/*
         - k8s/marketing-*
         - env/MARKETING_*
-    quotas:                           # at most 8 marketing runs running at once
+    quotas:                           # at most 8 marketing runs and 32 tasks running at once
       maxConcurrentRuns: 8
+      maxConcurrentTasks: 32
 bindings:
   - subjects:
       groups: ["CN=Caesium Admins,OU=Groups,DC=example,DC=com"]
@@ -485,7 +486,7 @@ same rules. Any violation is a fatal startup error, or a rejected reload.
   `A`-`Z` to lowercase. Non-ASCII bytes stay exact and neither side is trimmed.
 - `kubernetes.namespace` must be a DNS label and
   `kubernetes.serviceAccountName` a DNS subdomain; `quotas.maxConcurrentRuns`
-  must not be negative.
+  and `quotas.maxConcurrentTasks` must not be negative.
 - `secrets.allow` entries are `provider/path` globs: `*` matches within one path
   segment and `**` across segments. Literal `.` and `..` segments are rejected.
   The provider must be `env`, `k8s` (alias `kubernetes`) or `vault`; any other
@@ -1374,9 +1375,10 @@ What happens at the cap depends on the kind of run:
 | Backfill child | Never queued. The backfill waits (backoff up to 15 s) and retries the same date, so its counters stay exact; it stays cancellable while it waits, and a server shutdown leaves it to recovery. |
 
 The run queue dequeuer drains quota-held runs as slots free. Namespaces are
-served in rotating order and, inside a namespace with a quota, jobs take turns
-one run at a time, so one job's deep queue cannot starve the others; every
-promotion re-checks the quota and the job's own concurrency. A queued run
+served in rotating order and interleaved one promotion per namespace per pass
+so a noisy namespace's deep queue cannot flood slots ahead of quieter
+namespaces within a single tick; inside each namespace, jobs take turns one
+run at a time. Every promotion re-checks the quota and the job's own concurrency. A queued run
 belongs to the namespace it was queued in: if its job moves before it starts,
 it is dropped (an idempotent start replays as `dropped`, reason
 `namespace_moved`) rather than started under the new owner. A promotion
@@ -1414,6 +1416,30 @@ by the leader only, so a sum across nodes is the cluster value; on PostgreSQL,
 where every node drains the queue, each node reports the cluster count) and
 `caesium_namespace_quota_deferrals_total{namespace}`, both labelled only with
 namespaces the policy declares with a quota.
+
+#### Task quotas, dispatch fairness, and rate-limit isolation
+
+- `namespaces.<ns>.quotas.maxConcurrentTasks` caps how many `task_runs` in
+  `running` job runs may be `running` at once in that namespace (0 or omitted
+  is unlimited). Both the distributed pull claimer (`ClaimNext`) and the
+  run-owner push path (`DispatchLoop` and `ClaimTaskForDispatch`) enforce the
+  cap; when a namespace is full, its pending tasks stay pending and other
+  namespaces continue to claim worker slots. On PostgreSQL, a per-namespace
+  transaction-scoped advisory lock serializes concurrent claims against the
+  cap.
+- **Per-namespace round-robin task scheduling**: within a priority tier, the
+  distributed claimer rotates past the last claimed namespace so a noisy
+  namespace cannot starve quieter namespaces, while preserving strict
+  `high > normal > low` priority ordering. The run-owner push dispatch loop
+  similarly interleaves tasks round-robin across namespaces within each tick
+  and rotates the starting namespace across ticks.
+- **Per-namespace rate-limit budgets**: the `default` namespace keeps its
+  buckets in `rate_limit_tokens` keyed by `(resource, window_key)` (preserving
+  mixed-version rolling-upgrade compatibility with older nodes), while
+  non-default namespaces store their buckets in `namespace_rate_limit_tokens`
+  keyed by `(namespace, resource, window_key)`. Jobs in different namespaces
+  that declare the same rate-limit resource name consume independent budgets
+  and cannot starve one another.
 
 ### Kubernetes target
 
@@ -1478,10 +1504,11 @@ are namespace-local, so a step's PVCs are the mapped namespace's, and relative
   re-runs nothing after a restart, so a pod left by a crash runs on alone (see
   [When a server stops](distributed-execution.md#when-a-server-stops)).
   After a restart in distributed mode the task waits for its claim to lapse
-  first: a dispatched claim's first lease is what remains of
-  `CAESIUM_RUN_OWNER_DISPATCH_DEADLINE` (5m by default) when the worker accepts
-  it, and less than 30 s remaining (so a 30 s setting too) falls back to a 5m
-  claim. If you lower it, keep it above `CAESIUM_WORKER_LEASE_TTL / 4`, how
+  first: a dispatched claim's first lease is bounded by
+  `CAESIUM_WORKER_LEASE_TTL` (5m by default) and narrowed further only by a
+  tighter `CAESIUM_RUN_OWNER_DISPATCH_DEADLINE` with at least 30 s remaining on
+  arrival; shorter deadlines fall back to `CAESIUM_WORKER_LEASE_TTL`. If you
+  lower it, keep it above `CAESIUM_WORKER_LEASE_TTL / 4`, how
   often a worker renews, so a live attempt's claim is renewed before it lapses.
   Docker and Podman containers are left to their host.
 - **Distributed mode.** The run's owner resolves the mapping and carries it to

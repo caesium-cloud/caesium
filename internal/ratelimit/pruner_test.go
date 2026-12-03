@@ -29,14 +29,36 @@ func TestPrunerDeletesExpiredWindows(t *testing.T) {
 		LimitVal:  1,
 		ExpiresAt: now.Add(time.Minute),
 	}).Error)
+	require.NoError(t, db.Create(&models.NamespaceRateLimitToken{
+		Namespace: "marketing",
+		Resource:  "api",
+		WindowKey: "expired",
+		Consumed:  1,
+		LimitVal:  1,
+		ExpiresAt: now.Add(-time.Second),
+	}).Error)
+	require.NoError(t, db.Create(&models.NamespaceRateLimitToken{
+		Namespace: "marketing",
+		Resource:  "api",
+		WindowKey: "live",
+		Consumed:  1,
+		LimitVal:  1,
+		ExpiresAt: now.Add(time.Minute),
+	}).Error)
 
 	pruner := NewPruner(db, WithClock(func() time.Time { return now }))
 	deleted, err := pruner.Prune(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, 1, deleted)
+	require.Equal(t, 2, deleted)
 
 	var tokens []models.RateLimitToken
 	require.NoError(t, db.Order("window_key ASC").Find(&tokens).Error)
 	require.Len(t, tokens, 1)
 	require.Equal(t, "live", tokens[0].WindowKey)
+
+	var nsTokens []models.NamespaceRateLimitToken
+	require.NoError(t, db.Order("window_key ASC").Find(&nsTokens).Error)
+	require.Len(t, nsTokens, 1)
+	require.Equal(t, "marketing", nsTokens[0].Namespace)
+	require.Equal(t, "live", nsTokens[0].WindowKey)
 }

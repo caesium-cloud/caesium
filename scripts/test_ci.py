@@ -579,7 +579,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(job["strategy"]["fail-fast"])
             self.assertEqual(job["strategy"]["matrix"]["shard"], [1, 2, 3])
             runs = [step["run"] for step in job["steps"] if "sh scripts/integration-test.sh" in step.get("run", "")]
-            self.assertEqual(len(runs), 2 if name == "helm-integration-test" else 1)
+            self.assertEqual(len(runs), 3 if name == "helm-integration-test" else 1)
             full_suite = [run for run in runs if "CAESIUM_TEST_SHARD_INDEX=" in run]
             self.assertEqual(len(full_suite), 1)
             self.assertNotIn("-run", full_suite[0])
@@ -3178,7 +3178,7 @@ class NightlyLaneTests(unittest.TestCase):
 
 
 def write_release_inputs(root, sha=CANDIDATE_SHA):
-    """Honest release-gate inputs: every required report and both CLI markers."""
+    """Honest release-gate inputs: every required report and all native CLI markers."""
     evidence = Path(root) / "evidence"
     for job, (artifact, gate) in QUALIFICATION["RELEASE_REQUIRED_EVIDENCE"].items():
         path = evidence / artifact / "evidence.json"
@@ -3186,12 +3186,13 @@ def write_release_inputs(root, sha=CANDIDATE_SHA):
         path.write_text(json.dumps(evidence_report(sha=sha, gate=gate)))
     cli = Path(root) / "cli"
     cli.mkdir(parents=True, exist_ok=True)
-    for arch, machine in QUALIFICATION["CLI_ARCHES"].items():
-        binary = cli / f"caesium-linux-{arch}"
-        binary.write_bytes(f"static caesium {arch}".encode())
+    for name, machine in QUALIFICATION["CLI_BINARIES"]:
+        binary = cli / name
+        binary.write_bytes(f"native {name}".encode())
         digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-        (cli / f"caesium-linux-{arch}.smoke-ok").write_text(
-            f"binary=caesium-linux-{arch}\nsha256={digest}\nrunner_arch={machine}\nrunner_os=Linux\n")
+        runner_os = "macOS" if "-darwin-" in name else "Linux"
+        (cli / f"{name}.smoke-ok").write_text(
+            f"binary={name}\nsha256={digest}\nrunner_arch={machine}\nrunner_os={runner_os}\n")
     return evidence, cli
 
 
@@ -3240,7 +3241,10 @@ class ReleaseGateTests(unittest.TestCase):
         q = QUALIFICATION
         self.assertEqual(q["RELEASE_LANES"], ("lifecycle-cluster", "console-recovery", "core-robustness-nightly"))
         self.assertEqual(q["RELEASE_LANE_SELECTION"], "cluster-lifecycle,console-recovery,core-robustness")
-        self.assertEqual(q["RELEASE_REQUIRED_JOBS"], ("changes", "ci-ok", "images", "images-arm64", "qualification"))
+        self.assertEqual(
+            q["RELEASE_REQUIRED_JOBS"],
+            ("changes", "ci-ok", "images", "images-arm64", "cli-darwin-arm64", "cli-darwin-amd64", "qualification"),
+        )
         self.assertEqual({job: gate for job, (_, gate) in q["RELEASE_REQUIRED_EVIDENCE"].items()}, {
             "lifecycle-standalone": "lifecycle",
             "lifecycle-cluster": "nightly-cluster-lifecycle",
@@ -3337,9 +3341,9 @@ class ReleaseGateTests(unittest.TestCase):
                 self.assertIn("want 'pass'", result.stderr)
 
     def test_native_cli_gate_blocks_on_any_marker_defect(self):
-        def tamper(cli, arch, how):
-            binary = cli / f"caesium-linux-{arch}"
-            marker = cli / f"caesium-linux-{arch}.smoke-ok"
+        def tamper(cli, name, how):
+            binary = cli / name
+            marker = cli / f"{name}.smoke-ok"
             if how == "no-binary":
                 binary.unlink()
             elif how == "no-marker":
@@ -3349,17 +3353,18 @@ class ReleaseGateTests(unittest.TestCase):
             elif how == "emulated":
                 marker.write_text(marker.read_text().replace("runner_arch=", "runner_arch=emulated-"))
             elif how == "renamed":
-                marker.write_text(marker.read_text().replace(f"binary=caesium-linux-{arch}", "binary=other"))
-        for arch in QUALIFICATION["CLI_ARCHES"]:
+                marker.write_text(marker.read_text().replace(f"binary={name}", "binary=other"))
+        for name, _ in QUALIFICATION["CLI_BINARIES"]:
+            label = name.removeprefix("caesium-")
             for how, message in (("no-binary", "is absent"), ("no-marker", "never smoke-tested"),
                                  ("rebuilt", "!= binary sha256"), ("emulated", "not natively"),
                                  ("renamed", "marker names binary")):
-                with self.subTest(arch=arch, how=how), tempfile.TemporaryDirectory() as tmp:
+                with self.subTest(binary=name, how=how), tempfile.TemporaryDirectory() as tmp:
                     _, cli = write_release_inputs(tmp)
-                    tamper(cli, arch, how)
+                    tamper(cli, name, how)
                     result = self.run_gate(tmp)
                     self.assertEqual(result.returncode, 1, result.stdout)
-                    self.assertIn(f"native CLI {arch}", result.stderr)
+                    self.assertIn(f"native CLI {label}", result.stderr)
                     self.assertIn(message, result.stderr)
 
     @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
@@ -3441,6 +3446,8 @@ class ReleaseQualificationWiringTests(unittest.TestCase):
             self.assertIn(artifact, uploads)
         for arch in QUALIFICATION["CLI_ARCHES"]:
             self.assertIn(f"/tmp/caesium-linux-{arch}.smoke-ok", uploads[f"release-cli-{arch}"])
+        for arch in QUALIFICATION["DARWIN_CLI_ARCHES"]:
+            self.assertIn(f"/tmp/caesium-darwin-{arch}.smoke-ok", uploads[f"release-cli-darwin-{arch}"])
 
     def test_simulation_only_exists_in_a_dry_run_and_precedes_the_gate(self):
         steps = JOBS["release-qualification"]["steps"]
@@ -3475,11 +3482,25 @@ class ReleaseQualificationWiringTests(unittest.TestCase):
         for job, arch in (("images", "amd64"), ("images-arm64", "arm64")):
             runs = [step.get("run", "") for step in JOBS[job]["steps"]]
             self.assertIn(f"scripts/ci-cli-smoke.sh /tmp/caesium-linux-{arch} {arch}", runs)
+        for job, arch, runner in (("cli-darwin-arm64", "arm64", "macos-15"),
+                                  ("cli-darwin-amd64", "amd64", "macos-15-intel")):
+            self.assertEqual(JOBS[job]["runs-on"], runner)
+            runs = [step.get("run", "") for step in JOBS[job]["steps"]]
+            self.assertIn(f"bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-{arch} {arch}", runs)
+            self.assertIn(f"scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-{arch} {arch}", runs)
         verify = next(step for step in JOBS["publish"]["steps"]
                       if step.get("name") == "Verify CLI smoke markers and checksums")
         # Runs on a tag AND on a dry run (no `if:`), before anything is pushed.
         self.assertNotIn("if", verify)
-        for fragment in ('marker="${bin}.smoke-ok"', "sha256sum \"$bin\"", "SHA256SUMS"):
+        for fragment in (
+            'marker="${bin}.smoke-ok"',
+            'sha256sum "$bin"',
+            "caesium-linux-amd64",
+            "caesium-linux-arm64",
+            "caesium-darwin-amd64",
+            "caesium-darwin-arm64",
+            "SHA256SUMS",
+        ):
             self.assertIn(fragment, verify["run"])
         steps = JOBS["publish"]["steps"]
         login = next(step for step in steps if step.get("name") == "Login to Docker Hub")
@@ -3487,6 +3508,14 @@ class ReleaseQualificationWiringTests(unittest.TestCase):
         smoke = (ROOT / "scripts/ci-cli-smoke.sh").read_text()
         self.assertIn('echo "runner_arch=$(uname -m)"', smoke)
         self.assertIn('echo "sha256=${sha}"', smoke)
+        darwin_smoke = (ROOT / "scripts/ci-cli-darwin-smoke.sh").read_text()
+        self.assertIn('echo "runner_arch=${host_machine}"', darwin_smoke)
+        self.assertIn('echo "sha256=${sha}"', darwin_smoke)
+        for script_rel in ("scripts/ci-cli-darwin-smoke.sh", "scripts/build-darwin-cli.sh"):
+            script = (ROOT / script_rel).read_text()
+            self.assertIn('if ! otool_out="$(otool -L ', script, script_rel)
+            self.assertIn('if [ -z "$libs" ]; then', script, script_rel)
+            self.assertNotRegex(script, r"otool -L[^\n]*\|\|\s*true", script_rel)
 
     def test_actionlint_covers_every_workflow(self):
         commands = [line.strip() for step in JOBS["ci-config"]["steps"]
@@ -3854,7 +3883,7 @@ class ResourceHarnessTests(unittest.TestCase):
         for recipe in (
             "integration-test", "integration-test-distributed", "integration-test-owner-memory",
             "integration-test-agent", "integration-test-infra", "integration-test-podman",
-            "ui-e2e", "ui-e2e-auth",
+            "integration-test-infra-podman", "ui-e2e", "ui-e2e-auth",
         ):
             with self.subTest(recipe=recipe):
                 result = subprocess.run(
@@ -3871,6 +3900,8 @@ class ResourceHarnessTests(unittest.TestCase):
                     "integration-test-owner-memory": "integration-up-owner-memory",
                     "integration-test-agent": "integration-up-agent",
                     "integration-test-infra": "integration-up-infra",
+                    "integration-test-podman": "integration-up-podman",
+                    "integration-test-infra-podman": "integration-up-podman",
                 }.get(recipe)
                 if server:
                     self.assertIn(f"just tag=harness-evidence {server}", commands)
@@ -3885,7 +3916,7 @@ class ResourceHarnessTests(unittest.TestCase):
                 if recipe.startswith("integration-test"):
                     self.assertIn("-e CAESIUM_RESOURCE_STRESS_IMAGE=caesiumcloud/resource-stress:harness-evidence", commands)
                     self.assertIn("build/Dockerfile.stress", commands)
-                if recipe in ("integration-test-distributed", "integration-test-owner-memory", "integration-test-agent", "integration-test-infra"):
+                if recipe in ("integration-test-distributed", "integration-test-owner-memory", "integration-test-agent", "integration-test-infra", "integration-test-infra-podman"):
                     selectors = re.findall(r'-test\.run\s+\\?"(.*?)\\?"', commands)
                     self.assertEqual(len(selectors), 1, commands)
                     suite_filter, scenario_filter = selectors[0].split("/", 1)
@@ -3944,6 +3975,84 @@ class ResourceHarnessTests(unittest.TestCase):
         smoke = "build/stress/smoke.sh podman caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64"
         self.assertIn("bash " + smoke, commands)
         self.assertNotIn("bash -x " + smoke, commands)
+
+    def test_podman_lane_loads_reagents_and_runs_infra_scenarios(self):
+        job = JOBS["podman-integration-test"]
+        self.assertIn("reagents", job["needs"])
+        self.assertIn("needs.changes.outputs.reagents == 'true'", job["if"])
+        steps = job["steps"]
+        loads = [step["with"]["name"] for step in steps if step.get("uses") == "./.github/actions/load-docker-images"]
+        self.assertIn("reagents-amd64", loads)
+        commands = "\n".join(step.get("run", "") for step in steps)
+        for role in ("git-source", "tf-discover", "tf-warm", "tf-runner"):
+            self.assertIn(role, commands)
+        for env_flag in (
+            "-e CAESIUM_INFRA_FAKE_DEPLOY_KEY=caesium-infra-lane-canary-not-a-real-key",
+            "-e CAESIUM_INFRA_LANE=true",
+            "-e CAESIUM_REAGENT_IMAGE_TAG=${{ env.IMAGE_TAG }}-amd64",
+            '-e CAESIUM_HOST_PROJECT_ROOT="$(pwd)"',
+            "-e CAESIUM_INFRA_DEPLOY_KEY_REF=secret://env/CAESIUM_INFRA_FAKE_DEPLOY_KEY",
+            "-e CAESIUM_INFRA_DEPLOY_KEY_CANARY=caesium-infra-lane-canary-not-a-real-key",
+            "-e CAESIUM_CANCEL_RECONCILE_INTERVAL=2s",
+            "-e MARKETING_IT_TOKEN=it-marketing-token",
+        ):
+            self.assertIn(env_flag, commands)
+        self.assertIn("--- SKIP: TestIntegrationTestSuite/TestInfra", commands)
+
+    def test_helm_lane_provisions_hermetic_rwx_pvc_for_unit_pipeline(self):
+        manifest_path = ROOT / "test/testdata/k8s/rwx-storage-kind.yaml"
+        docs = list(yaml.safe_load_all(manifest_path.read_text()))
+        by_kind = {doc["kind"]: doc for doc in docs if doc}
+        self.assertEqual(set(by_kind), {"StorageClass", "PersistentVolume", "PersistentVolumeClaim"})
+        self.assertEqual(by_kind["StorageClass"]["metadata"]["name"], "caesium-rwx")
+        self.assertEqual(by_kind["StorageClass"]["provisioner"], "kubernetes.io/no-provisioner")
+        self.assertIn("ReadWriteMany", by_kind["PersistentVolume"]["spec"]["accessModes"])
+        self.assertEqual(by_kind["PersistentVolumeClaim"]["metadata"]["name"], "caesium-integration-unit-pipeline-rwx")
+        self.assertIn("ReadWriteMany", by_kind["PersistentVolumeClaim"]["spec"]["accessModes"])
+        steps = JOBS["helm-integration-test"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        self.assertIn("kubectl apply -f test/testdata/k8s/rwx-storage-kind.yaml", commands)
+        self.assertIn("pvc/caesium-integration-unit-pipeline-rwx", commands)
+        self.assertIn("-e CAESIUM_K8S_RWX_ENABLED=true", commands)
+        self.assertIn("--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit", commands)
+
+        provision_index = next(i for i, step in enumerate(steps)
+                               if "rwx-storage-kind.yaml" in step.get("run", ""))
+        full_index = next(i for i, step in enumerate(steps)
+                          if "CAESIUM_TEST_SHARD_INDEX=" in step.get("run", ""))
+        phase_index, phase = next((i, step) for i, step in enumerate(steps)
+                                  if step.get("name") == "Kubernetes RWX unit-pipeline verification (shard 2)")
+        self.assertLess(provision_index, full_index)
+        self.assertLess(full_index, phase_index)
+        self.assertEqual(phase["if"], "matrix.shard == 2")
+        self.assertFalse(phase.get("continue-on-error", False))
+        command = phase["run"]
+        self.assertTrue(command.startswith("set -euo pipefail\n"))
+        for setting in ("CAESIUM_TEST_ENGINE=kubernetes", "CAESIUM_K8S_RWX_ENABLED=true"):
+            self.assertIn(setting, command)
+        self.assertNotIn("CAESIUM_TEST_SHARD_", command)
+        self.assertIn("-test.run '^TestIntegrationTestSuite$'", command)
+        self.assertIn("-testify.m '^TestGenericUnitPipelineCachesPerUnit$'", command)
+        self.assertIn('tee "$rwx_log"', command)
+
+        verifier = command[command.index("if ! grep -Eq --"):]
+        passed = "    --- PASS: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit (12.34s)\n"
+        for output, expected in (
+            (passed, 0),
+            ("PASS\n", 1),
+            ("", 1),
+            ("    --- PASS: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnitV2 (1.00s)\n", 1),
+            ("    --- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit (0.00s)\n", 1),
+            (passed + "        --- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit/subcase (0.00s)\n", 1),
+            (passed + "    --- SKIP: TestIntegrationTestSuite/Unrelated (0.00s)\n", 0),
+        ):
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as tmp:
+                log = Path(tmp) / "rwx.log"
+                log.write_text(output)
+                result = subprocess.run(["bash", "-c", verifier],
+                                        env={**os.environ, "rwx_log": str(log)},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_missing_ci_fixture_fails_without_rebuilding(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -401,6 +401,26 @@ var (
 		[]string{"job_alias", "dataset"},
 	)
 
+	// RunsHoldParkedTotal counts runs parked in run_queue because a consumed
+	// dataset is held and the job declares metadata.onUpstreamHold: park.
+	RunsHoldParkedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "caesium_runs_hold_parked_total",
+			Help: "Total runs parked in run_queue because a consumed dataset is held.",
+		},
+		[]string{"job_alias", "dataset"},
+	)
+
+	// RunsHoldDrainedTotal counts hold-parked runs promoted by the leader-gated
+	// release drainer, by bounded outcome ("released" or "force_started").
+	RunsHoldDrainedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "caesium_runs_hold_drained_total",
+			Help: "Total hold-parked runs promoted by the leader-gated hold-release drainer.",
+		},
+		[]string{"job_alias", "outcome"},
+	)
+
 	ContractFindingsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "caesium_contract_findings_total",
@@ -843,6 +863,8 @@ func Register() {
 			DatasetMetricsDroppedTotal,
 			DatasetHoldsActive,
 			RunsHeldUpstreamTotal,
+			RunsHoldParkedTotal,
+			RunsHoldDrainedTotal,
 			ContractFindingsTotal,
 			ContractBreaksBlockedTotal,
 			AuthRequestsTotal,

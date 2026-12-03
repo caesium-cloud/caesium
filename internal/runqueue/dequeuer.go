@@ -142,15 +142,15 @@ type queuedJob struct {
 
 // DrainOnce promotes queued runs whose capacity has freed.
 //
-// Fairness (identity-and-access D1, design §10.3): namespaces are served in a
-// deterministic rotating order — sorted, starting after the namespace that
-// went first on the previous tick — and inside a namespace that carries a
-// run quota, jobs take turns one promotion at a time, starting after the job
-// that last got a slot, so one job with a deep queue cannot starve its
-// neighbours of the namespace's slots. Every promotion re-admits through the
-// store (Store.StartQueuedRun → admit), so the namespace gate and each job's
-// own concurrency policy still apply. A namespace without a quota drains
-// exactly as it always has: each job in turn, fully.
+// Fairness (identity-and-access D1, design §10.3; issue #395): namespaces are
+// served in a deterministic rotating order — sorted, starting after the
+// namespace that went first on the previous tick — and interleaved one
+// promotion per namespace per pass so a noisy namespace with a deep queue
+// cannot flood slots ahead of quieter namespaces within the same tick. Inside
+// each namespace, jobs take turns one promotion at a time starting after the
+// job that last got a slot (`jobCursor[ns]`). Every promotion re-admits
+// through the store (Store.StartQueuedRun → admit), so the namespace gate and
+// each job's own concurrency policy still apply.
 func (d *Dequeuer) DrainOnce(ctx context.Context) error {
 	if runstorage.NamespacePolicyPending() {
 		// The dequeuer starts before the server installs its access policy
@@ -210,22 +210,42 @@ func (d *Dequeuer) DrainOnce(ctx context.Context) error {
 	}
 	order := rotateAfter(slices.Sorted(maps.Keys(byNamespace)), d.nsCursor)
 	d.nsCursor = order[0]
+
+	states := make([]*nsDrainState, 0, len(order))
 	for _, ns := range order {
 		jobs := byNamespace[ns]
 		slices.SortFunc(jobs, func(a, b queuedJob) int { return strings.Compare(a.JobID.String(), b.JobID.String()) })
-		if limit := quotas[ns]; limit > 0 {
-			if err := d.drainQuotaNamespace(ctx, ns, limit, running[ns], jobs); err != nil {
-				return err
-			}
-			continue
+		limit := quotas[ns]
+		st, err := d.prepareNamespaceDrain(ctx, ns, limit, running[ns], jobs)
+		if err != nil {
+			return err
 		}
-		for _, job := range rotateJobsAfter(jobs, d.jobCursor[ns]) {
-			if err := d.drainJob(ctx, job); err != nil {
-				return err
-			}
+		if st != nil {
+			states = append(states, st)
 		}
 	}
-	return nil
+
+	// Interleave promotions across namespaces: one promotion per namespace per
+	// pass (and rotating jobs within each namespace) until every namespace is
+	// either full or drained.
+	for {
+		progressed := false
+		for _, st := range states {
+			if st.done {
+				continue
+			}
+			didWork, err := d.stepNamespaceDrain(ctx, st)
+			if err != nil {
+				return err
+			}
+			if didWork {
+				progressed = true
+			}
+		}
+		if !progressed {
+			return nil
+		}
+	}
 }
 
 // listQueuedJobs lists the jobs with unclaimed queue rows — in quota-only
@@ -240,6 +260,10 @@ func (d *Dequeuer) listQueuedJobs(ctx context.Context) ([]queuedJob, error) {
 		Where("run_queue.claimed_by = ''")
 	if d.quotaOnly {
 		query = query.Where("run_queue.held_reason = ?", models.RunQueueHeldReasonNamespaceQuota)
+	} else {
+		// Hold-parked rows (metadata.onUpstreamHold: park) belong to the
+		// leader-gated HoldDrainer, independent of concurrency admission.
+		query = query.Where("run_queue.held_reason IS NULL OR run_queue.held_reason <> ?", models.RunQueueHeldReasonDatasetHold)
 	}
 	var rows []struct {
 		JobID     uuid.UUID
@@ -266,6 +290,8 @@ func (d *Dequeuer) reclaimStaleClaims(ctx context.Context) error {
 			Where("claimed_by <> '' AND (claimed_at IS NULL OR claimed_at < ?)", cutoff)
 		if d.quotaOnly {
 			query = query.Where("held_reason = ?", models.RunQueueHeldReasonNamespaceQuota)
+		} else {
+			query = query.Where("held_reason IS NULL OR held_reason <> ?", models.RunQueueHeldReasonDatasetHold)
 		}
 		return query
 	}
@@ -310,76 +336,61 @@ const (
 	promotionNamespaceFull
 )
 
-// drainJob drains one job in a namespace without a quota. A job with a queue
-// policy drains while it has free slots, as it always has (in quota-only mode
-// only its quota-held rows); a job without one drains its quota-held rows.
-func (d *Dequeuer) drainJob(ctx context.Context, job queuedJob) error {
-	cfg, hasPolicy, err := loadConcurrencyConfig(ctx, d.db, job.JobID)
-	if err != nil {
-		return err
-	}
-	hasPolicy = hasPolicy && cfg.maxRuns > 0
-	quotaRowsOnly := d.quotaOnly || !hasPolicy
-	if quotaRowsOnly && !job.QuotaRows {
-		return nil
-	}
-	var active int64
-	if hasPolicy {
-		if active, err = d.store.CountActive(job.JobID); err != nil {
-			return err
-		}
-	}
-	for !hasPolicy || active < int64(cfg.maxRuns) {
-		outcome, err := d.promoteOne(ctx, job.JobID, quotaRowsOnly)
-		if err != nil {
-			return err
-		}
-		switch outcome {
-		case promotionStarted:
-			active++
-		case promotionConsumed:
-		default:
-			return nil
-		}
-	}
-	return nil
+type drainCandidate struct {
+	job           queuedJob
+	hasPolicy     bool
+	maxRuns       int
+	active        int64
+	quotaRowsOnly bool
+	done          bool
 }
 
-// drainQuotaNamespace drains a namespace that carries a run quota: jobs take
-// turns, one promotion each per pass, until the namespace is full or no job
-// can promote. running is the namespace's running count at the start of the
-// tick; admission stays the authority, the count only avoids claims that are
-// bound to be refused.
-func (d *Dequeuer) drainQuotaNamespace(ctx context.Context, ns string, limit int, running int64, jobs []queuedJob) error {
-	type candidate struct {
-		job           queuedJob
-		hasPolicy     bool
-		maxRuns       int
-		active        int64
-		quotaRowsOnly bool
-		done          bool
-	}
-	candidates := make([]*candidate, 0, len(jobs))
+type nsDrainState struct {
+	namespace  string
+	limit      int
+	running    int64
+	candidates []*drainCandidate
+	nextIdx    int
+	done       bool
+}
+
+func (s *nsDrainState) full() bool {
+	return s.limit > 0 && s.running >= int64(s.limit)
+}
+
+// prepareNamespaceDrain loads the concurrency state for every queued job in ns
+// and returns a drain state ready for interleaved round-robin promotion. If a
+// quota-capped namespace is already full, it records why blocked rows wait
+// without claiming anything and returns nil.
+func (d *Dequeuer) prepareNamespaceDrain(ctx context.Context, ns string, limit int, running int64, jobs []queuedJob) (*nsDrainState, error) {
+	candidates := make([]*drainCandidate, 0, len(jobs))
 	for _, job := range rotateJobsAfter(jobs, d.jobCursor[ns]) {
 		cfg, hasPolicy, err := loadConcurrencyConfig(ctx, d.db, job.JobID)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		c := &candidate{job: job, hasPolicy: hasPolicy && cfg.maxRuns > 0, maxRuns: cfg.maxRuns}
+		c := &drainCandidate{job: job, hasPolicy: hasPolicy && cfg.maxRuns > 0, maxRuns: cfg.maxRuns}
 		c.quotaRowsOnly = d.quotaOnly || !c.hasPolicy
 		if c.quotaRowsOnly && !job.QuotaRows {
 			continue
 		}
 		if c.hasPolicy {
 			if c.active, err = d.store.CountActive(job.JobID); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		candidates = append(candidates, c)
 	}
-
-	full := func() bool { return running >= int64(limit) }
-	if full() {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	st := &nsDrainState{
+		namespace:  ns,
+		limit:      limit,
+		running:    running,
+		candidates: candidates,
+	}
+	if st.full() {
 		// Nothing can start here this tick. Claiming rows only to have the
 		// gate refuse them would churn writes, so record instead why the rows
 		// that would otherwise start are waiting.
@@ -389,43 +400,55 @@ func (d *Dequeuer) drainQuotaNamespace(ctx context.Context, ns string, limit int
 				blocked = append(blocked, blockedJob{jobID: c.job.JobID, slots: c.maxRuns - int(c.active)})
 			}
 		}
-		return d.annotateBlockedByQuota(ctx, ns, blocked)
+		return nil, d.annotateBlockedByQuota(ctx, ns, blocked)
 	}
-	for {
-		progressed := false
-		for _, c := range candidates {
-			if c.done {
-				continue
-			}
-			if full() {
-				return nil
-			}
-			if c.hasPolicy && c.active >= int64(c.maxRuns) {
-				c.done = true
-				continue
-			}
-			outcome, err := d.promoteOne(ctx, c.job.JobID, c.quotaRowsOnly)
-			if err != nil {
-				return err
-			}
-			switch outcome {
-			case promotionStarted:
-				progressed = true
-				running++
-				c.active++
-				d.jobCursor[ns] = c.job.JobID
-			case promotionConsumed:
-				progressed = true
-			case promotionNamespaceFull:
-				return nil
-			default:
-				c.done = true
-			}
+	return st, nil
+}
+
+// stepNamespaceDrain performs one round-robin promotion turn for st, trying
+// candidates in turn until one run starts (yielding to other namespaces), one
+// row is consumed, the namespace fills, or no eligible job remains.
+func (d *Dequeuer) stepNamespaceDrain(ctx context.Context, st *nsDrainState) (bool, error) {
+	if st.done || st.full() {
+		st.done = true
+		return false, nil
+	}
+	n := len(st.candidates)
+	for range n {
+		idx := st.nextIdx % n
+		st.nextIdx = (idx + 1) % n
+		c := st.candidates[idx]
+		if c.done {
+			continue
 		}
-		if !progressed {
-			return nil
+		if c.hasPolicy && c.active >= int64(c.maxRuns) {
+			c.done = true
+			continue
+		}
+		outcome, err := d.promoteOne(ctx, c.job.JobID, c.quotaRowsOnly)
+		if err != nil {
+			return false, err
+		}
+		switch outcome {
+		case promotionStarted:
+			st.running++
+			c.active++
+			d.jobCursor[st.namespace] = c.job.JobID
+			if st.full() {
+				st.done = true
+			}
+			return true, nil
+		case promotionConsumed:
+			return true, nil
+		case promotionNamespaceFull:
+			st.done = true
+			return false, nil
+		default:
+			c.done = true
 		}
 	}
+	st.done = true
+	return false, nil
 }
 
 // blockedJob is a job with free slots of its own in a full quota namespace.
@@ -522,6 +545,16 @@ func (d *Dequeuer) promoteOne(ctx context.Context, jobID uuid.UUID, quotaRowsOnl
 			}
 			log.Warn("run queue dequeuer dropped a queued run that may not start in its job's namespace",
 				"queue_id", queued.ID, "job_id", queued.JobID, "reason", reason, "error", err)
+			return promotionConsumed, nil
+		case errors.Is(err, runstorage.ErrRunStillHeldUpstream):
+			// This job declares metadata.onUpstreamHold: park and a consumed
+			// dataset became held while this row waited in the concurrency/quota
+			// queue. Hand it off to the leader-gated hold-release drainer.
+			if _, releaseErr := d.store.ReleaseQueuedRunParkedByHold(ctx, queued, claim, time.Now().UTC()); releaseErr != nil {
+				log.Warn("run queue dequeuer failed to hand off a hold-parked queued run", "queue_id", queued.ID, "error", releaseErr)
+				d.release(ctx, queued, claim, "hold_park_handoff")
+				return promotionEmpty, releaseErr
+			}
 			return promotionConsumed, nil
 		case errors.Is(err, runstorage.ErrNamespaceQuota):
 			flipped, releaseErr := d.store.ReleaseQueuedRunHeldByQuota(ctx, queued, claim)

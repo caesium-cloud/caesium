@@ -41,6 +41,8 @@ import (
 var (
 	// ErrNamespaceQuota is matched by every *NamespaceQuotaError.
 	ErrNamespaceQuota = errors.New("run: namespace concurrent-run quota reached")
+	// ErrNamespaceTaskQuota is matched by every *NamespaceTaskQuotaError.
+	ErrNamespaceTaskQuota = errors.New("run: namespace concurrent-task quota reached")
 	// ErrNamespaceUndeclared is matched by every *NamespaceUndeclaredError.
 	ErrNamespaceUndeclared = errors.New("run: namespace is not declared by the access policy")
 	// ErrNamespacePolicyPending refuses a start while the server's configured
@@ -81,6 +83,20 @@ func (e *NamespaceQuotaError) Error() string {
 
 // Is makes errors.Is(err, ErrNamespaceQuota) match.
 func (e *NamespaceQuotaError) Is(target error) bool { return target == ErrNamespaceQuota }
+
+// NamespaceTaskQuotaError refuses to start or claim a task because its
+// namespace already has Limit running tasks.
+type NamespaceTaskQuotaError struct {
+	Namespace string
+	Limit     int
+}
+
+func (e *NamespaceTaskQuotaError) Error() string {
+	return fmt.Sprintf("run: namespace %q is at its concurrent-task quota (maxConcurrentTasks %d)", e.Namespace, e.Limit)
+}
+
+// Is makes errors.Is(err, ErrNamespaceTaskQuota) match.
+func (e *NamespaceTaskQuotaError) Is(target error) bool { return target == ErrNamespaceTaskQuota }
 
 // NamespaceUndeclaredError refuses a run in a namespace the loaded access
 // policy file does not declare. Apply already rejects such a namespace; a run
@@ -189,6 +205,153 @@ func QuotaNamespaces() map[string]int {
 		}
 	}
 	return out
+}
+
+// NamespaceTaskLimit returns namespace's maxConcurrentTasks (0 is unlimited)
+// under the access policy being served right now. Without a policy file every
+// namespace is unlimited. With one, an undeclared namespace is refused with a
+// *NamespaceUndeclaredError; before a configured file is installed, every
+// namespace is refused with ErrNamespacePolicyPending.
+func NamespaceTaskLimit(namespace string) (int, error) {
+	holder := policy.ProcessHolder()
+	if !holder.FileBacked() {
+		if namespacePolicyExpected.Load() {
+			return 0, ErrNamespacePolicyPending
+		}
+		return 0, nil
+	}
+	namespace = models.NamespaceOrDefault(strings.TrimSpace(namespace))
+	settings, declared := holder.Namespace(namespace)
+	if !declared {
+		return 0, &NamespaceUndeclaredError{Namespace: namespace}
+	}
+	if settings.Quotas == nil || settings.Quotas.MaxConcurrentTasks <= 0 {
+		return 0, nil
+	}
+	return settings.Quotas.MaxConcurrentTasks, nil
+}
+
+// TaskQuotaNamespaces returns every namespace the served policy declares with
+// a positive maxConcurrentTasks, mapped to that limit. It is empty without a
+// policy file.
+func TaskQuotaNamespaces() map[string]int {
+	holder := policy.ProcessHolder()
+	if !holder.FileBacked() {
+		return nil
+	}
+	rev := holder.Current()
+	if rev == nil || rev.Policy == nil {
+		return nil
+	}
+	out := make(map[string]int)
+	for name, ns := range rev.Policy.Namespaces {
+		if ns.Quotas != nil && ns.Quotas.MaxConcurrentTasks > 0 {
+			out[name] = ns.Quotas.MaxConcurrentTasks
+		}
+	}
+	return out
+}
+
+// LockNamespaceTaskQuotaTx acquires the per-namespace task-quota advisory lock
+// on dialects that need explicit transaction serialization (PostgreSQL). On
+// SQLite and dqlite writers are already serialized, so it is a no-op.
+func LockNamespaceTaskQuotaTx(tx *gorm.DB, namespace string) error {
+	if tx == nil || tx.Dialector == nil {
+		return errors.New("run: namespace task quota requires a database dialect")
+	}
+	stmt, err := namespaceQuotaLockSQL(tx.Name())
+	if err != nil {
+		return err
+	}
+	if stmt == "" {
+		return nil
+	}
+	return tx.Exec(stmt, namespaceTaskQuotaLockKey(models.NamespaceOrDefault(strings.TrimSpace(namespace)))).Error
+}
+
+func namespaceTaskQuotaLockKey(namespace string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("caesium/namespace-task-quota/" + namespace))
+	return int64(h.Sum64()) //nolint:gosec // a lock key; wrapping is intended
+}
+
+// CountRunningTasksInNamespaceTx counts running task runs belonging to running
+// job runs in namespace inside tx.
+func CountRunningTasksInNamespaceTx(tx *gorm.DB, namespace string) (int64, error) {
+	namespace = models.NamespaceOrDefault(strings.TrimSpace(namespace))
+	query := tx.Table("task_runs AS tr").
+		Joins("JOIN job_runs AS jr ON jr.id = tr.job_run_id").
+		Where("tr.status = ? AND jr.status = ?", string(TaskStatusRunning), string(StatusRunning))
+	if namespace == models.DefaultNamespace {
+		query = query.Where("(jr.namespace = ? OR jr.namespace = '' OR jr.namespace IS NULL)", namespace)
+	} else {
+		query = query.Where("jr.namespace = ?", namespace)
+	}
+	var running int64
+	if err := query.Count(&running).Error; err != nil {
+		return 0, err
+	}
+	return running, nil
+}
+
+// namespaceTaskCapacityTx enforces quotas.maxConcurrentTasks for runID's
+// namespace inside tx before a task transitions to running. Without a loaded
+// (or expected) policy file it issues no SQL at all.
+func namespaceTaskCapacityTx(tx *gorm.DB, runID uuid.UUID) error {
+	if !policy.ProcessHolder().FileBacked() && !namespacePolicyExpected.Load() {
+		return nil
+	}
+	var row struct {
+		Namespace string
+	}
+	if err := tx.Model(&models.JobRun{}).Select("namespace").Where("id = ?", runID).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrTaskClaimMismatch
+		}
+		return err
+	}
+	ns := models.NamespaceOrDefault(strings.TrimSpace(row.Namespace))
+	limit, err := NamespaceTaskLimit(ns)
+	if err != nil {
+		return err
+	}
+	if limit <= 0 {
+		return nil
+	}
+	if err := LockNamespaceTaskQuotaTx(tx, ns); err != nil {
+		return err
+	}
+	running, err := CountRunningTasksInNamespaceTx(tx, ns)
+	if err != nil {
+		return err
+	}
+	if running >= int64(limit) {
+		return &NamespaceTaskQuotaError{Namespace: ns, Limit: limit}
+	}
+	return nil
+}
+
+// RunningTasksByNamespace counts running tasks in running job runs per
+// namespace (a legacy empty namespace counts as "default").
+func (s *Store) RunningTasksByNamespace(ctx context.Context) (map[string]int64, error) {
+	var rows []struct {
+		Namespace string
+		Running   int64
+	}
+	if err := s.db.WithContext(ctx).
+		Table("task_runs AS tr").
+		Select("jr.namespace AS namespace, count(*) AS running").
+		Joins("JOIN job_runs AS jr ON jr.id = tr.job_run_id").
+		Where("tr.status = ? AND jr.status = ?", string(TaskStatusRunning), string(StatusRunning)).
+		Group("jr.namespace").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		out[models.NamespaceOrDefault(strings.TrimSpace(row.Namespace))] += row.Running
+	}
+	return out, nil
 }
 
 // CheckNamespaceCapacityTx is namespaceCapacityTx for callers outside this
@@ -386,7 +549,7 @@ func (s *Store) AnnotateQuotaHeldRuns(ctx context.Context, jobID uuid.UUID, slot
 	var head []models.RunQueue
 	if err := s.db.WithContext(ctx).
 		Select("id", "held_reason").
-		Where("job_id = ? AND claimed_by = ''", jobID).
+		Where("job_id = ? AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)", jobID, models.RunQueueHeldReasonDatasetHold).
 		Order("priority DESC").
 		Order("created_at ASC").
 		Limit(slots).

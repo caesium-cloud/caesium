@@ -197,6 +197,10 @@ func (t *EventTrigger) FireWithParams(ctx context.Context, params map[string]str
 				outcomes = append(outcomes, FireOutcome{JobID: jobModel.ID, Skipped: true, SkipReason: err.Error()})
 				continue
 			}
+			if errors.Is(err, runstorage.ErrRunParkedByHold) {
+				outcomes = append(outcomes, FireOutcome{JobID: jobModel.ID, Skipped: true, SkipReason: "parked by upstream dataset hold"})
+				continue
+			}
 			if errors.Is(err, runstorage.ErrRunQueued) {
 				outcomes = append(outcomes, FireOutcome{JobID: jobModel.ID, Skipped: true, SkipReason: "queued"})
 				continue
