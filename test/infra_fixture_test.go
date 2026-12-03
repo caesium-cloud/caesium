@@ -19,21 +19,23 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	// infraLaneEnv gates every TestInfra* scenario. The podman, helm and
-	// kubernetes lanes bring up their own servers without ever running
-	// `just build-reagents`, so an unguarded scenario would go red there the
-	// moment the reagent images stopped being present — and those lanes have
-	// no required check, so it would go red silently.
+	// infraLaneEnv gates every TestInfra* scenario. Lanes that bring up a
+	// server without building/loading the reagent images (e.g. default Docker
+	// shards, helm/kubernetes) keep this unset so they skip explicitly instead
+	// of drifting red when reagent images are absent. Both the Docker infra
+	// lanes (`just integration-test-infra`) and the Podman lanes
+	// (`just integration-test-podman` / `just integration-test-infra-podman` /
+	// CI `podman-integration-test`) build/load the reagents and enable this.
 	infraLaneEnv = "CAESIUM_INFRA_LANE"
 
 	// reagentImageTagEnv selects which locally built reagent images the
-	// scenarios reference. `just integration-up-infra` builds them at the
-	// lane's tag.
+	// scenarios reference. `just integration-up-infra` and
+	// `just integration-up-podman` build/load them at the lane's tag.
 	reagentImageTagEnv = "CAESIUM_REAGENT_IMAGE_TAG"
 
-	// hostProjectRootEnv carries the repo root as the *host* Docker daemon
-	// sees it. See hostProjectRoot below for why that is not the same path
-	// this process uses.
+	// hostProjectRootEnv carries the repo root as the *host* container daemon
+	// (Docker or Podman) sees it. See hostProjectRoot below for why that is not
+	// the same path this process uses.
 	hostProjectRootEnv = "CAESIUM_HOST_PROJECT_ROOT"
 )
 
@@ -43,8 +45,9 @@ func (s *IntegrationTestSuite) requireInfraLane() {
 	s.T().Helper()
 	if strings.TrimSpace(os.Getenv(infraLaneEnv)) != "true" {
 		s.T().Skipf(
-			"infra lane not enabled: set %s=true and run `just integration-test-infra`, "+
-				"which builds the caesiumcloud/{git-source,tf-discover,tf-warm,tf-runner} images this scenario mounts",
+			"infra lane not enabled: set %s=true and run `just integration-test-infra` (docker) "+
+				"or `just integration-test-infra-podman` (podman), which builds/loads the "+
+				"caesiumcloud/{git-source,tf-discover,tf-warm,tf-runner} images this scenario mounts",
 			infraLaneEnv,
 		)
 	}

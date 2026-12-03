@@ -441,15 +441,18 @@ var integrationUpTrackingRecipes = []string{
 	"integration-up-agent",
 	"integration-up-keycloak",
 	"integration-up-connectors",
+	"integration-up-podman",
 }
 
 // integrationUpEnvAllowlist names, per tracking recipe, baseline env vars
-// that recipe is intentionally allowed to omit. Empty today: every recipe in
-// integrationUpTrackingRecipes carries full CAESIUM_* parity with
-// integration-up (plus whatever lane-specific vars it legitimately needs on
-// top). Add an entry here only alongside a comment explaining why the var
-// does not apply to that lane — never to silence a real drift.
-var integrationUpEnvAllowlist = map[string][]string{}
+// that recipe is intentionally allowed to omit. Add an entry here only
+// alongside a comment explaining why the var does not apply to that lane —
+// never to silence a real drift.
+var integrationUpEnvAllowlist = map[string][]string{
+	// The Podman lane runs without an access policy file on purpose to keep
+	// accepting every valid namespace (B1 compatibility; docs/ci.md §5).
+	"integration-up-podman": {"CAESIUM_AUTH_POLICY_FILE"},
+}
 
 // TestIntegrationUpRecipesTrackBaselineEnv guards against the class of bug
 // fixed in #425: integration-up-distributed, integration-up-owner-memory, and

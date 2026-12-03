@@ -20,6 +20,7 @@ agent_ldap_container := "caesium-ldap-agent-test"
 openldap_image := "osixia/openldap:1.5.0@sha256:18742e9c449c9c1afe129d3f2f3ee15fb34cc43e5f940a20f3399728f41d7c28"
 connectors_it_container := "caesium-server-connectors-test"
 infra_it_container := "caesium-server-infra-test"
+podman_it_container := "caesium-server-podman"
 uid := `id -u`
 
 # Podman support: set CAESIUM_PODMAN=true to use podman and localhost-prefixed local image refs.
@@ -702,18 +703,28 @@ integration-down-agent:
 integration-down-infra:
     {{ container_cli }} rm -f {{ infra_it_container }}
 
-# Run integration tests against a Caesium server using the Podman engine.
-# Requires Podman to be installed and the Podman socket to be active
+integration-down-podman:
+    docker rm -f {{ podman_it_container }}
 
+# Start the Podman integration server with full feature-gate parity (no policy
+# file, preserving B1 namespace compatibility) and load the stress + reagent
+# images into the host rootless Podman image store. Requires Podman to be
+# installed and the Podman socket to be active
 # (run: systemctl --user enable --now podman.socket).
-integration-test-podman: build build-stress integration-runner
+# Keep the body free of blank lines: the env parity guardrail reads a recipe
+# up to its first blank line.
+integration-up-podman: build build-stress build-reagents
     #!/usr/bin/env bash
     set -euo pipefail
     PODMAN_SOCK="/run/user/$(id -u)/podman/podman.sock"
     docker save {{ local_stress_ref }}:{{ tag }} | podman load
     podman image inspect {{ local_stress_ref }}:{{ tag }} >/dev/null
-    docker rm -f caesium-server-podman >/dev/null 2>&1 || true
-    docker run -d --name caesium-server-podman \
+    for role in git-source tf-discover tf-warm tf-runner; do
+        docker save "{{ local_reagent_repo }}/$role:{{ tag }}" | podman load
+        podman image inspect "{{ local_reagent_repo }}/$role:{{ tag }}" >/dev/null
+    done
+    docker rm -f {{ podman_it_container }} >/dev/null 2>&1 || true
+    docker run -d --name {{ podman_it_container }} \
         --platform {{ platform }} \
         -p 8080:8080 \
         -v "${PODMAN_SOCK}:/run/podman/podman.sock" \
@@ -721,6 +732,9 @@ integration-test-podman: build build-stress integration-runner
         -e CAESIUM_MANUAL_TRIGGER_API_KEY=integration-test-key \
         -e CAESIUM_EVENT_INGEST_API_KEY={{ event_ingest_api_key }} \
         -e CAESIUM_LOG_LEVEL=debug \
+        -e CAESIUM_DATABASE_SHARDS=4 \
+        -e CAESIUM_OPEN_LINEAGE_ENABLED=true \
+        -e CAESIUM_OPEN_LINEAGE_TRANSPORT=console \
         -e CAESIUM_FRESHNESS_ENABLED=true \
         -e CAESIUM_DATA_ASSERTIONS_ENABLED=true \
         -e CAESIUM_RESOURCE_STATS_ENABLED=true \
@@ -733,15 +747,36 @@ integration-test-podman: build build-stress integration-runner
         -e CAESIUM_IT_REGISTRY_CREDS=ci-user:ci-pass \
         -e MARKETING_IT_TOKEN=it-marketing-token \
         -e CAESIUM_CACHE_ENABLED=true \
+        -e CAESIUM_NOTIFICATION_WATCHER_INTERVAL=1s \
+        -e CAESIUM_RATE_LIMIT_PRUNER_ENABLED=true \
+        -e CAESIUM_RATE_LIMIT_PRUNE_INTERVAL=500ms \
+        -e CAESIUM_RUN_QUEUE_ENABLED=true \
+        -e CAESIUM_RUN_QUEUE_DEQUEUER_ENABLED=true \
+        -e CAESIUM_RUN_QUEUE_DEQUEUE_INTERVAL=500ms \
+        -e CAESIUM_FANOUT_MAX_PARTITIONS=8 \
         -e CAESIUM_CANCEL_RECONCILE_INTERVAL=2s \
+        -e {{ infra_deploy_key_env }}={{ infra_deploy_key_value }} \
         --user 0:0 \
         {{ repo }}/{{ image }}:{{ tag }} start
+
+# Run integration tests (including TestInfra*) against a Caesium server using
+# the Podman engine. Requires Podman to be installed and the Podman socket to
+# be active (run: systemctl --user enable --now podman.socket).
+integration-test-podman: integration-runner
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PODMAN_SOCK="/run/user/$(id -u)/podman/podman.sock"
+    just tag={{ tag }} integration-up-podman
     cli_dir={{ repo_dir }}/.tmp/caesium-cli-podman
+    rm -rf "$cli_dir"
     mkdir -p "$cli_dir"
-    trap 'rm -rf "$cli_dir"; docker rm -f caesium-server-podman >/dev/null 2>&1 || true' EXIT
-    docker cp caesium-server-podman:/bin/caesium "$cli_dir/caesium"
+    trap 'rm -rf "$cli_dir"; docker rm -f {{ podman_it_container }} >/dev/null 2>&1 || true' EXIT
+    docker cp {{ podman_it_container }}:/bin/caesium "$cli_dir/caesium"
     chmod +x "$cli_dir/caesium"
-    if docker run --rm --platform {{ platform }} \
+    log={{ repo_dir }}/.tmp/integration-test-podman.log
+    rm -f "$log"
+    rc=0
+    docker run --rm --platform {{ platform }} \
         -v {{ repo_dir }}:{{ bld_dir }} \
         -e CAESIUM_TEST_ENGINE=podman \
         -v "${PODMAN_SOCK}:/run/podman/podman.sock" \
@@ -751,17 +786,76 @@ integration-test-podman: build build-stress integration-runner
         -e CAESIUM_TEST_SHARD_INDEX \
         -e CAESIUM_TEST_SHARD_COUNT \
         -e CAESIUM_EVENT_INGEST_API_KEY={{ event_ingest_api_key }} \
-        --network=container:caesium-server-podman \
+        -e CAESIUM_INFRA_LANE=true \
+        -e CAESIUM_REAGENT_IMAGE_TAG={{ tag }} \
+        -e CAESIUM_HOST_PROJECT_ROOT={{ repo_dir }} \
+        -e CAESIUM_INFRA_DEPLOY_KEY_REF=secret://env/{{ infra_deploy_key_env }} \
+        -e CAESIUM_INFRA_DEPLOY_KEY_CANARY={{ infra_deploy_key_value }} \
+        --network=container:{{ podman_it_container }} \
         -w {{ bld_dir }} \
         {{ integration_runner_image }} \
-        sh -c 'sh scripts/integration-test.sh'; then
-      docker rm -f caesium-server-podman >/dev/null 2>&1 || true
-    else
-      echo "integration tests (podman) failed; caesium server logs:"
-      docker logs caesium-server-podman || true
-      docker rm -f caesium-server-podman >/dev/null 2>&1 || true
-      exit 1
+        sh -c 'sh scripts/integration-test.sh' 2>&1 | tee "$log" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "integration tests (podman) failed; caesium server logs:"
+        docker logs {{ podman_it_container }} || true
+        exit "$rc"
     fi
+    if grep -Eq '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestInfra' "$log"; then
+        echo "podman integration lane skipped a TestInfra scenario" >&2
+        docker logs {{ podman_it_container }} || true
+        exit 1
+    fi
+
+# Run the TestInfra scenarios (and resource stats) against the Podman engine.
+integration-test-infra-podman: integration-runner
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PODMAN_SOCK="/run/user/$(id -u)/podman/podman.sock"
+    just tag={{ tag }} integration-up-podman
+    cli_dir={{ repo_dir }}/.tmp/caesium-cli-podman-infra
+    rm -rf "$cli_dir"
+    mkdir -p "$cli_dir"
+    trap 'rm -rf "$cli_dir"; docker rm -f {{ podman_it_container }} >/dev/null 2>&1 || true' EXIT
+    docker cp {{ podman_it_container }}:/bin/caesium "$cli_dir/caesium"
+    chmod +x "$cli_dir/caesium"
+    log={{ repo_dir }}/.tmp/integration-test-infra-podman.log
+    rm -f "$log"
+    rc=0
+    docker run --rm --platform {{ platform }} \
+        -v {{ repo_dir }}:{{ bld_dir }} \
+        -e CAESIUM_TEST_ENGINE=podman \
+        -v "${PODMAN_SOCK}:/run/podman/podman.sock" \
+        -e CAESIUM_PODMAN_URI=unix:///run/podman/podman.sock \
+        -e CAESIUM_RESOURCE_STRESS_IMAGE={{ local_stress_ref }}:{{ tag }} \
+        -e CAESIUM_CLI_PATH={{ bld_dir }}/.tmp/caesium-cli-podman-infra/caesium \
+        -e CAESIUM_EVENT_INGEST_API_KEY={{ event_ingest_api_key }} \
+        -e CAESIUM_INFRA_LANE=true \
+        -e CAESIUM_REAGENT_IMAGE_TAG={{ tag }} \
+        -e CAESIUM_HOST_PROJECT_ROOT={{ repo_dir }} \
+        -e CAESIUM_INFRA_DEPLOY_KEY_REF=secret://env/{{ infra_deploy_key_env }} \
+        -e CAESIUM_INFRA_DEPLOY_KEY_CANARY={{ infra_deploy_key_value }} \
+        --network=container:{{ podman_it_container }} \
+        -w {{ bld_dir }} \
+        {{ integration_runner_image }} \
+        sh -c 'sh scripts/integration-test.sh -test.run "{{ infra_integration_run }}" -test.timeout=20m' 2>&1 | tee "$log" || rc=$?
+    passes=$(grep -cE '^[[:space:]]*--- PASS: TestIntegrationTestSuite/' "$log" 2>/dev/null || true)
+    passes=${passes:-0}
+    if [ "$rc" -ne 0 ]; then
+        echo "infra integration tests (podman) failed; caesium server logs:"
+        docker logs {{ podman_it_container }} || true
+        exit "$rc"
+    fi
+    if [ "$passes" -lt {{ infra_integration_min_pass }} ]; then
+        echo "podman infra integration lane executed only $passes scenario(s), expected at least {{ infra_integration_min_pass }}: the lane is hollow (guards skipped almost everything)" >&2
+        docker logs {{ podman_it_container }} || true
+        exit 1
+    fi
+    if grep -Eq '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestInfra' "$log"; then
+        echo "podman infra integration lane skipped a TestInfra scenario" >&2
+        docker logs {{ podman_it_container }} || true
+        exit 1
+    fi
+    echo "podman infra integration lane executed $passes scenario(s) (minimum {{ infra_integration_min_pass }})"
 
 hydrate:
     {{ container_cli }} run --platform {{ platform }} \
@@ -942,9 +1036,11 @@ integration-test-isolation: integration-runner build-test
 
 # The infra lane runs its own server so it can coexist with the default lane,
 # and it builds the reagent images the TestInfra scenarios mount. Those
-# scenarios skip everywhere else (see CAESIUM_INFRA_LANE in
-# test/infra_fixture_test.go): the podman, helm and kubernetes lanes bring up
-# their own servers without the reagent images and would drift red otherwise.
+# scenarios skip on lanes that do not enable CAESIUM_INFRA_LANE=true (see
+# test/infra_fixture_test.go): default Docker shards and helm/kubernetes bring
+# up servers without reagent images and would drift red otherwise. Both the
+# Docker infra lanes and the Podman lanes (`integration-test-podman` /
+# `integration-test-infra-podman`) load the reagents and run TestInfra*.
 #
 # CAESIUM_CACHE_ENABLED is set here (and, since #368, on integration-up too)
 # because the whole point of this feature is change-gating: without it every
