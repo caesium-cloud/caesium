@@ -307,3 +307,56 @@ func TestForceStartRecordsHoldDecisionForWhy(t *testing.T) {
 	assert.Equal(t, hold.ID, decision.Holds[0].HoldID)
 	assert.Contains(t, summarizeHoldAdmission(decision), "force-started near SLA deadline (metadata.onUpstreamHold: park)")
 }
+
+// TestReleaseQueuedRunParkedByHoldReturnsJobReadErrorWithoutLosingDeadlines
+// verifies that a transient failure loading the job during hold-park handoff
+// returns an error and leaves the run_queue row untouched (never converting it
+// to dataset_hold with NULL sla_deadline / force_start_at).
+func TestReleaseQueuedRunParkedByHoldReturnsJobReadErrorWithoutLosingDeadlines(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	store := NewStore(db)
+
+	jobID := seedConsumerJob(t, db, "park-handoff-err", "warehouse/handoff", jobdef.OnUpstreamHoldPark)
+	require.NoError(t, db.Model(&models.Job{}).Where("id = ?", jobID).
+		Update("sla", datatypes.JSON(`{"completedBy":"23:59"}`)).Error)
+
+	ns := models.DefaultNamespace
+	now := time.Now().UTC()
+	row := &models.RunQueue{
+		ID:        uuid.New(),
+		JobID:     jobID,
+		Priority:  PriorityNormalValue,
+		ClaimedBy: "deq/1",
+		ClaimedAt: &now,
+		CreatedAt: now,
+		Namespace: &ns,
+	}
+	require.NoError(t, db.Create(row).Error)
+
+	// Cancelled context forces the job SELECT inside ReleaseQueuedRunParkedByHold to fail.
+	cancelledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	updated, err := store.ReleaseQueuedRunParkedByHold(cancelledCtx, row, "deq/1", now)
+	require.Error(t, err, "a failed job read must be returned instead of parking with NULL deadlines")
+	assert.False(t, updated)
+
+	var persisted models.RunQueue
+	require.NoError(t, db.First(&persisted, "id = ?", row.ID).Error)
+	assert.Nil(t, persisted.HeldReason, "row must not be converted to dataset_hold on job-read failure")
+	assert.Nil(t, persisted.SLADeadline)
+	assert.Nil(t, persisted.ForceStartAt)
+	assert.Equal(t, "deq/1", persisted.ClaimedBy, "caller still owns the claim to release and retry")
+
+	// Once the read succeeds on retry, both deadline columns are populated.
+	updated, err = store.ReleaseQueuedRunParkedByHold(t.Context(), row, "deq/1", now)
+	require.NoError(t, err)
+	assert.True(t, updated)
+
+	require.NoError(t, db.First(&persisted, "id = ?", row.ID).Error)
+	require.True(t, persisted.IsDatasetHoldParked())
+	require.NotNil(t, persisted.SLADeadline, "retry must freeze sla_deadline")
+	require.NotNil(t, persisted.ForceStartAt, "retry must compute force_start_at")
+	assert.Empty(t, persisted.ClaimedBy)
+}

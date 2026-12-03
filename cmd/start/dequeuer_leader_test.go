@@ -3,6 +3,7 @@ package start
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,58 +111,66 @@ func TestRestartAfterPolicyRemovalDrainsQuotaHeldRuns(t *testing.T) {
 	require.False(t, start, "nothing held: a deployment without a policy starts no dequeuer")
 }
 
-func TestHoldDrainerEnabled(t *testing.T) {
-	never := func(context.Context) (bool, error) {
-		t.Fatal("CAESIUM_DATA_ASSERTIONS_ENABLED=true decides without querying")
-		return false, nil
-	}
-	answer := func(parked bool, err error) func(context.Context) (bool, error) {
-		return func(context.Context) (bool, error) { return parked, err }
-	}
-	cases := []struct {
-		name  string
-		vars  env.Environment
-		check func(context.Context) (bool, error)
-		want  bool
-	}{
-		{"data assertions enabled", env.Environment{DataAssertionsEnabled: true}, never, true},
-		{"off and no parked rows", env.Environment{}, answer(false, nil), false},
-		{"off with leftover parked rows", env.Environment{}, answer(true, nil), true},
-		{"off and check failed", env.Environment{}, answer(false, errors.New("boom")), true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, holdDrainerEnabled(t.Context(), tc.vars, tc.check))
-		})
-	}
-}
-
-func TestRestartAfterDisablingDataAssertionsDrainsHoldParkedRuns(t *testing.T) {
+// TestRollingFeatureDisableDrainsParkedRowAfterLeaderFailover covers the
+// rolling-disable sequence: a replacement follower starts with
+// CAESIUM_DATA_ASSERTIONS_ENABLED=false while run_queue is empty, the old
+// enabled leader subsequently parks a dataset_hold row before rolling out, and
+// when the disabled follower becomes leader its already-running HoldDrainer
+// promotes the parked row cleanly.
+func TestRollingFeatureDisableDrainsParkedRowAfterLeaderFailover(t *testing.T) {
 	db := testutil.OpenTestDB(t)
 	t.Cleanup(func() { testutil.CloseDB(db) })
 	t.Setenv("CAESIUM_DATA_ASSERTIONS_ENABLED", "false")
 	require.NoError(t, env.Process())
 	t.Cleanup(func() { _ = env.Process() })
 
-	job := &models.Job{ID: uuid.New(), Alias: "restart-hold-drain", Namespace: models.DefaultNamespace}
+	job := &models.Job{ID: uuid.New(), Alias: "rolling-disable-drain", Namespace: models.DefaultNamespace}
 	require.NoError(t, db.Create(job).Error)
+
+	store := run.NewStore(db)
+	var isLeader atomic.Bool
+	isLeader.Store(false)
+
+	var launched []uuid.UUID
+	vars := env.Environment{
+		NodeAddress:           "disabled-follower",
+		DataAssertionsEnabled: false,
+	}
+	// Verify production constructor builds a non-nil drainer even when the
+	// feature is off and run_queue is empty.
+	require.NotNil(t, newHoldDrainer(db, store, nil, vars, func(context.Context) (bool, error) {
+		return isLeader.Load(), nil
+	}))
+
+	drainer := runqueue.NewHoldDrainer(runqueue.HoldDrainerConfig{
+		DB:          db,
+		Store:       store,
+		NodeID:      vars.NodeAddress,
+		LeaderCheck: func(context.Context) (bool, error) { return isLeader.Load(), nil },
+		LaunchRun:   func(_ context.Context, j *models.Job, _ *run.JobRun) { launched = append(launched, j.ID) },
+	})
+
+	// 1. Disabled follower starts with an empty queue and ticks as follower.
+	require.NoError(t, drainer.DrainOnce(t.Context()))
+	require.Empty(t, launched)
+
+	// 2. Old enabled leader parks a dataset_hold row after the follower booted.
 	reason, namespace := models.RunQueueHeldReasonDatasetHold, models.DefaultNamespace
 	require.NoError(t, db.Create(&models.RunQueue{
 		ID: uuid.New(), JobID: job.ID, Priority: run.PriorityNormalValue,
 		CreatedAt: time.Now().UTC(), Namespace: &namespace, HeldReason: &reason,
 	}).Error)
 
-	vars := env.Environment{DataAssertionsEnabled: false}
-	store := run.NewStore(db)
-	require.True(t, holdDrainerEnabled(t.Context(), vars, store.HasHoldParkedRuns))
+	// 3. Follower still must not touch the row before leadership transfers.
+	require.NoError(t, drainer.DrainOnce(t.Context()))
+	require.Empty(t, launched)
 
-	var launched []uuid.UUID
-	d := runqueue.NewHoldDrainer(runqueue.HoldDrainerConfig{
-		DB: db, Store: store, NodeID: "node-restart",
-		LaunchRun: func(_ context.Context, j *models.Job, _ *run.JobRun) { launched = append(launched, j.ID) },
-	})
-	require.NoError(t, d.DrainOnce(t.Context()))
-	require.Equal(t, []uuid.UUID{job.ID}, launched, "leftover hold-parked row drains cleanly when feature is toggled off")
+	// 4. Old leader rolls out; disabled follower becomes leader and drains it.
+	isLeader.Store(true)
+	require.NoError(t, drainer.DrainOnce(t.Context()))
+	require.Equal(t, []uuid.UUID{job.ID}, launched, "new leader must drain dataset_hold row parked during rolling disable")
 
-	require.False(t, holdDrainerEnabled(t.Context(), vars, store.HasHoldParkedRuns))
+	var left int64
+	require.NoError(t, db.Model(&models.RunQueue{}).Count(&left).Error)
+	require.Zero(t, left)
 }

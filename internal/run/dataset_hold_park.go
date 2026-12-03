@@ -310,18 +310,18 @@ func (s *Store) ReleaseQueuedRunParkedByHold(ctx context.Context, queued *models
 		now = now.UTC()
 	}
 	var job models.Job
-	var slaDeadline, forceStartAt *time.Time
-	if err := s.db.WithContext(ctx).Select("sla", "run_timeout").First(&job, "id = ?", queued.JobID).Error; err == nil {
-		slaDeadline = ResolveNextSLADeadline(job.SLA, now)
-		if slaDeadline != nil {
-			p95, p95Err := JobDurationP95Tx(s.db.WithContext(ctx), queued.JobID, job.RunTimeout, HoldParkP95Samples())
-			if p95Err != nil {
-				log.Warn("hold park: failed to compute p95 while transitioning queued run; falling back to buffer",
-					"job_id", queued.JobID, "queue_id", queued.ID, "error", p95Err)
-			}
-			forceAt := ComputeHoldParkForceStart(*slaDeadline, p95, HoldParkForceStartBuffer())
-			forceStartAt = &forceAt
+	if err := s.db.WithContext(ctx).Select("sla", "run_timeout").First(&job, "id = ?", queued.JobID).Error; err != nil {
+		return false, fmt.Errorf("run: load job for hold-park handoff: %w", err)
+	}
+	slaDeadline := ResolveNextSLADeadline(job.SLA, now)
+	var forceStartAt *time.Time
+	if slaDeadline != nil {
+		p95, p95Err := JobDurationP95Tx(s.db.WithContext(ctx), queued.JobID, job.RunTimeout, HoldParkP95Samples())
+		if p95Err != nil {
+			return false, fmt.Errorf("run: compute p95 for hold-park handoff: %w", p95Err)
 		}
+		forceAt := ComputeHoldParkForceStart(*slaDeadline, p95, HoldParkForceStartBuffer())
+		forceStartAt = &forceAt
 	}
 	updates := map[string]any{
 		"claimed_by":     "",

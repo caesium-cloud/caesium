@@ -547,3 +547,102 @@ func TestHoldDrainerConcurrentRaceAtMostOnce(t *testing.T) {
 
 	require.Len(t, launched, 1, "concurrent hold drainers must promote a parked row at most once")
 }
+
+// TestHoldDrainerForceStartDoesNotPersistPhantomEventsWhenJobIsFull verifies
+// that retrying a due force-start row against a full job (queue or fail
+// concurrency strategy) persists ZERO forced run_held_upstream events while
+// admission refuses the start, and persists exactly ONE forced event pointing
+// at the real created JobRun once capacity frees.
+func TestHoldDrainerForceStartDoesNotPersistPhantomEventsWhenJobIsFull(t *testing.T) {
+	for _, strategy := range []string{jobdef.ConcurrencyStrategyQueue, jobdef.ConcurrencyStrategyFail} {
+		t.Run("strategy="+strategy, func(t *testing.T) {
+			enableDataAssertions(t, true)
+			db := testutil.OpenTestDB(t)
+			t.Cleanup(func() { testutil.CloseDB(db) })
+			store := runstorage.NewStore(db)
+			bus := event.New()
+			store.SetBus(bus)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			busEvents, err := bus.Subscribe(ctx, event.Filter{Types: []event.Type{event.TypeRunHeldUpstream}})
+			require.NoError(t, err)
+
+			job := seedParkConsumerJob(t, db, "park-full-"+strategy, []string{"ds/full-" + strategy},
+				&jobdef.SLAConfig{CompletedBy: "06:00"},
+				&jobdef.Concurrency{MaxRuns: 1, Strategy: strategy}, 0)
+
+			// Occupy the single concurrency slot with an active run.
+			activeRunID := uuid.New()
+			now := time.Date(2026, 8, 1, 5, 55, 0, 0, time.UTC)
+			require.NoError(t, db.Create(&models.JobRun{
+				ID:        activeRunID,
+				JobID:     job.ID,
+				Namespace: models.DefaultNamespace,
+				Status:    string(runstorage.StatusRunning),
+				StartedAt: now.Add(-5 * time.Minute),
+				CreatedAt: now.Add(-5 * time.Minute),
+				UpdatedAt: now.Add(-5 * time.Minute),
+			}).Error)
+
+			seedActiveHoldRow(t, db, "ds/full-"+strategy)
+
+			// Seed a due hold-parked row (deadline 06:00, buffer 10m -> forceAt 05:50 <= 05:55).
+			deadline := time.Date(2026, 8, 1, 6, 0, 0, 0, time.UTC)
+			forceAt := deadline.Add(-10 * time.Minute)
+			reason := models.RunQueueHeldReasonDatasetHold
+			ns := models.DefaultNamespace
+			require.NoError(t, db.Create(&models.RunQueue{
+				ID:           uuid.New(),
+				JobID:        job.ID,
+				Priority:     runstorage.PriorityNormalValue,
+				CreatedAt:    now.Add(-time.Hour),
+				Namespace:    &ns,
+				HeldReason:   &reason,
+				SLADeadline:  &deadline,
+				ForceStartAt: &forceAt,
+			}).Error)
+
+			var launched []*runstorage.JobRun
+			drainer := NewHoldDrainer(HoldDrainerConfig{
+				DB:               db,
+				Store:            store,
+				NodeID:           "leader-full",
+				ForceStartBuffer: 10 * time.Minute,
+				LeaderCheck:      func(context.Context) (bool, error) { return true, nil },
+				Now:              func() time.Time { return now },
+				LaunchRun:        func(_ context.Context, _ *models.Job, r *runstorage.JobRun) { launched = append(launched, r) },
+			})
+
+			// Retry three times while the job is full: zero runs and zero forced events.
+			for range 3 {
+				require.NoError(t, drainer.DrainOnce(t.Context()))
+			}
+			require.Empty(t, launched)
+
+			var storedEvents []models.ExecutionEvent
+			require.NoError(t, db.Where("job_id = ? AND type = ?", job.ID, string(event.TypeRunHeldUpstream)).
+				Find(&storedEvents).Error)
+			require.Empty(t, storedEvents, "refused force-start retries must not persist phantom run_held_upstream events")
+
+			select {
+			case evt := <-busEvents:
+				t.Fatalf("unexpected bus event while job was full: %+v", evt)
+			default:
+			}
+
+			// Free the concurrency slot: next tick creates the run and persists exactly ONE forced event.
+			require.NoError(t, db.Model(&models.JobRun{}).Where("id = ?", activeRunID).
+				Update("status", string(runstorage.StatusSucceeded)).Error)
+			require.NoError(t, drainer.DrainOnce(t.Context()))
+			require.Len(t, launched, 1)
+
+			require.NoError(t, db.Where("job_id = ? AND type = ?", job.ID, string(event.TypeRunHeldUpstream)).
+				Find(&storedEvents).Error)
+			require.Len(t, storedEvents, 1, "exactly one forced run_held_upstream event must be persisted after creation")
+			require.NotNil(t, storedEvents[0].RunID)
+			assert.Equal(t, launched[0].ID, *storedEvents[0].RunID, "forced event must reference the real created JobRun")
+			assert.Contains(t, string(storedEvents[0].Payload), `"disposition":"forced"`)
+		})
+	}
+}

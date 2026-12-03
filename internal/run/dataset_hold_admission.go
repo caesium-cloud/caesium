@@ -40,7 +40,15 @@ import (
 // opened while a run is already in flight does not stop that run's remaining
 // tasks — mid-run task starts do not re-check holds. The run that was admitted
 // under clean upstream data finishes under it.
-func (s *Store) admitDataHoldTx(tx *gorm.DB, model *models.JobRun, req startRunRequest) (*admissionResult, []event.Event, error) {
+// holdForceStartContext carries the job and primary active hold for a
+// force-started run so Store.startRun can persist the forced run_held_upstream
+// event ONLY after concurrency admission actually creates the JobRun row.
+type holdForceStartContext struct {
+	job  models.Job
+	hold *models.DatasetHold
+}
+
+func (s *Store) admitDataHoldTx(tx *gorm.DB, model *models.JobRun, req startRunRequest) (*admissionResult, *holdForceStartContext, error) {
 	// startRun retries the whole transaction on contention, and a previous
 	// attempt may have stamped this model terminal before its commit failed.
 	// If the hold was released in between, the gate now declines and the model
@@ -79,8 +87,8 @@ func (s *Store) admitDataHoldTx(tx *gorm.DB, model *models.JobRun, req startRunR
 	// Leader-gated SLA force-start of a hold-parked run: the drainer confirmed
 	// now >= deadline - p95 - buffer while upstream holds remain active. Record
 	// HoldDispositionForced on the run so `caesium why` explains why it ran on
-	// held data, emit a non-paging run_held_upstream event, and let ordinary
-	// admission (concurrency + namespace quota + atomic claim consumption) run.
+	// held data, and defer persisting the forced run_held_upstream event until
+	// concurrency admission has actually created the JobRun row in this tx.
 	if req.forceStartOnHold {
 		log.Warn("force-starting hold-parked run near SLA deadline despite active upstream hold",
 			"job_id", model.JobID, "job_alias", job.Alias, "dataset", hold.Name, "hold_id", hold.ID)
@@ -89,13 +97,7 @@ func (s *Store) admitDataHoldTx(tx *gorm.DB, model *models.JobRun, req startRunR
 			return nil, nil, err
 		}
 		model.HoldDecision = decision
-		var extraEvents []event.Event
-		if evt, err := s.appendRunHeldForceStartedEventTx(tx, model, job, hold, req.queueID, req.queuedSLADeadline, req.queuedForceStartAt); err != nil {
-			return nil, nil, err
-		} else if evt != nil {
-			extraEvents = append(extraEvents, *evt)
-		}
-		return nil, extraEvents, nil
+		return nil, &holdForceStartContext{job: job, hold: hold}, nil
 	}
 
 	// metadata.onUpstreamHold is read off the PERSISTED scalar column, written

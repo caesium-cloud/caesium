@@ -891,6 +891,10 @@ type admissionResult struct {
 	// transaction appended, for publication after commit.
 	heldBy     *models.DatasetHold
 	heldEvents []event.Event
+	// forceStart carries the deferred hold metadata for a force-started
+	// hold-parked run so the forced run_held_upstream event is persisted only
+	// after concurrency admission has actually created the JobRun row.
+	forceStart *holdForceStartContext
 	// queueID is the run_queue row an admissionQueued decision wrote.
 	queueID uuid.UUID
 	// heldReason is the run_queue held_reason an admissionQueued decision
@@ -1612,7 +1616,7 @@ func (s *Store) admit(tx *gorm.DB, model *models.JobRun, req startRunRequest) (a
 	// excluded from the whole feature. One decision therefore covers them all,
 	// and a hold opened between a pre-check and the insert cannot slip a run
 	// through, because there is no pre-check.
-	held, holdExtraEvents, err := s.admitDataHoldTx(tx, model, req)
+	held, forceStartCtx, err := s.admitDataHoldTx(tx, model, req)
 	if err != nil {
 		return admissionResult{}, err
 	}
@@ -1624,7 +1628,7 @@ func (s *Store) admit(tx *gorm.DB, model *models.JobRun, req startRunRequest) (a
 	if err != nil {
 		return admissionResult{}, err
 	}
-	result := admissionResult{decision: admissionNoPolicy, jobAlias: cfg.jobAlias, namespace: model.Namespace, heldEvents: holdExtraEvents}
+	result := admissionResult{decision: admissionNoPolicy, jobAlias: cfg.jobAlias, namespace: model.Namespace, forceStart: forceStartCtx}
 	if quotaLimit > 0 {
 		// The namespace run quota (design §10.3), ahead of the job's own
 		// policy: at cap a trigger-originated start is parked whatever that
@@ -1889,7 +1893,23 @@ func (s *Store) startRun(req startRunRequest) (*JobRun, error) {
 			if err := recordStartOutcomeTx(tx, req, model, attemptAdmission); err != nil {
 				return err
 			}
-			attemptEvents = append(attemptEvents, result.heldEvents...)
+			if result.forceStart != nil {
+				forcedEvt, err := s.appendRunHeldForceStartedEventTx(
+					tx,
+					model,
+					result.forceStart.job,
+					result.forceStart.hold,
+					req.queueID,
+					req.queuedSLADeadline,
+					req.queuedForceStartAt,
+				)
+				if err != nil {
+					return err
+				}
+				if forcedEvt != nil {
+					attemptEvents = append(attemptEvents, *forcedEvt)
+				}
+			}
 
 			evt, err := s.appendRunStartedEventTx(tx, model)
 			if err != nil {
