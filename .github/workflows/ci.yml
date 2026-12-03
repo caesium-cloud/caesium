@@ -1617,8 +1617,35 @@ jobs:
             -w /bld/caesium \
             caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
             sh scripts/integration-test.sh | tee "$k8s_log"
-          if grep -Eq '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit([[:space:]]|$)' "$k8s_log"; then
+          if grep -Eq -- '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit([[:space:]]|/|$)' "$k8s_log"; then
             echo "Helm shard ${{ matrix.shard }} skipped TestGenericUnitPipelineCachesPerUnit despite RWX PVC provisioning" >&2
+            exit 1
+          fi
+      - name: Kubernetes RWX unit-pipeline verification (shard 2)
+        if: matrix.shard == 2
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp
+          rwx_log=.tmp/kubernetes-rwx-unit-pipeline.log
+          docker run --rm \
+            -v "$(pwd)":/bld/caesium \
+            -e CAESIUM_TEST_ENGINE=kubernetes \
+            -e CAESIUM_K8S_RWX_ENABLED=true \
+            -e CAESIUM_RESOURCE_STRESS_IMAGE=caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 \
+            -e CAESIUM_CLI_PATH=/bld/caesium/.tmp/caesium-cli/caesium \
+            --network=host \
+            -w /bld/caesium \
+            caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
+            sh scripts/integration-test.sh \
+              -test.run '^TestIntegrationTestSuite$' \
+              -testify.m '^TestGenericUnitPipelineCachesPerUnit$' | tee "$rwx_log"
+          # A missing, renamed, filtered-out, or skipped scenario must not report green RWX coverage.
+          if ! grep -Eq -- '^[[:space:]]*--- PASS: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit \(' "$rwx_log"; then
+            echo "Kubernetes RWX unit-pipeline scenario did not pass" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit([[:space:]]|/|$)' "$rwx_log"; then
+            echo "Kubernetes RWX unit-pipeline scenario skipped required coverage" >&2
             exit 1
           fi
       # identity-and-access C3: a second release (`c3`, namespace caesium-c3)

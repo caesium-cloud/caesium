@@ -579,7 +579,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(job["strategy"]["fail-fast"])
             self.assertEqual(job["strategy"]["matrix"]["shard"], [1, 2, 3])
             runs = [step["run"] for step in job["steps"] if "sh scripts/integration-test.sh" in step.get("run", "")]
-            self.assertEqual(len(runs), 2 if name == "helm-integration-test" else 1)
+            self.assertEqual(len(runs), 3 if name == "helm-integration-test" else 1)
             full_suite = [run for run in runs if "CAESIUM_TEST_SHARD_INDEX=" in run]
             self.assertEqual(len(full_suite), 1)
             self.assertNotIn("-run", full_suite[0])
@@ -3986,6 +3986,44 @@ class ResourceHarnessTests(unittest.TestCase):
         self.assertIn("pvc/caesium-integration-unit-pipeline-rwx", commands)
         self.assertIn("-e CAESIUM_K8S_RWX_ENABLED=true", commands)
         self.assertIn("--- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit", commands)
+
+        provision_index = next(i for i, step in enumerate(steps)
+                               if "rwx-storage-kind.yaml" in step.get("run", ""))
+        full_index = next(i for i, step in enumerate(steps)
+                          if "CAESIUM_TEST_SHARD_INDEX=" in step.get("run", ""))
+        phase_index, phase = next((i, step) for i, step in enumerate(steps)
+                                  if step.get("name") == "Kubernetes RWX unit-pipeline verification (shard 2)")
+        self.assertLess(provision_index, full_index)
+        self.assertLess(full_index, phase_index)
+        self.assertEqual(phase["if"], "matrix.shard == 2")
+        self.assertFalse(phase.get("continue-on-error", False))
+        command = phase["run"]
+        self.assertTrue(command.startswith("set -euo pipefail\n"))
+        for setting in ("CAESIUM_TEST_ENGINE=kubernetes", "CAESIUM_K8S_RWX_ENABLED=true"):
+            self.assertIn(setting, command)
+        self.assertNotIn("CAESIUM_TEST_SHARD_", command)
+        self.assertIn("-test.run '^TestIntegrationTestSuite$'", command)
+        self.assertIn("-testify.m '^TestGenericUnitPipelineCachesPerUnit$'", command)
+        self.assertIn('tee "$rwx_log"', command)
+
+        verifier = command[command.index("if ! grep -Eq --"):]
+        passed = "    --- PASS: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit (12.34s)\n"
+        for output, expected in (
+            (passed, 0),
+            ("PASS\n", 1),
+            ("", 1),
+            ("    --- PASS: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnitV2 (1.00s)\n", 1),
+            ("    --- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit (0.00s)\n", 1),
+            (passed + "        --- SKIP: TestIntegrationTestSuite/TestGenericUnitPipelineCachesPerUnit/subcase (0.00s)\n", 1),
+            (passed + "    --- SKIP: TestIntegrationTestSuite/Unrelated (0.00s)\n", 0),
+        ):
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as tmp:
+                log = Path(tmp) / "rwx.log"
+                log.write_text(output)
+                result = subprocess.run(["bash", "-c", verifier],
+                                        env={**os.environ, "rwx_log": str(log)},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_missing_ci_fixture_fails_without_rebuilding(self):
         with tempfile.TemporaryDirectory() as tmp:
