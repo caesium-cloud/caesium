@@ -657,48 +657,42 @@ roundLoop:
 			if q.hasQuota && q.remaining <= 0 {
 				continue
 			}
-			for {
-				if ctx.Err() != nil {
-					break roundLoop
-				}
-				batch, cand, ok := q.nextCandidate()
-				if !ok {
-					break
-				}
-				progressed = true
-				select {
-				case <-ctx.Done():
-					break roundLoop
-				case sem <- struct{}{}:
-				}
-				if ctx.Err() != nil {
-					<-sem
-					break roundLoop
-				}
-				// Refresh healthy peers right before building each request so a
-				// peer benched by an earlier network failure in this tick is
-				// skipped immediately.
-				activePeers := l.healthyPeers(members)
-				req, p, buildOK := l.buildDispatchRequest(ctx, batch, cand, activePeers)
-				if !buildOK {
-					<-sem
-					continue
-				}
-				if !l.acquireRateLimit(ctx, batch.runID, req.TaskID, cand.executionRef) {
-					<-sem
-					continue
-				}
-				if q.hasQuota {
-					q.remaining--
-				}
-				wg.Add(1)
-				go func(p peer, req DispatchRequest, runID uuid.UUID, quarantine bool) {
-					defer wg.Done()
-					defer func() { <-sem }()
-					l.postOne(ctx, runID, p, req, quarantine)
-				}(p, req, batch.runID, cand.quarantine)
-				break
+			batch, cand, ok := q.nextCandidate()
+			if !ok {
+				continue
 			}
+			progressed = true
+			select {
+			case <-ctx.Done():
+				break roundLoop
+			case sem <- struct{}{}:
+			}
+			if ctx.Err() != nil {
+				<-sem
+				break roundLoop
+			}
+			// Refresh healthy peers right before building each request so a
+			// peer benched by an earlier network failure in this tick is
+			// skipped immediately.
+			activePeers := l.healthyPeers(members)
+			req, p, buildOK := l.buildDispatchRequest(ctx, batch, cand, activePeers)
+			if !buildOK {
+				<-sem
+				continue
+			}
+			if !l.acquireRateLimit(ctx, batch.runID, req.TaskID, cand.executionRef) {
+				<-sem
+				continue
+			}
+			if q.hasQuota {
+				q.remaining--
+			}
+			wg.Add(1)
+			go func(p peer, req DispatchRequest, runID uuid.UUID, quarantine bool) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				l.postOne(ctx, runID, p, req, quarantine)
+			}(p, req, batch.runID, cand.quarantine)
 		}
 		if !progressed {
 			break
