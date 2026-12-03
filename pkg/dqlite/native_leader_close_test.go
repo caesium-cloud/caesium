@@ -20,12 +20,11 @@ func reserveLoopbackAddress(t *testing.T, ctx context.Context, host string) stri
 	return addr
 }
 
-// TestLeaderCloseImmediatelyAfterCommitSurvivesRestart exercises the exact
-// shutdown-after-commit path behind issue #587: in a three-node cluster, the
-// leader can commit and apply a write via follower quorum before its own local
-// disk append completes. Closing that leader immediately after commit must not
-// abort in libdqlite's sm_move, and the restarted node must rejoin cleanly at a
-// new address with all committed rows intact.
+// TestLeaderCloseImmediatelyAfterCommitSurvivesRestart exercises the native
+// Go/cgo/libuv/libdqlite shutdown-after-commit and address-repair restart path
+// behind issue #587 (deterministic delayed-append shutdown coverage lives in
+// build/patches/dqlite-append-truncate.patch's
+// replication/closeLeaderWithPendingCommittedAppend test).
 func TestLeaderCloseImmediatelyAfterCommitSurvivesRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
@@ -52,18 +51,9 @@ func TestLeaderCloseImmediatelyAfterCommitSurvivesRestart(t *testing.T) {
 		}
 	}()
 
-	db, err := apps[1].Open(ctx, "leader_close_commit")
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	_, err = db.ExecContext(ctx, "CREATE TABLE items (n INT)")
-	require.NoError(t, err)
-	for i := 1; i <= 5; i++ {
-		_, err = db.ExecContext(ctx, "INSERT INTO items VALUES (?)", i)
-		require.NoError(t, err)
-	}
-
-	// Close the current leader immediately after the burst of committed writes.
+	// Discover the leader before the write burst so Close() runs immediately
+	// after the final commit without extra discovery round trips giving the
+	// leader's local disk append extra time to drain.
 	cli, err := apps[1].FindLeader(ctx)
 	require.NoError(t, err)
 	leader, err := cli.Leader(ctx)
@@ -80,6 +70,17 @@ func TestLeaderCloseImmediatelyAfterCommitSurvivesRestart(t *testing.T) {
 	}
 	require.NotEqual(t, -1, leaderIdx)
 	leaderID := apps[leaderIdx].ID()
+
+	db, err := apps[1].Open(ctx, "leader_close_commit")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	_, err = db.ExecContext(ctx, "CREATE TABLE items (n INT)")
+	require.NoError(t, err)
+	for i := 1; i <= 5; i++ {
+		_, err = db.ExecContext(ctx, "INSERT INTO items VALUES (?)", i)
+		require.NoError(t, err)
+	}
 
 	require.NoError(t, apps[leaderIdx].Close())
 	apps[leaderIdx] = nil
