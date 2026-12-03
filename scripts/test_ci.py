@@ -3511,6 +3511,11 @@ class ReleaseQualificationWiringTests(unittest.TestCase):
         darwin_smoke = (ROOT / "scripts/ci-cli-darwin-smoke.sh").read_text()
         self.assertIn('echo "runner_arch=${host_machine}"', darwin_smoke)
         self.assertIn('echo "sha256=${sha}"', darwin_smoke)
+        for script_rel in ("scripts/ci-cli-darwin-smoke.sh", "scripts/build-darwin-cli.sh"):
+            script = (ROOT / script_rel).read_text()
+            self.assertIn('if ! otool_out="$(otool -L ', script, script_rel)
+            self.assertIn('if [ -z "$libs" ]; then', script, script_rel)
+            self.assertNotRegex(script, r"otool -L[^\n]*\|\|\s*true", script_rel)
 
     def test_actionlint_covers_every_workflow(self):
         commands = [line.strip() for step in JOBS["ci-config"]["steps"]

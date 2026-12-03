@@ -36,13 +36,33 @@ if [ "$host_machine" != "$expected_machine" ]; then
   exit 1
 fi
 
-built_archs="$(lipo -archs "$bin")"
+if ! built_archs="$(lipo -archs "$bin")"; then
+  echo "error: lipo -archs failed for $bin" >&2
+  exit 1
+fi
 if [ "$built_archs" != "$expected_machine" ]; then
   echo "error: binary $bin arch is '${built_archs}', expected '${expected_machine}'" >&2
   exit 1
 fi
 
-bad_libs="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/)' || true)"
+# Capture and check `otool -L` before filtering so an `otool` failure can never
+# be swallowed and treated as proof of Apple-system-only linkage.
+if ! otool_out="$(otool -L "$bin")"; then
+  echo "error: otool -L failed for $bin" >&2
+  exit 1
+fi
+libs="$(printf '%s\n' "$otool_out" | tail -n +2 | awk '{print $1}')"
+if [ -z "$libs" ]; then
+  echo "error: otool -L reported no linked libraries for $bin" >&2
+  exit 1
+fi
+bad_libs=""
+grep_rc=0
+bad_libs="$(printf '%s\n' "$libs" | grep -Ev '^(/usr/lib/|/System/Library/)')" || grep_rc=$?
+if [ "$grep_rc" -gt 1 ]; then
+  echo "error: failed to filter otool -L output for $bin (grep exit ${grep_rc})" >&2
+  exit 1
+fi
 if [ -n "$bad_libs" ]; then
   echo "error: $bin links non-system libraries:" >&2
   echo "$bad_libs" >&2

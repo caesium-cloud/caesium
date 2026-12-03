@@ -549,7 +549,7 @@ jobs:
       - name: Bare-host smoke test (darwin/arm64, native)
         run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-arm64 arm64
       - name: Run darwin platform unit tests (arm64)
-        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./internal/localrun
+        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
       - name: Publish native darwin arm64 CLI
         uses: actions/upload-artifact@v7
         with:
@@ -586,7 +586,7 @@ jobs:
       - name: Bare-host smoke test (darwin/amd64, native)
         run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-amd64 amd64
       - name: Run darwin platform unit tests (amd64)
-        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./internal/localrun
+        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
       - name: Publish native darwin amd64 CLI
         uses: actions/upload-artifact@v7
         with:

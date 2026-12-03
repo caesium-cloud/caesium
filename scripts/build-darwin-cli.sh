@@ -60,7 +60,10 @@ go build -tags "containers_image_openpgp" -trimpath -ldflags="-s -w" -o "$out" .
 
 chmod +x "$out"
 
-built_archs="$(lipo -archs "$out")"
+if ! built_archs="$(lipo -archs "$out")"; then
+  echo "error: lipo -archs failed for $out" >&2
+  exit 1
+fi
 if [ "$built_archs" != "$clang_arch" ]; then
   echo "error: expected Mach-O arch '${clang_arch}', got '${built_archs}'" >&2
   exit 1
@@ -68,7 +71,24 @@ fi
 
 # Verify no third-party (e.g. Homebrew or /usr/local) dylibs were linked:
 # every entry must be an Apple system library under /usr/lib/ or /System/Library/.
-bad_libs="$(otool -L "$out" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/)' || true)"
+# Capture and check `otool -L` before filtering so an `otool` failure can never
+# be mistaken for an empty non-system library list.
+if ! otool_out="$(otool -L "$out")"; then
+  echo "error: otool -L failed for $out" >&2
+  exit 1
+fi
+libs="$(printf '%s\n' "$otool_out" | tail -n +2 | awk '{print $1}')"
+if [ -z "$libs" ]; then
+  echo "error: otool -L reported no linked libraries for $out" >&2
+  exit 1
+fi
+bad_libs=""
+grep_rc=0
+bad_libs="$(printf '%s\n' "$libs" | grep -Ev '^(/usr/lib/|/System/Library/)')" || grep_rc=$?
+if [ "$grep_rc" -gt 1 ]; then
+  echo "error: failed to filter otool -L output for $out (grep exit ${grep_rc})" >&2
+  exit 1
+fi
 if [ -n "$bad_libs" ]; then
   echo "error: $out links non-system libraries:" >&2
   echo "$bad_libs" >&2
@@ -76,4 +96,4 @@ if [ -n "$bad_libs" ]; then
 fi
 
 echo "OK: built portable darwin/${arch} CLI at $out (MACOSX_DEPLOYMENT_TARGET=${deployment_target})"
-otool -L "$out"
+printf '%s\n' "$otool_out"
