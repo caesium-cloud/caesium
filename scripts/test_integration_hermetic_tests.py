@@ -24,18 +24,19 @@ SHUTDOWN_RESULT_TESTS = {
 class HermeticIntegrationSelectorTests(unittest.TestCase):
     def test_all_original_requirements_and_shutdown_validators_are_selected(self):
         expected = [name for names in runner.TESTS.values() for name in names]
-        self.assertEqual(len(expected), 46)
-        self.assertEqual(len(set(expected)), 46)
+        self.assertEqual(len(expected), 47)
+        self.assertEqual(len(set(expected)), 47)
         self.assertEqual(
             {package: len(names) for package, names in runner.TESTS.items()},
             {
                 "./test/connectors/fixture": 7,
-                "./test/robustness": 10,
+                "./test/robustness": 11,
                 "./test/lifecycle": 9,
                 "./test/robustness/cluster": 15,
                 "./test/performance": 5,
             },
         )
+        self.assertIn("TestOwnerCrashRecoveryReadHistory", runner.TESTS["./test/robustness"])
         self.assertIn(
             "TestCaptureClusterRunTimeoutDiagnosticRetainsLeaseTaskPodAndRawEvidence",
             runner.TESTS["./test/lifecycle"],
