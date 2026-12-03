@@ -34,8 +34,9 @@ import (
 // done while building a run (Adopt/Recover) runs before the run is published
 // into the map, so it holds no manager lock at all.
 type OwnerManager struct {
-	store *Store
-	cfg   CheckpointConfig
+	store     *Store
+	cfg       CheckpointConfig
+	ownerNode string
 	// reclaimInterval bounds how often a run re-queries the durable rows for
 	// expired worker claims when its own bookkeeping shows nothing overdue.
 	reclaimInterval time.Duration
@@ -84,6 +85,7 @@ type OwnerManager struct {
 	// test put the retry INSIDE the window, so reverting either ordering makes
 	// the test fail.
 	dropMidpoint        func(uuid.UUID)
+	recoverAfterReplay  func(uuid.UUID)
 	recoverAfterPublish func(uuid.UUID)
 }
 
@@ -162,6 +164,16 @@ func NewOwnerManager(store *Store, cfg CheckpointConfig) *OwnerManager {
 	// re-opens a run must not leave a snapshot behind that still calls it
 	// complete (Store.invalidateRunState).
 	store.SetRunStateCache(m)
+	return m
+}
+
+// WithOwnerNode records this node's lease-owner identity so recovered run
+// finalization can fence its terminal job_runs write against the live
+// run_leases row for (owner_node, generation).
+func (m *OwnerManager) WithOwnerNode(node string) *OwnerManager {
+	if m != nil {
+		m.ownerNode = node
+	}
 	return m
 }
 
@@ -281,11 +293,49 @@ func (m *OwnerManager) Adopt(runID uuid.UUID, generation int64) error {
 // The generation checkpoint is written only AFTER a successful publish, so a
 // refused rebuild leaves nothing durable behind either.
 func (m *OwnerManager) Recover(runID uuid.UUID, generation int64) (RecoveryResult, error) {
+	return m.RecoverForOwner(runID, m.ownerNode, generation)
+}
+
+// RecoverForOwner is Recover with an explicit lease-owner node identity so
+// recovered run finalization fences its terminal write to the live lease row
+// for (ownerNode, generation).
+func (m *OwnerManager) RecoverForOwner(runID uuid.UUID, ownerNode string, generation int64) (RecoveryResult, error) {
+	if ownerNode == "" {
+		ownerNode = m.ownerNode
+	}
 	for attempt := 1; ; attempt++ {
 		epoch := m.invalidationEpoch(runID)
-		res, or, err := m.rebuild(runID, generation)
+		res, or, needsFinalize, finalizeErr, err := m.rebuild(runID, generation)
 		if err != nil {
 			return RecoveryResult{}, err
+		}
+		// Validate the invalidation epoch before attempting a terminal write:
+		// a local retry that reopened this run while rebuild was replaying rows
+		// makes the rebuilt snapshot obsolete.
+		if m.invalidationEpoch(runID) != epoch {
+			if attempt >= maxRecoverAttempts {
+				return RecoveryResult{}, fmt.Errorf(
+					"run owner: run %s was invalidated during %d recovery attempts", runID, attempt)
+			}
+			log.Info("run owner: discarding a rebuild invalidated before finalization",
+				"run_id", runID, "attempt", attempt)
+			continue
+		}
+		if needsFinalize {
+			if _, cErr := m.store.CompleteForRecoveredOwner(runID, ownerNode, generation, finalizeErr); cErr != nil {
+				if errors.Is(cErr, ErrRunHasPendingWork) {
+					if rErr := m.store.InvalidateRunCheckpoints(runID); rErr != nil {
+						log.Warn("owner manager: failed to invalidate checkpoints after recovered finalize refusal",
+							"run_id", runID, "error", rErr)
+					}
+					if attempt < maxRecoverAttempts {
+						log.Info("run owner: recovered finalize observed runnable work; rebuilding",
+							"run_id", runID, "generation", generation, "attempt", attempt)
+						continue
+					}
+				}
+				return RecoveryResult{}, fmt.Errorf("run owner: finalize recovered run %s: %w", runID, cErr)
+			}
 		}
 		switch m.put(runID, or, epoch) {
 		case putStale:
@@ -323,14 +373,14 @@ func (m *OwnerManager) Recover(runID uuid.UUID, generation int64) (RecoveryResul
 // rebuild reconstructs a run's state from the durable rows without publishing
 // it. Split out of Recover so the publish decision — and the retry when an
 // invalidation races the rebuild — reads as one thing.
-func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResult, *ownedRun, error) {
+func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResult, *ownedRun, bool, error, error) {
 	topo, err := m.store.LoadRunTopology(runID)
 	if err != nil {
-		return RecoveryResult{}, nil, err
+		return RecoveryResult{}, nil, false, nil, err
 	}
 	checkpoint, err := m.store.LatestFullCheckpoint(runID)
 	if err != nil {
-		return RecoveryResult{}, nil, err
+		return RecoveryResult{}, nil, false, nil, err
 	}
 	// Decide whether the checkpoint is usable BEFORE the tail query, not after.
 	// The tail is filtered by the checkpoint's sequence_high; RecoverRunState
@@ -354,29 +404,38 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 	}
 	rows, err := m.store.TerminalTaskRunsSince(runID, afterSeq)
 	if err != nil {
-		return RecoveryResult{}, nil, err
+		return RecoveryResult{}, nil, false, nil, err
 	}
 	var allRows []models.TaskRun
 	var catalog []models.Task
 	var jobRun models.JobRun
 	if m.store != nil && m.store.DB() != nil {
 		if err := m.store.DB().Where("job_run_id = ?", runID).Find(&allRows).Error; err != nil {
-			return RecoveryResult{}, nil, err
+			return RecoveryResult{}, nil, false, nil, err
 		}
 		// The catalog rows carry fanOut (maxParallel, step name), which the
 		// checkpoint deliberately does not snapshot: two copies of one graph can
 		// disagree after a partial write, so the catalog stays authoritative.
 		// Without them a takeover drops the group's in-flight cap for the rest
 		// of the run.
-		if err := m.store.DB().Select("job_id", "status").First(&jobRun, "id = ?", runID).Error; err == nil {
-			if err := m.store.DB().Where("job_id = ?", jobRun.JobID).Find(&catalog).Error; err != nil {
-				return RecoveryResult{}, nil, err
-			}
+		//
+		// Returning the job_runs read error (instead of ignoring it) is also
+		// required for recovered finalization: a transient contention failure
+		// must abort recovery so the next tick retries rather than leaving
+		// jobRun.Status empty and publishing an unfinalized complete state.
+		if err := m.store.DB().Select("job_id", "status").First(&jobRun, "id = ?", runID).Error; err != nil {
+			return RecoveryResult{}, nil, false, nil, fmt.Errorf("run owner: load job run %s: %w", runID, err)
+		}
+		if err := m.store.DB().Where("job_id = ?", jobRun.JobID).Find(&catalog).Error; err != nil {
+			return RecoveryResult{}, nil, false, nil, err
 		}
 	}
 	rs, res, err := RecoverRunStateWithFanOut(topo, checkpoint, rows, allRows, catalog)
 	if err != nil {
-		return RecoveryResult{}, nil, err
+		return RecoveryResult{}, nil, false, nil, err
+	}
+	if m.recoverAfterReplay != nil {
+		m.recoverAfterReplay(runID)
 	}
 	// Reset every DB row the dead owner left running back to pending (clearing
 	// the stale claim) so the new owner can re-dispatch+claim them.  Always run
@@ -388,7 +447,7 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 	// dispatch forever against rows that still hold the dead worker's claim.
 	recovered, rErr := m.store.ResetOwnerInFlightTasks(runID, generation)
 	if rErr != nil {
-		return RecoveryResult{}, nil, fmt.Errorf("run owner: reset in-flight tasks for %s: %w", runID, rErr)
+		return RecoveryResult{}, nil, false, nil, fmt.Errorf("run owner: reset in-flight tasks for %s: %w", runID, rErr)
 	}
 	// The dead owner's attempts are fenced out by the reset; stop their pods so
 	// the re-dispatch does not run beside an orphan. The reset's stop list
@@ -397,38 +456,33 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 	m.store.ReapAbandonedKubernetesPods(runID)
 	// If every task already reached a terminal row (e.g., the prior owner
 	// crashed or hit transient contention between CompleteTaskOwner and
-	// store.Complete), finalize job_runs before publishing the completed state.
-	// Failing here aborts recovery so the next tick retries instead of leaving
-	// the run stuck "running" with a published complete snapshot.
+	// store.Complete), ask RecoverForOwner to finalize job_runs (fenced to the
+	// live lease owner/generation and current runnable task state) before
+	// publishing the completed state.
 	//
 	// Match finalizeFoldedRun's contract for abandoned partition retries: a
-	// failure-free completion carrying a skipped fan-out instance belongs to the
-	// caller that abandoned the retry so Complete(nil) cannot race ahead of the
-	// caller's abandon failure reason.
+	// failure-free completion carrying a row durably marked
+	// PartitionRetryAbandoned belongs to the caller that abandoned the retry so
+	// Complete(nil) cannot race ahead of the caller's abandon failure reason.
+	// Ordinary branch or trigger-rule skips on fanned instances leave
+	// PartitionRetryAbandoned=false and are finalized normally.
+	var needsFinalize bool
+	var finalizeErr error
 	if res.Complete && jobRun.Status != "" && !slices.Contains(terminalRunStatuses(), jobRun.Status) {
 		abandonedPartition := false
 		if !rs.HasFailures() {
 			for i := range allRows {
 				row := &allRows[i]
-				if row.Status == string(TaskStatusSkipped) && (row.PartitionCount > 0 || row.PartitionValue != "") {
+				if row.Status == string(TaskStatusSkipped) && row.PartitionRetryAbandoned {
 					abandonedPartition = true
 					break
 				}
 			}
 		}
 		if !abandonedPartition {
-			var runErr error
+			needsFinalize = true
 			if rs.HasFailures() {
-				runErr = fmt.Errorf("run %s completed with failed task(s)", runID)
-			}
-			if cErr := m.store.Complete(runID, runErr); cErr != nil {
-				if errors.Is(cErr, ErrRunHasPendingWork) {
-					if rErr := m.store.InvalidateRunCheckpoints(runID); rErr != nil {
-						log.Warn("owner manager: failed to invalidate checkpoints after recovered finalize refusal",
-							"run_id", runID, "error", rErr)
-					}
-				}
-				return RecoveryResult{}, nil, fmt.Errorf("run owner: finalize recovered run %s: %w", runID, cErr)
+				finalizeErr = fmt.Errorf("run %s completed with failed task(s)", runID)
 			}
 		}
 	}
@@ -437,7 +491,7 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 		writer: NewCheckpointWriter(m.store, runID, m.cfg),
 		gen:    generation,
 	}
-	return res, or, nil
+	return res, or, needsFinalize, finalizeErr, nil
 }
 
 // Owns reports whether this node is tracking in-memory state for the run.

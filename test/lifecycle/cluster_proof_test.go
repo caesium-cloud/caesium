@@ -758,6 +758,13 @@ func TestCaptureClusterRunTimeoutDiagnosticRetainsLeaseTaskPodAndRawEvidence(t *
 			default:
 				http.Error(w, "unexpected sql", http.StatusBadRequest)
 			}
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/events":
+			// Emit one completed event frame followed by a truncated trailing frame
+			// so readEventBacklog returns both the completed event and an error.
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintln(w, `data: {"sequence":7,"type":"run_started"}`)
+			_, _ = fmt.Fprintln(w)
+			_, _ = fmt.Fprint(w, `data: {"sequence":8`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -781,7 +788,7 @@ func TestCaptureClusterRunTimeoutDiagnosticRetainsLeaseTaskPodAndRawEvidence(t *
 		{ObjectMeta: metav1.ObjectMeta{Name: taskID + "-" + runID + "-attempt2-abcd"}, Status: corev1.PodStatus{PodIP: "10.244.1.9", Phase: corev1.PodSucceeded}},
 	}
 	diag := captureClusterRunTimeoutDiagnosticWithPods(
-		t.Context(), cluster.NewHTTP(""), apiServer.URL, nil, recorderServer.URL,
+		t.Context(), cluster.NewHTTP(""), apiServer.URL, &client{base: apiServer.URL}, recorderServer.URL,
 		"inflight", jobID, runID, apiRun{ID: runID, JobID: jobID, Status: "running"},
 		fmt.Errorf("run %s never satisfied the condition (last status \"running\", error \"\")", runID),
 		func(context.Context) ([]corev1.Pod, error) { return pods, nil },
@@ -794,6 +801,10 @@ func TestCaptureClusterRunTimeoutDiagnosticRetainsLeaseTaskPodAndRawEvidence(t *
 	require.Len(t, diag.Pods, 2)
 	require.Len(t, diag.RawEvents, 1, "only events for the timed-out run are retained")
 	require.Equal(t, "start", diag.RawEvents[0].Kind)
+	require.Len(t, diag.TaskEvents, 1, "completed SSE events must be retained even when the stream ends with an error")
+	require.Equal(t, uint64(7), diag.TaskEvents[0].Sequence)
+	require.Equal(t, "run_started", diag.TaskEvents[0].Type)
+	require.NotEmpty(t, diag.TaskEventsErr, "stream error must be recorded alongside retained events")
 
 	summary := diag.summary()
 	require.Contains(t, summary, "lease=owner:10.244.3.5:9001 gen:2")

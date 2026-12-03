@@ -725,7 +725,7 @@ func start(cmd *cobra.Command, args []string) error {
 			ownerManager = run.NewOwnerManager(runStore, run.CheckpointConfig{
 				Events:   vars.RunCheckpointEvents,
 				Interval: vars.RunCheckpointInterval,
-			})
+			}).WithOwnerNode(vars.NodeAddress)
 			ownerDispatchHandler = ownerDispatchHandler.WithOwnerManager(ownerManager)
 		}
 

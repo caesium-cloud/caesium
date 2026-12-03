@@ -852,6 +852,10 @@ var (
 	// dependency does — it is exactly as stranded by a terminal JobRun as a
 	// ready one, and the replacement engine is what releases it.
 	ErrRunHasPendingWork = errors.New("run: cannot complete while task work is pending")
+	// ErrRunLeaseFenced reports that a fenced run completion could not prove
+	// the caller still holds the live run_leases row at the expected owner and
+	// generation while the parent job_runs row is still non-terminal.
+	ErrRunLeaseFenced = errors.New("run: lease no longer owned at expected generation")
 )
 
 type admissionDecision int
@@ -4162,15 +4166,16 @@ func (s *Store) markInstanceSkippedWhereTx(
 		return false, err
 	}
 	updates := map[string]any{
-		"status":                  string(TaskStatusSkipped),
-		"completed_at":            time.Now().UTC(),
-		"error":                   reason,
-		"terminal_sequence":       seq,
-		"cache_hit":               false,
-		"cache_origin_run_id":     nil,
-		"cache_created_at":        nil,
-		"cache_expires_at":        nil,
-		"partition_retry_pending": false,
+		"status":                    string(TaskStatusSkipped),
+		"completed_at":              time.Now().UTC(),
+		"error":                     reason,
+		"terminal_sequence":         seq,
+		"cache_hit":                 false,
+		"cache_origin_run_id":       nil,
+		"cache_created_at":          nil,
+		"cache_expires_at":          nil,
+		"partition_retry_pending":   false,
+		"partition_retry_abandoned": false,
 	}
 	maps.Copy(updates, extraUpdates)
 	result := tx.Model(&models.TaskRun{}).
@@ -5612,9 +5617,92 @@ func (s *Store) CompleteIfActive(runID uuid.UUID, result error) (bool, error) {
 	return s.completeIfActive(runID, result, nil)
 }
 
-// completeIfActive takes an optional guard on the terminal UPDATE: a row the
-// guard excludes is left alone, reported like an already-terminal run.
-func (s *Store) completeIfActive(runID uuid.UUID, result error, guard func(*gorm.DB) *gorm.DB) (bool, error) {
+// completeFence carries optional transactional guards for completeIfActive.
+// updateGuard narrows the UPDATE on job_runs itself; onZeroAffected runs when
+// the guarded UPDATE matches zero rows (letting a caller distinguish an
+// already-terminal run from a lost lease); afterLockCheck runs inside the same
+// write-locked transaction after the UPDATE succeeds (returning an error rolls
+// back the terminal status write).
+type completeFence struct {
+	updateGuard    func(*gorm.DB) *gorm.DB
+	onZeroAffected func(*gorm.DB) error
+	afterLockCheck func(*gorm.DB) error
+}
+
+// CompleteForRecoveredOwner finalizes a run whose tasks already settled before
+// owner recovery, fencing the terminal update in a single transaction on:
+//  1. the expected live run_leases owner/generation (when ownerNode is set,
+//     when lease mode is attached to the store, or whenever a run_leases row
+//     exists for the run), and
+//  2. the current runnable task state (no running task, no ready pending task,
+//     no pending partition retry — and, for a success completion, no failed or
+//     abandoned-retry task row).
+//
+// If the run is still non-terminal and the lease predicate fails, returns
+// ErrRunLeaseFenced without modifying job_runs. If runnable work exists,
+// rolls back the transaction and returns ErrRunHasPendingWork.
+func (s *Store) CompleteForRecoveredOwner(runID uuid.UUID, ownerNode string, generation int64, result error) (bool, error) {
+	return s.completeIfActive(runID, result, &completeFence{
+		updateGuard: func(q *gorm.DB) *gorm.DB {
+			now := time.Now().UTC()
+			switch {
+			case ownerNode != "":
+				return q.Where(
+					"EXISTS (SELECT 1 FROM run_leases WHERE run_id = ? AND owner_node = ? AND generation = ? AND lease_expires_at > ?)",
+					runID.String(), ownerNode, generation, now,
+				)
+			case s.leaseStore != nil:
+				return q.Where(
+					"EXISTS (SELECT 1 FROM run_leases WHERE run_id = ? AND generation = ? AND lease_expires_at > ?)",
+					runID.String(), generation, now,
+				)
+			default:
+				return q.Where(
+					"(NOT EXISTS (SELECT 1 FROM run_leases WHERE run_id = ?) OR EXISTS (SELECT 1 FROM run_leases WHERE run_id = ? AND generation = ? AND lease_expires_at > ?))",
+					runID.String(), runID.String(), generation, now,
+				)
+			}
+		},
+		onZeroAffected: func(tx *gorm.DB) error {
+			var jr models.JobRun
+			if err := tx.Select("status").First(&jr, "id = ?", runID).Error; err != nil {
+				return err
+			}
+			if !slices.Contains(terminalRunStatuses(), jr.Status) {
+				return ErrRunLeaseFenced
+			}
+			return nil
+		},
+		afterLockCheck: func(tx *gorm.DB) error {
+			var runnable int64
+			if err := tx.Model(&models.TaskRun{}).
+				Where("job_run_id = ? AND (status = ? OR (status = ? AND (outstanding_predecessors = 0 OR partition_retry_pending = ?)))",
+					runID, string(TaskStatusRunning), string(TaskStatusPending), true).
+				Count(&runnable).Error; err != nil {
+				return err
+			}
+			if runnable > 0 {
+				return ErrRunHasPendingWork
+			}
+			if result == nil {
+				var blocked int64
+				if err := tx.Model(&models.TaskRun{}).
+					Where("job_run_id = ? AND (status = ? OR partition_retry_abandoned = ?)",
+						runID, string(TaskStatusFailed), true).
+					Count(&blocked).Error; err != nil {
+					return err
+				}
+				if blocked > 0 {
+					return ErrRunHasPendingWork
+				}
+			}
+			return nil
+		},
+	})
+}
+
+// completeIfActive takes an optional transactional fence on the terminal UPDATE.
+func (s *Store) completeIfActive(runID uuid.UUID, result error, fence *completeFence) (bool, error) {
 	if errors.Is(result, runlife.ErrServerShutdown) && !IsRunDeadlineError(result) {
 		// Shutdown relinquishes process ownership, never durable run/task claims.
 		return false, nil
@@ -5663,8 +5751,8 @@ func (s *Store) completeIfActive(runID uuid.UUID, result error, guard func(*gorm
 			// second call a no-op so run_completed/run_failed events fire once.
 			finalize := tx.Model(&models.JobRun{}).
 				Where("id = ? AND status NOT IN ?", runID, terminalRunStatuses())
-			if guard != nil {
-				finalize = guard(finalize)
+			if fence != nil && fence.updateGuard != nil {
+				finalize = fence.updateGuard(finalize)
 			}
 			res := finalize.Updates(map[string]any{
 				"status":       string(status),
@@ -5675,8 +5763,18 @@ func (s *Store) completeIfActive(runID uuid.UUID, result error, guard func(*gorm
 				return res.Error
 			}
 			if res.RowsAffected == 0 {
+				if fence != nil && fence.onZeroAffected != nil {
+					if err := fence.onZeroAffected(tx); err != nil {
+						return err
+					}
+				}
 				// Already finalized by another path; nothing more to do.
 				return errRunAlreadyTerminal
+			}
+			if fence != nil && fence.afterLockCheck != nil {
+				if err := fence.afterLockCheck(tx); err != nil {
+					return err
+				}
 			}
 
 			// Observe retry-reset TaskRuns after the JobRun write so this
@@ -7709,14 +7807,15 @@ func retryResetColumns() map[string]any {
 		"cache_created_at":    nil,
 		"cache_expires_at":    nil,
 		// Execution evidence from the previous attempt.
-		"output":                  nil,
-		"branch_selections":       nil,
-		"log_text":                "",
-		"log_truncated":           false,
-		"log_generation":          "",
-		"schema_violations":       nil,
-		"rate_limit_retry_after":  nil,
-		"partition_retry_pending": false,
+		"output":                    nil,
+		"branch_selections":         nil,
+		"log_text":                  "",
+		"log_truncated":             false,
+		"log_generation":            "",
+		"schema_violations":         nil,
+		"rate_limit_retry_after":    nil,
+		"partition_retry_pending":   false,
+		"partition_retry_abandoned": false,
 	})
 	return updates
 }
@@ -8230,7 +8329,7 @@ func (s *Store) AbandonPartitionRetries(runID uuid.UUID, taskRunIDs []uuid.UUID,
 					ok, err := s.markInstanceSkippedWhereTx(tx, runID, &rows[i], reason,
 						"status = ? AND started_at IS NULL AND partition_retry_pending = ?",
 						[]any{string(TaskStatusPending), true},
-						nil, &attemptEvents, &counts)
+						map[string]any{"partition_retry_abandoned": true}, &attemptEvents, &counts)
 					if err != nil {
 						return err
 					}

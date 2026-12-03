@@ -824,10 +824,10 @@ func captureClusterRunTimeoutDiagnosticWithPods(ctx context.Context, h *cluster.
 	}
 
 	if c != nil {
-		if evts, err := readEventBacklog(diagCtx, c, runID, 0); err != nil {
+		evts, err := readEventBacklog(diagCtx, c, runID, 0)
+		diag.TaskEvents = evts
+		if err != nil {
 			diag.TaskEventsErr = err.Error()
-		} else {
-			diag.TaskEvents = evts
 		}
 	}
 

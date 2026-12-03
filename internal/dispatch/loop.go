@@ -505,7 +505,7 @@ func (l *DispatchLoop) dispatchRun(ctx context.Context, runID uuid.UUID, generat
 func (l *DispatchLoop) dispatchRunInMemory(ctx context.Context, runID uuid.UUID, generation int64, peers []peer) {
 	mgr := l.cfg.OwnerManager
 	if !mgr.OwnsGeneration(runID, generation) {
-		if _, err := mgr.Recover(runID, generation); err != nil {
+		if _, err := mgr.RecoverForOwner(runID, l.cfg.NodeID, generation); err != nil {
 			if ctx.Err() != nil {
 				return
 			}

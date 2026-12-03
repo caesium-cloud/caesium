@@ -1,13 +1,18 @@
 package run
 
 import (
+	"context"
+	"errors"
 	"math"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/jobdef/testutil"
 	"github.com/caesium-cloud/caesium/internal/models"
+	jobdefschema "github.com/caesium-cloud/caesium/pkg/jobdef"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -504,4 +509,272 @@ func TestOwnerManager_RecoverFinalizesCompletedRunStillMarkedRunning(t *testing.
 	after, err := store.Get(runID)
 	require.NoError(t, err)
 	require.Equal(t, StatusSucceeded, after.Status)
+}
+
+// TestOwnerManager_RecoverFinalizeFencedAcrossTakeoverAndRetryClaim pins the
+// cross-node race where generation 1 replays a complete snapshot, pauses, and
+// loses the lease while generation 2 accepts a partition retry and claims/starts
+// the retried task. ResetOwnerInFlightTasks(runID, 1) spares generation 2's
+// task, and CompleteForRecoveredOwner must fence the terminal update in the same
+// transaction on the live lease owner/generation so generation 1 cannot mark the
+// parent terminal while generation 2's retry is running.
+func TestOwnerManager_RecoverFinalizeFencedAcrossTakeoverAndRetryClaim(t *testing.T) {
+	f := newFanOutFixture(t, &jobdefschema.FanOut{
+		From: "discover", MaxPartitions: 16, FailurePolicy: jobdefschema.FanOutFailureContinue,
+	})
+	ls := NewLeaseStore(f.db)
+	store1 := NewStore(f.db).WithLeaseStore(ls)
+	store2 := NewStore(f.db).WithLeaseStore(ls)
+
+	_, err := f.expand(t, strParts("p1", "p2"))
+	require.NoError(t, err)
+	rows := f.instances(t)
+	require.Len(t, rows, 2)
+	p1ID, p2ID := rows[0].ID, rows[1].ID
+
+	// All tasks reached terminal rows with sequences stamped, while job_runs
+	// remains "running" (the state that triggers recovered finalization).
+	setInstanceOutcome(t, f.db, f.producerRow(t).ID, TaskStatusSucceeded, nil)
+	setInstanceOutcome(t, f.db, p1ID, TaskStatusFailed, nil)
+	setInstanceOutcome(t, f.db, p2ID, TaskStatusSucceeded, nil)
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", f.producerRow(t).ID).Update("terminal_sequence", 1).Error)
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", p1ID).Update("terminal_sequence", 2).Error)
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", p2ID).Update("terminal_sequence", 3).Error)
+
+	ctx := context.Background()
+	gen1, err := ls.AcquireLease(ctx, f.runID, "node-1", 30*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), gen1)
+
+	cfg := CheckpointConfig{Events: 1, Interval: time.Hour, KeepFulls: 3}
+	mgr1 := NewOwnerManager(store1, cfg).WithOwnerNode("node-1")
+	mgr2 := NewOwnerManager(store2, cfg).WithOwnerNode("node-2")
+
+	var hooked atomic.Bool
+	mgr1.recoverAfterReplay = func(id uuid.UUID) {
+		if id != f.runID || !hooked.CompareAndSwap(false, true) {
+			return
+		}
+		// Expire node-1's lease and let node-2 take over at generation 2.
+		require.NoError(t, f.db.Model(&models.RunLease{}).
+			Where("run_id = ?", f.runID.String()).
+			Update("lease_expires_at", time.Now().UTC().Add(-time.Second)).Error)
+		taken, tErr := ls.AcquireExpiredLeases(ctx, "node-2", 30*time.Second)
+		require.NoError(t, tErr)
+		require.Equal(t, int64(1), taken)
+
+		// Peer node-2 accepts a partition retry (without touching node-1's local
+		// invalidation epoch), recovers at generation 2, and claims/starts p1.
+		_, _, rErr := store2.RetryPartition(ctx, f.runID, p1ID)
+		require.NoError(t, rErr)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", p1ID).Update("terminal_sequence", 0).Error)
+		rec2, recErr := mgr2.Recover(f.runID, 2)
+		require.NoError(t, recErr)
+		require.Contains(t, rec2.Ready, p1ID)
+
+		require.NoError(t, store2.ClaimTaskForDispatch(f.runID, p1ID, "worker-gen2", 2, time.Minute, true))
+		now := time.Now().UTC()
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", p1ID).Update("started_at", now).Error)
+		mgr2.MarkDispatched(f.runID, p1ID, "worker-gen2", 1, now.Add(time.Minute).UnixMilli())
+	}
+
+	_, err = mgr1.Recover(f.runID, 1)
+	require.ErrorIs(t, err, ErrRunLeaseFenced, "stale generation 1 must be fenced from finalizing over generation 2")
+	require.True(t, hooked.Load())
+	require.False(t, mgr1.Owns(f.runID), "fenced recovery must not publish stale ownership")
+
+	// Parent run must stay running and generation 2's running retry must be intact.
+	parent, err := store2.Get(f.runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusRunning, parent.Status)
+	var p1Row models.TaskRun
+	require.NoError(t, f.db.First(&p1Row, "id = ?", p1ID).Error)
+	require.Equal(t, string(TaskStatusRunning), p1Row.Status)
+	require.Equal(t, int64(2), p1Row.OwnerGeneration)
+	require.Equal(t, "worker-gen2", p1Row.ClaimedBy)
+	require.NotNil(t, p1Row.StartedAt)
+
+	// Generation 2 completes the retried partition and finishes the run cleanly.
+	done, err := mgr2.CompleteInstanceForGeneration(f.runID, f.consumer.ID, p1ID, 2, TaskStatusSucceeded, "success", "", "worker-gen2", nil, nil, nil)
+	require.NoError(t, err)
+	require.True(t, done.Owned)
+	require.True(t, done.Complete)
+
+	finalRun, err := store2.Get(f.runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusSucceeded, finalRun.Status)
+}
+
+// TestOwnerManager_RecoverFinalizeFencedByRunnableTaskStateOnLiveLease verifies
+// the task-state half of the transactional fence: even while this node still
+// holds the live lease at generation 1, if a retried task is claimed/running in
+// the DB between replay and finalization (e.g. written from another node without
+// bumping this node's local invalidation epoch), CompleteForRecoveredOwner rolls
+// back the terminal UPDATE with ErrRunHasPendingWork rather than finalizing over
+// the running task.
+func TestOwnerManager_RecoverFinalizeFencedByRunnableTaskStateOnLiveLease(t *testing.T) {
+	f := newFanOutFixture(t, &jobdefschema.FanOut{
+		From: "discover", MaxPartitions: 16, FailurePolicy: jobdefschema.FanOutFailureContinue,
+	})
+	ls := NewLeaseStore(f.db)
+	store1 := NewStore(f.db).WithLeaseStore(ls)
+	peerStore := NewStore(f.db).WithLeaseStore(ls)
+
+	_, err := f.expand(t, strParts("p1", "p2"))
+	require.NoError(t, err)
+	rows := f.instances(t)
+	require.Len(t, rows, 2)
+	p1ID, p2ID := rows[0].ID, rows[1].ID
+
+	setInstanceOutcome(t, f.db, f.producerRow(t).ID, TaskStatusSucceeded, nil)
+	setInstanceOutcome(t, f.db, p1ID, TaskStatusFailed, nil)
+	setInstanceOutcome(t, f.db, p2ID, TaskStatusSucceeded, nil)
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", f.producerRow(t).ID).Update("terminal_sequence", 1).Error)
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", p1ID).Update("terminal_sequence", 2).Error)
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", p2ID).Update("terminal_sequence", 3).Error)
+
+	ctx := context.Background()
+	_, err = ls.AcquireLease(ctx, f.runID, "node-1", 30*time.Second)
+	require.NoError(t, err)
+
+	// Peer accepts a retry and claims/starts it with started_at != nil while
+	// node-1 still holds the live lease at generation 1.
+	_, _, err = peerStore.RetryPartition(ctx, f.runID, p1ID)
+	require.NoError(t, err)
+	require.NoError(t, peerStore.ClaimTaskForDispatch(f.runID, p1ID, "worker-peer", 1, time.Minute, true))
+	now := time.Now().UTC()
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", p1ID).Update("started_at", now).Error)
+
+	finalized, err := store1.CompleteForRecoveredOwner(f.runID, "node-1", 1, errors.New("stale failure"))
+	require.False(t, finalized)
+	require.ErrorIs(t, err, ErrRunHasPendingWork, "a running retry task must roll back recovered finalization")
+
+	parent, err := store1.Get(f.runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusRunning, parent.Status)
+}
+
+// TestOwnerManager_RecoverAbortsOnJobRunReadError pins that a transient error on
+// rebuild's job_runs status read aborts recovery instead of leaving jobRun.Status
+// empty and publishing an unfinalized complete state.
+func TestOwnerManager_RecoverAbortsOnJobRunReadError(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	store := NewStore(db)
+	runID, taskA, taskB := seedTwoTaskRun(t, db, store, "node-1")
+	require.NoError(t, db.Model(&models.TaskRun{}).Where("job_run_id = ?", runID).Update("claimed_by", "node-1").Error)
+	require.NoError(t, store.CompleteTaskOwner(runID, taskA, TaskStatusSucceeded, "success", "", "node-1", nil, nil, 1, 1, nil, nil))
+	require.NoError(t, store.CompleteTaskOwner(runID, taskB, TaskStatusSucceeded, "success", "", "node-1", nil, nil, 2, 1, nil, nil))
+
+	var failedOnce atomic.Bool
+	const cbName = "test:fail_job_run_status_read_once"
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(cbName, func(tx *gorm.DB) {
+		if tx.Statement == nil || tx.Statement.Table != "job_runs" {
+			return
+		}
+		if slices.Contains(tx.Statement.Selects, "status") && failedOnce.CompareAndSwap(false, true) {
+			_ = tx.AddError(errors.New("simulated transient job_runs read contention"))
+		}
+	}))
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(cbName) })
+
+	mgr := NewOwnerManager(store, CheckpointConfig{Events: 1, Interval: time.Hour, KeepFulls: 3})
+	_, err := mgr.Recover(runID, 1)
+	require.Error(t, err)
+	require.True(t, failedOnce.Load(), "callback must have fired on rebuild's job_runs status read")
+	require.False(t, mgr.Owns(runID), "failed job_runs read must not publish ownership")
+
+	mid, err := store.Get(runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusRunning, mid.Status)
+
+	// Next tick succeeds and finalizes the run.
+	res, err := mgr.Recover(runID, 1)
+	require.NoError(t, err)
+	require.True(t, res.Complete)
+
+	after, err := store.Get(runID)
+	require.NoError(t, err)
+	require.Equal(t, StatusSucceeded, after.Status)
+}
+
+// TestOwnerManager_RecoverFinalizesOrdinarySkippedPartitionButRespectsAbandonedRetry
+// pins the durable PartitionRetryAbandoned provenance marker: ordinary branch or
+// trigger-rule skips on fanned instances must not block recovered completion,
+// while an explicitly abandoned partition retry leaves finalization to its caller.
+func TestOwnerManager_RecoverFinalizesOrdinarySkippedPartitionButRespectsAbandonedRetry(t *testing.T) {
+	t.Run("ordinary skipped partition finalizes run on recovery", func(t *testing.T) {
+		f := newFanOutFixture(t, &jobdefschema.FanOut{
+			From: "discover", MaxPartitions: 16, FailurePolicy: jobdefschema.FanOutFailureContinue,
+		})
+		_, err := f.expand(t, strParts("run-me", "skip-me"))
+		require.NoError(t, err)
+		rows := f.instances(t)
+		require.Len(t, rows, 2)
+
+		setInstanceOutcome(t, f.db, f.producerRow(t).ID, TaskStatusSucceeded, nil)
+		setInstanceOutcome(t, f.db, rows[0].ID, TaskStatusSucceeded, nil)
+		setInstanceOutcome(t, f.db, rows[1].ID, TaskStatusSkipped, nil)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", f.producerRow(t).ID).Update("terminal_sequence", 1).Error)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", rows[0].ID).Update("terminal_sequence", 2).Error)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", rows[1].ID).Update("terminal_sequence", 3).Error)
+
+		var skipped models.TaskRun
+		require.NoError(t, f.db.First(&skipped, "id = ?", rows[1].ID).Error)
+		require.Equal(t, string(TaskStatusSkipped), skipped.Status)
+		require.False(t, skipped.PartitionRetryAbandoned, "ordinary skip must not carry abandoned-retry provenance")
+
+		mgr := NewOwnerManager(f.store, CheckpointConfig{Events: 1, Interval: time.Hour, KeepFulls: 3})
+		res, err := mgr.Recover(f.runID, 1)
+		require.NoError(t, err)
+		require.True(t, res.Complete)
+
+		got, err := f.store.Get(f.runID)
+		require.NoError(t, err)
+		require.Equal(t, StatusSucceeded, got.Status, "ordinary skipped partition must finalize on recovery instead of stranding the run")
+	})
+
+	t.Run("abandoned partition retry carries durable marker and leaves failure finalization to caller", func(t *testing.T) {
+		f := newFanOutFixture(t, &jobdefschema.FanOut{
+			From: "discover", MaxPartitions: 16, FailurePolicy: jobdefschema.FanOutFailureContinue,
+		})
+		_, err := f.expand(t, strParts("abandon-me", "keep-me"))
+		require.NoError(t, err)
+		rows := finishFannedRun(t, f, TaskStatusFailed, TaskStatusSucceeded)
+		abandonID, keepID := rows[0].ID, rows[1].ID
+
+		_, _, err = f.store.RetryPartition(context.Background(), f.runID, abandonID)
+		require.NoError(t, err)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", f.producerRow(t).ID).Update("terminal_sequence", 1).Error)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", keepID).Update("terminal_sequence", 2).Error)
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", abandonID).Update("terminal_sequence", 0).Error)
+
+		reason := "partition retry abandoned: replacement engine could not dispatch"
+		resolved, err := f.store.AbandonPartitionRetries(f.runID, []uuid.UUID{abandonID}, reason)
+		require.NoError(t, err)
+		require.Equal(t, 1, resolved)
+
+		var abandoned models.TaskRun
+		require.NoError(t, f.db.First(&abandoned, "id = ?", abandonID).Error)
+		require.Equal(t, string(TaskStatusSkipped), abandoned.Status)
+		require.True(t, abandoned.PartitionRetryAbandoned, "AbandonPartitionRetries must stamp durable provenance")
+
+		mgr := NewOwnerManager(f.store, CheckpointConfig{Events: 1, Interval: time.Hour, KeepFulls: 3})
+		res, err := mgr.Recover(f.runID, 1)
+		require.NoError(t, err)
+		require.True(t, res.Complete)
+
+		stillRunning, err := f.store.Get(f.runID)
+		require.NoError(t, err)
+		require.Equal(t, StatusRunning, stillRunning.Status, "recovery must not preempt the caller's abandon failure reason")
+
+		require.NoError(t, f.store.Complete(f.runID, errors.New(reason)))
+		failed, err := f.store.Get(f.runID)
+		require.NoError(t, err)
+		require.Equal(t, StatusFailed, failed.Status)
+		require.Equal(t, reason, failed.Error)
+
+		// retryResetColumns must clear the marker if the partition is later retried again.
+		require.Equal(t, false, retryResetColumns()["partition_retry_abandoned"])
+	})
 }

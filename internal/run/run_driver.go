@@ -107,8 +107,10 @@ func (s *Store) ReplaceRunHeartbeat(ctx context.Context, runID uuid.UUID, observ
 // statement that proves the row still holds the observed heartbeat: a renewal
 // that commits first keeps the run alive, whichever instant it was stamped.
 func (s *Store) FinalizeLostRun(runID uuid.UUID, observed *time.Time) (bool, error) {
-	return s.completeIfActive(runID, ErrRunDriverLost, func(q *gorm.DB) *gorm.DB {
-		return heartbeatIs(q, observed)
+	return s.completeIfActive(runID, ErrRunDriverLost, &completeFence{
+		updateGuard: func(q *gorm.DB) *gorm.DB {
+			return heartbeatIs(q, observed)
+		},
 	})
 }
 
