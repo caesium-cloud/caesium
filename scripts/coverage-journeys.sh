@@ -1843,6 +1843,10 @@ PY
   local_pattern="${local_pattern%)}|TestJobQueueCancelEndpointDeletesUnclaimedRowOnly)"
   # Exercise the running-run cancel endpoint via the CLI on the live server.
   local_pattern="${local_pattern%)}|TestOperatorCancelStopsOneRunAndLeavesAnother)"
+  # Park run disposition on upstream dataset holds (#397): opens a real hold,
+  # parks a `park` consumer run with `dataset_hold`, releases the hold, and
+  # observes the leader-gated hold drainer promote the parked row.
+  local_pattern="${local_pattern%)}|TestDataAssertionsOnUpstreamHoldParkDrainsOnRelease)"
   # Namespace secret scoping end to end (identity-and-access C5): the local
   # server's fixture gives marketing env/MARKETING_* only, so a FINANCE_
   # reference is refused by server lint and at run time (config class in
