@@ -255,3 +255,12 @@ func TestRunStartReportsReusedKey(t *testing.T) {
 	require.ErrorContains(t, err, "422")
 	require.ErrorContains(t, err, "already used for a different request")
 }
+
+func TestRunStartReportsDatasetHoldParkOnStderrOnly(t *testing.T) {
+	stdout, stderr, err := runStartAgainst(t, "k-park", http.StatusAccepted, nil,
+		`{"outcome":"queued","reason":"dataset_hold","queue_id":"11111111-1111-1111-1111-111111111111"}`)
+	require.NoError(t, err)
+	require.Empty(t, stdout, "parked start must keep stdout clean for scriptability")
+	require.Contains(t, stderr, "parked by an active upstream dataset hold")
+	require.Contains(t, stderr, "11111111-1111-1111-1111-111111111111")
+}

@@ -94,6 +94,18 @@ func TestRenderQueueTableNamesDisabledConsumerWithoutChangingColumns(t *testing.
 	require.NotContains(t, out, "Waiting for a run slot")
 }
 
+func TestRenderQueueTableNamesDatasetHoldPark(t *testing.T) {
+	enqueued := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	out := renderQueue(t, []queueItem{
+		{Position: 1, Priority: 2, EnqueuedAt: enqueued, ClaimState: "pending", HeldReason: "dataset_hold"},
+		{Position: 2, Priority: 2, EnqueuedAt: enqueued, ClaimState: "pending"},
+	})
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.GreaterOrEqual(t, len(lines), 3)
+	require.Equal(t, []string{"1", "normal", "pending", "dataset_hold", "2026-10-20T12:00:00Z", "-"}, strings.Fields(lines[1]))
+	require.Contains(t, out, "1 queued run(s) are parked on an active upstream dataset hold")
+}
+
 func TestRenderQueueTableEmpty(t *testing.T) {
 	require.Equal(t, "No queued runs.\n", renderQueue(t, nil))
 }

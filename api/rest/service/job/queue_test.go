@@ -94,12 +94,19 @@ func TestQueueNamesDisabledConsumerOnOrdinaryRowsOnly(t *testing.T) {
 
 	now := time.Now().UTC()
 	quota := models.RunQueueHeldReasonNamespaceQuota
-	ordinary, held := uuid.New(), uuid.New()
+	holdReason := models.RunQueueHeldReasonDatasetHold
+	deadline := now.Add(2 * time.Hour).Truncate(time.Second)
+	forceAt := now.Add(90 * time.Minute).Truncate(time.Second)
+	ordinary, held, parked := uuid.New(), uuid.New(), uuid.New()
 	require.NoError(t, db.Create(&models.RunQueue{
-		ID: ordinary, JobID: job.ID, Priority: 2, CreatedAt: now.Add(-time.Minute),
+		ID: ordinary, JobID: job.ID, Priority: 2, CreatedAt: now.Add(-2 * time.Minute),
 	}).Error)
 	require.NoError(t, db.Create(&models.RunQueue{
-		ID: held, JobID: job.ID, Priority: 2, CreatedAt: now, HeldReason: &quota,
+		ID: held, JobID: job.ID, Priority: 2, CreatedAt: now.Add(-time.Minute), HeldReason: &quota,
+	}).Error)
+	require.NoError(t, db.Create(&models.RunQueue{
+		ID: parked, JobID: job.ID, Priority: 2, CreatedAt: now, HeldReason: &holdReason,
+		SLADeadline: &deadline, ForceStartAt: &forceAt,
 	}).Error)
 
 	byID := func(items []QueueItem) map[uuid.UUID]QueueItem {
@@ -117,6 +124,12 @@ func TestQueueNamesDisabledConsumerOnOrdinaryRowsOnly(t *testing.T) {
 	offByID := byID(off)
 	require.Equal(t, runstorage.RunQueueConsumerDisabledMessage, offByID[ordinary].PendingReason)
 	require.Empty(t, offByID[held].PendingReason, "a quota-held row still drains without the full consumer")
+	require.Empty(t, offByID[parked].PendingReason, "a dataset-hold-parked row drains via the hold drainer without the concurrency consumer")
+	require.Equal(t, models.RunQueueHeldReasonDatasetHold, offByID[parked].HeldReason)
+	require.NotNil(t, offByID[parked].SLADeadline)
+	require.NotNil(t, offByID[parked].ForceStartAt)
+	require.True(t, offByID[parked].SLADeadline.Equal(deadline))
+	require.True(t, offByID[parked].ForceStartAt.Equal(forceAt))
 	encoded, err := json.Marshal(offByID[held])
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "pending_reason")

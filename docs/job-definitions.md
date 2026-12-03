@@ -524,7 +524,7 @@ steps:
 ---
 metadata:
   alias: orders-report
-  onUpstreamHold: skip               # skip (default) | run
+  onUpstreamHold: skip               # skip (default) | run | park
 steps:
   - name: build-report
     image: alpine:3.23
@@ -577,7 +577,7 @@ Release is level-triggered. Runs that were skipped stay skipped; retry them if y
 
 ### Consumers
 
-A job is gated on the datasets named in `steps[].datasets.consumes`. A run admitted while one is held is created in terminal `skipped` with reason `dataset_hold:<namespace>/<name>`, one skipped task per step, and a non-paging `run_held_upstream` event. This happens at admission, in the transaction that creates the run, for cron, event, HTTP, manual, and queued starts and for backfill dates. `caesium run start` exits non-zero on such a start and names the skipped run. `metadata.onUpstreamHold: run` opts a job out; `why` then says it was admitted past the hold. A run already running when a hold lands is not interrupted.
+A job is gated on the datasets named in `steps[].datasets.consumes`. A run admitted while one is held is created in terminal `skipped` with reason `dataset_hold:<namespace>/<name>`, one skipped task per step, and a non-paging `run_held_upstream` event. This happens at admission, in the transaction that creates the run, for cron, event, HTTP, manual, and queued starts and for backfill dates. `caesium run start` exits non-zero on such a start and names the skipped run. `metadata.onUpstreamHold: run` opts a job out; `why` then says it was admitted past the hold. `metadata.onUpstreamHold: park` parks a durable `run_queue` row (`held_reason=dataset_hold`) with the job's resolved `metadata.sla.completedBy` deadline and latest safe start (`deadline - p95 - buffer`); a dedicated leader-gated release drainer promotes it as soon as all blocking holds clear, or force-starts it once `now >= deadline - p95 - buffer` (recording `disposition: forced` for `why`). A run already running when a hold lands is not interrupted.
 
 A held dataset also reads `held` (not fresh) to [freshness scheduling](#freshness-driven-scheduling), so it never satisfies a `freshness` trigger, and it derives no consumer run unless that consumer sets `onUpstreamHold: run`.
 

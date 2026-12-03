@@ -73,13 +73,21 @@ type DatasetHoldEvent struct {
 }
 
 // RunHeldUpstreamEvent is the payload of run_held_upstream: the admission gate
-// refused a run because a dataset it consumes is held.
+// acted on a run because a dataset it consumes is held (skipped by default,
+// parked under metadata.onUpstreamHold: park, or force-started near its SLA
+// deadline).
 type RunHeldUpstreamEvent struct {
 	HoldID     uuid.UUID `json:"hold_id"`
 	Namespace  string    `json:"namespace,omitempty"`
 	Dataset    string    `json:"dataset"`
-	SkipReason string    `json:"skip_reason"`
-	JobAlias   string    `json:"job_alias,omitempty"`
+	SkipReason string    `json:"skip_reason,omitempty"`
+	// Disposition distinguishes park ("park") and SLA force-start ("forced")
+	// from the default skip-with-reason disposition (omitted / "skip").
+	Disposition  string     `json:"disposition,omitempty"`
+	QueueID      *uuid.UUID `json:"queue_id,omitempty"`
+	SLADeadline  *time.Time `json:"sla_deadline,omitempty"`
+	ForceStartAt *time.Time `json:"force_start_at,omitempty"`
+	JobAlias     string     `json:"job_alias,omitempty"`
 	// SkippedTasks is how many task rows the gate materialised and marked
 	// skipped, so a reader knows the run is not task-less.
 	SkippedTasks int `json:"skipped_tasks"`

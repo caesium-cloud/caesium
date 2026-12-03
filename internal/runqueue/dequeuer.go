@@ -260,6 +260,10 @@ func (d *Dequeuer) listQueuedJobs(ctx context.Context) ([]queuedJob, error) {
 		Where("run_queue.claimed_by = ''")
 	if d.quotaOnly {
 		query = query.Where("run_queue.held_reason = ?", models.RunQueueHeldReasonNamespaceQuota)
+	} else {
+		// Hold-parked rows (metadata.onUpstreamHold: park) belong to the
+		// leader-gated HoldDrainer, independent of concurrency admission.
+		query = query.Where("run_queue.held_reason IS NULL OR run_queue.held_reason <> ?", models.RunQueueHeldReasonDatasetHold)
 	}
 	var rows []struct {
 		JobID     uuid.UUID
@@ -286,6 +290,8 @@ func (d *Dequeuer) reclaimStaleClaims(ctx context.Context) error {
 			Where("claimed_by <> '' AND (claimed_at IS NULL OR claimed_at < ?)", cutoff)
 		if d.quotaOnly {
 			query = query.Where("held_reason = ?", models.RunQueueHeldReasonNamespaceQuota)
+		} else {
+			query = query.Where("held_reason IS NULL OR held_reason <> ?", models.RunQueueHeldReasonDatasetHold)
 		}
 		return query
 	}
@@ -539,6 +545,16 @@ func (d *Dequeuer) promoteOne(ctx context.Context, jobID uuid.UUID, quotaRowsOnl
 			}
 			log.Warn("run queue dequeuer dropped a queued run that may not start in its job's namespace",
 				"queue_id", queued.ID, "job_id", queued.JobID, "reason", reason, "error", err)
+			return promotionConsumed, nil
+		case errors.Is(err, runstorage.ErrRunStillHeldUpstream):
+			// This job declares metadata.onUpstreamHold: park and a consumed
+			// dataset became held while this row waited in the concurrency/quota
+			// queue. Hand it off to the leader-gated hold-release drainer.
+			if _, releaseErr := d.store.ReleaseQueuedRunParkedByHold(ctx, queued, claim, time.Now().UTC()); releaseErr != nil {
+				log.Warn("run queue dequeuer failed to hand off a hold-parked queued run", "queue_id", queued.ID, "error", releaseErr)
+				d.release(ctx, queued, claim, "hold_park_handoff")
+				return promotionEmpty, releaseErr
+			}
 			return promotionConsumed, nil
 		case errors.Is(err, runstorage.ErrNamespaceQuota):
 			flipped, releaseErr := d.store.ReleaseQueuedRunHeldByQuota(ctx, queued, claim)

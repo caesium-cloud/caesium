@@ -175,7 +175,9 @@ type Metadata struct {
 	// OnUpstreamHold decides what happens when this job is triggered while a
 	// dataset it consumes is held by the data circuit breaker: "skip" (the
 	// default — the run is admitted directly to terminal skipped with reason
-	// dataset_hold:<ns>/<name>) or "run" (proceed on held data anyway). Read via
+	// dataset_hold:<ns>/<name>), "run" (proceed on held data anyway), or "park"
+	// (park a durable run_queue row that drains once all blocking holds release
+	// or force-starts near the job's SLA deadline). Read via
 	// EffectiveOnUpstreamHold; it is admission metadata and does not affect the
 	// cache hash.
 	OnUpstreamHold string `yaml:"onUpstreamHold,omitempty" json:"onUpstreamHold,omitempty"`
@@ -384,6 +386,11 @@ const (
 	// OnUpstreamHoldRun opts a job out of the admission gate: it runs on held
 	// upstream data anyway.
 	OnUpstreamHoldRun = "run"
+	// OnUpstreamHoldPark parks a run that consumes a held dataset as a durable
+	// run_queue row. A leader-gated release drainer promotes it once all
+	// blocking holds release, or force-starts it near the job's SLA deadline
+	// (deadline - p95 - buffer) if a hold remains active.
+	OnUpstreamHoldPark = "park"
 
 	// DefaultRowCountMetric / DefaultNullRateMetric are the emitted
 	// ##caesium::metrics keys the named shorthand assertions read when the
@@ -1597,15 +1604,15 @@ func validateSchedulingMetadata(metadata *Metadata) (map[string]struct{}, error)
 
 	switch strings.TrimSpace(metadata.OnUpstreamHold) {
 	case "":
-	case OnUpstreamHoldSkip, OnUpstreamHoldRun:
+	case OnUpstreamHoldSkip, OnUpstreamHoldRun, OnUpstreamHoldPark:
 		// Arc convention 1: the field is inert with a clear message while the
 		// master gate is off, exactly like the freshness trigger gate.
 		if !dataAssertionsFeatureEnabled() {
 			return nil, fmt.Errorf("metadata.onUpstreamHold requires CAESIUM_DATA_ASSERTIONS_ENABLED=true")
 		}
 	default:
-		return nil, fmt.Errorf("metadata.onUpstreamHold %q must be one of [\"%s\",\"%s\"]",
-			metadata.OnUpstreamHold, OnUpstreamHoldSkip, OnUpstreamHoldRun)
+		return nil, fmt.Errorf("metadata.onUpstreamHold %q must be one of [\"%s\",\"%s\",\"%s\"]",
+			metadata.OnUpstreamHold, OnUpstreamHoldSkip, OnUpstreamHoldRun, OnUpstreamHoldPark)
 	}
 
 	resources := make(map[string]struct{}, len(metadata.RateLimits))

@@ -549,7 +549,7 @@ func (s *Store) AnnotateQuotaHeldRuns(ctx context.Context, jobID uuid.UUID, slot
 	var head []models.RunQueue
 	if err := s.db.WithContext(ctx).
 		Select("id", "held_reason").
-		Where("job_id = ? AND claimed_by = ''", jobID).
+		Where("job_id = ? AND claimed_by = '' AND (held_reason IS NULL OR held_reason <> ?)", jobID, models.RunQueueHeldReasonDatasetHold).
 		Order("priority DESC").
 		Order("created_at ASC").
 		Limit(slots).
