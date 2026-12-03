@@ -25,6 +25,7 @@ func TestParsePolicy(t *testing.T) {
         - env/MARKETING_*
     quotas:
       maxConcurrentRuns: 8
+      maxConcurrentTasks: 16
 bindings:
   - subjects:
       groups: ["CN=Caesium Admins,OU=Groups,DC=example,DC=com"]
@@ -42,6 +43,7 @@ bindings:
 	require.Equal(t, "caesium-marketing", marketing.Kubernetes.Namespace)
 	require.Equal(t, "jobs.team", marketing.Kubernetes.ServiceAccountName)
 	require.Equal(t, 8, marketing.Quotas.MaxConcurrentRuns)
+	require.Equal(t, 16, marketing.Quotas.MaxConcurrentTasks)
 	require.Equal(t, []string{"vault/secret/data/marketing/*", "k8s/marketing-*", "env/MARKETING_*"}, marketing.Secrets.Allow)
 	require.Equal(t, models.RoleAdmin, p.Bindings[0].Role)
 	require.Equal(t, []string{"CN=Caesium Admins,OU=Groups,DC=example,DC=com"}, p.Bindings[0].Subjects.Groups)
@@ -111,6 +113,8 @@ func TestParseRejectsInvalidPolicies(t *testing.T) {
 		{"empty group entry", header + "bindings: [{subjects: {groups: ['']}, role: viewer, namespaces: [default]}]", "must not be empty"},
 		{"blank user entry", header + "bindings: [{subjects: {users: ['  ']}, role: viewer, namespaces: [default]}]", "must not be empty"},
 		{"negative quota", header + "namespaces: {default: {quotas: {maxConcurrentRuns: -1}}}", "must not be negative"},
+		{"negative task quota", header + "namespaces: {default: {quotas: {maxConcurrentTasks: -1}}}", "must not be negative"},
+		{"string task quota", header + "namespaces: {default: {quotas: {maxConcurrentTasks: '2'}}}", "expected an integer"},
 		{"invalid kubernetes namespace", header + "namespaces: {default: {kubernetes: {namespace: team.production}}}", "DNS label"},
 		{"invalid service account", header + "namespaces: {default: {kubernetes: {serviceAccountName: team_foo}}}", "DNS subdomain"},
 		{"long service account", header + "namespaces: {default: {kubernetes: {serviceAccountName: " + strings.Repeat("a", 254) + "}}}", "DNS subdomain"},

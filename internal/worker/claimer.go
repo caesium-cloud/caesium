@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/auth/policy"
@@ -77,6 +78,11 @@ type Claimer struct {
 	leaseTTL          time.Duration
 	busyRetryBackoffs []time.Duration
 	rateLimiter       resourceLimiter
+	// fairnessMu guards nsCursor, the last namespace this claimer claimed.
+	// Within a priority tier, ClaimNext rotates past nsCursor so a noisy
+	// namespace with a deep task queue cannot starve other namespaces.
+	fairnessMu sync.Mutex
+	nsCursor   string
 	// afterExpiredRowsRead is an unexported TEST SEAM, nil in production. It
 	// runs between ReclaimExpired's read and its guarded UPDATE, the window a
 	// renewal lands in on Postgres and that SQLite cannot interleave.
@@ -86,6 +92,12 @@ type Claimer struct {
 type resourceLimiter interface {
 	Acquire(ctx context.Context, resource string, units, limit int, window time.Duration) (bool, error)
 }
+
+type namespaceResourceLimiter interface {
+	AcquireInNamespace(ctx context.Context, namespace, resource string, units, limit int, window time.Duration) (bool, error)
+}
+
+var errNamespaceTaskQuotaRaced = errors.New("worker: namespace task quota filled concurrently")
 
 func NewClaimer(nodeID string, store *run.Store, leaseTTL time.Duration, nodeLabels ...map[string]string) *Claimer {
 	if store == nil {
@@ -142,43 +154,71 @@ func (c *Claimer) ClaimNext(ctx context.Context) (*models.TaskRun, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if run.NamespacePolicyPending() {
+		// Wait until a configured access policy file is installed so workers
+		// never claim tasks past a namespace's maxConcurrentTasks quota during
+		// startup.
+		return nil, nil
+	}
 
 	var claimed *models.TaskRun
+	var claimedNamespace string
 	pendingEvents := make([]event.Event, 0, 1)
 	var counts dbWriteCounts
+	cursor := c.namespaceCursor()
+	var excludedNamespaces []string
 
-	err := withBusyRetry(ctx, c.busyRetryBackoffs, func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		now := time.Now().UTC()
-		leaseExpiry := now.Add(c.leaseTTL)
-		claimed = nil
-		counts.reset()
-		attemptEvents := make([]event.Event, 0, 1)
-
-		err := c.store.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			claimedTask, evt, err := c.claimNextTx(tx, now, leaseExpiry, &counts)
-			if err != nil {
+	for {
+		racedNamespace := ""
+		err := withBusyRetry(ctx, c.busyRetryBackoffs, func() error {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
-			claimed = claimedTask
-			if evt != nil {
-				attemptEvents = append(attemptEvents, *evt)
+
+			now := time.Now().UTC()
+			leaseExpiry := now.Add(c.leaseTTL)
+			claimed = nil
+			claimedNamespace = ""
+			racedNamespace = ""
+			counts.reset()
+			attemptEvents := make([]event.Event, 0, 1)
+
+			err := c.store.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				claimedTask, ns, evt, err := c.claimNextTx(tx, now, leaseExpiry, cursor, excludedNamespaces, &counts)
+				if err != nil {
+					if errors.Is(err, errNamespaceTaskQuotaRaced) {
+						racedNamespace = ns
+					}
+					return err
+				}
+				claimed = claimedTask
+				claimedNamespace = ns
+				if evt != nil {
+					attemptEvents = append(attemptEvents, *evt)
+				}
+				return nil
+			})
+			if err == nil {
+				pendingEvents = attemptEvents
 			}
-			return nil
-		})
-		if err == nil {
-			pendingEvents = attemptEvents
+			return err
+		}, c.observeBusyRetry)
+		if errors.Is(err, errNamespaceTaskQuotaRaced) && racedNamespace != "" {
+			if !slices.Contains(excludedNamespaces, racedNamespace) {
+				excludedNamespaces = append(excludedNamespaces, racedNamespace)
+				slices.Sort(excludedNamespaces)
+				continue
+			}
+			return nil, nil
 		}
-		return err
-	}, c.observeBusyRetry)
-	if err != nil {
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+		break
 	}
 
 	if claimed != nil {
+		c.setNamespaceCursor(claimedNamespace)
 		acquired, jobAlias, retryAfter, err := c.acquireRateLimit(ctx, claimed)
 		if err != nil {
 			return nil, err
@@ -213,6 +253,18 @@ func (c *Claimer) ClaimNext(ctx context.Context) (*models.TaskRun, error) {
 	return claimed, nil
 }
 
+func (c *Claimer) namespaceCursor() string {
+	c.fairnessMu.Lock()
+	defer c.fairnessMu.Unlock()
+	return c.nsCursor
+}
+
+func (c *Claimer) setNamespaceCursor(ns string) {
+	c.fairnessMu.Lock()
+	defer c.fairnessMu.Unlock()
+	c.nsCursor = models.NamespaceOrDefault(strings.TrimSpace(ns))
+}
+
 func (c *Claimer) acquireRateLimit(ctx context.Context, task *models.TaskRun) (bool, string, time.Time, error) {
 	if c.rateLimiter == nil || task == nil {
 		return true, "", time.Time{}, nil
@@ -224,7 +276,12 @@ func (c *Claimer) acquireRateLimit(ctx context.Context, task *models.TaskRun) (b
 	if !ok {
 		return true, "", time.Time{}, nil
 	}
-	acquired, err := c.rateLimiter.Acquire(ctx, rule.Resource, rule.Units, rule.Limit, rule.Window)
+	var acquired bool
+	if nsLimiter, ok := c.rateLimiter.(namespaceResourceLimiter); ok {
+		acquired, err = nsLimiter.AcquireInNamespace(ctx, rule.Namespace, rule.Resource, rule.Units, rule.Limit, rule.Window)
+	} else {
+		acquired, err = c.rateLimiter.Acquire(ctx, rule.Resource, rule.Units, rule.Limit, rule.Window)
+	}
 	if err != nil {
 		return false, rule.JobAlias, time.Time{}, err
 	}
@@ -235,22 +292,22 @@ func (c *Claimer) acquireRateLimit(ctx context.Context, task *models.TaskRun) (b
 	return false, rule.JobAlias, now.Add(ratelimit.RetryAfter(now, rule.Window)), nil
 }
 
-func (c *Claimer) claimNextTx(tx *gorm.DB, now, leaseExpiry time.Time, counts *dbWriteCounts) (*models.TaskRun, *event.Event, error) {
-	claimed, jobID, err := c.claimNextSingleStatementTx(tx, now, leaseExpiry)
+func (c *Claimer) claimNextTx(tx *gorm.DB, now, leaseExpiry time.Time, nsCursor string, excludedNamespaces []string, counts *dbWriteCounts) (*models.TaskRun, string, *event.Event, error) {
+	claimed, jobID, ns, err := c.claimNextSingleStatementTx(tx, now, leaseExpiry, nsCursor, excludedNamespaces)
 	if err != nil {
-		return nil, nil, err
+		return nil, ns, nil, err
 	}
 	if claimed == nil {
-		return nil, nil, nil
+		return nil, "", nil, nil
 	}
 	evt, err := c.recordTaskClaimedEventTx(tx, claimed, jobID, counts)
-	return claimed, evt, err
+	return claimed, ns, evt, err
 }
 
-func (c *Claimer) claimNextSingleStatementTx(tx *gorm.DB, now, leaseExpiry time.Time) (*models.TaskRun, uuid.UUID, error) {
+func (c *Claimer) claimNextSingleStatementTx(tx *gorm.DB, now, leaseExpiry time.Time, nsCursor string, excludedNamespaces []string) (*models.TaskRun, uuid.UUID, string, error) {
 	selectorSQL, selectorArgs, err := c.nodeSelectorPredicateSQL(tx.Name(), "tr")
 	if err != nil {
-		return nil, uuid.Nil, err
+		return nil, uuid.Nil, "", err
 	}
 
 	// Memory coordination reserves every existing run lease for owner takeover.
@@ -263,13 +320,16 @@ func (c *Claimer) claimNextSingleStatementTx(tx *gorm.DB, now, leaseExpiry time.
 	// without any cast.
 	liveLeaseGuard, liveLeaseArgs, err := c.liveLeaseGuardSQL(tx.Name(), "tr", now)
 	if err != nil {
-		return nil, uuid.Nil, err
+		return nil, uuid.Nil, "", err
 	}
 
 	maxParallelSQL, err := c.fanOutMaxParallelSQL(tx.Name(), "tr", "t")
 	if err != nil {
-		return nil, uuid.Nil, err
+		return nil, uuid.Nil, "", err
 	}
+
+	taskQuotas := run.TaskQuotaNamespaces()
+	nsQuotaSQL, nsQuotaArgs := namespaceTaskQuotaSQL(taskQuotas, excludedNamespaces)
 
 	sql := `
 UPDATE task_runs
@@ -286,8 +346,11 @@ WHERE id = (
 		AND (tr.rate_limit_retry_after IS NULL OR tr.rate_limit_retry_after <= ?)
 		AND ` + selectorSQL + `
 		AND ` + liveLeaseGuard + `
-		AND ` + maxParallelSQL + `
-	ORDER BY tr.priority DESC, tr.created_at ASC
+		AND ` + maxParallelSQL + nsQuotaSQL + `
+	ORDER BY tr.priority DESC,
+		CASE WHEN COALESCE(NULLIF(jr.namespace, ''), 'default') > ? THEN 0 ELSE 1 END ASC,
+		COALESCE(NULLIF(jr.namespace, ''), 'default') ASC,
+		tr.created_at ASC
 	LIMIT 1
 )
 AND status = ?
@@ -295,7 +358,9 @@ AND outstanding_predecessors = ?
 AND (claimed_by = '' OR claim_expires_at IS NULL OR claim_expires_at < ?)
 AND (rate_limit_retry_after IS NULL OR rate_limit_retry_after <= ?)
 AND job_run_id IN (SELECT id FROM job_runs WHERE status = ?)
-RETURNING *, (SELECT job_id FROM job_runs WHERE id = task_runs.job_run_id) AS claim_job_id`
+RETURNING *,
+	(SELECT job_id FROM job_runs WHERE id = task_runs.job_run_id) AS claim_job_id,
+	(SELECT namespace FROM job_runs WHERE id = task_runs.job_run_id) AS claim_namespace`
 
 	args := []any{
 		c.nodeID,
@@ -310,17 +375,84 @@ RETURNING *, (SELECT job_id FROM job_runs WHERE id = task_runs.job_run_id) AS cl
 	}
 	args = append(args, selectorArgs...)
 	args = append(args, liveLeaseArgs...)
+	args = append(args, nsQuotaArgs...)
+	args = append(args, nsCursor)
 	args = append(args, string(run.TaskStatusPending), 0, now, now, string(run.StatusRunning))
 
 	var claimed claimedTaskRunRow
 	result := tx.Raw(sql, args...).Scan(&claimed)
 	if result.Error != nil {
-		return nil, uuid.Nil, result.Error
+		return nil, uuid.Nil, "", result.Error
 	}
 	if result.RowsAffected == 0 || claimed.ID == uuid.Nil {
-		return nil, uuid.Nil, nil
+		return nil, uuid.Nil, "", nil
 	}
-	return &claimed.TaskRun, claimed.ClaimJobID, nil
+	ns := models.NamespaceOrDefault(strings.TrimSpace(claimed.ClaimNamespace))
+	if limit := taskQuotas[ns]; limit > 0 && tx.Name() == "postgres" {
+		// On PostgreSQL (READ COMMITTED), two concurrent workers could read the
+		// same running count and both claim the final slot. Lock the namespace
+		// inside this transaction and re-verify the post-UPDATE count; roll
+		// back and retry excluding this namespace if it overflowed.
+		if err := run.LockNamespaceTaskQuotaTx(tx, ns); err != nil {
+			return nil, uuid.Nil, "", err
+		}
+		running, err := run.CountRunningTasksInNamespaceTx(tx, ns)
+		if err != nil {
+			return nil, uuid.Nil, "", err
+		}
+		if running > int64(limit) {
+			return nil, uuid.Nil, ns, errNamespaceTaskQuotaRaced
+		}
+	}
+	return &claimed.TaskRun, claimed.ClaimJobID, ns, nil
+}
+
+// namespaceTaskQuotaSQL builds the optional WHERE fragment enforcing
+// namespaces.<ns>.quotas.maxConcurrentTasks inside the claim subquery. When no
+// namespace declares a task quota and no namespace is excluded, it returns an
+// empty fragment so single-tenant / quota-free queries pay zero overhead.
+func namespaceTaskQuotaSQL(quotas map[string]int, excluded []string) (string, []any) {
+	var b strings.Builder
+	var args []any
+	const nsExpr = "COALESCE(NULLIF(jr.namespace, ''), 'default')"
+
+	if len(excluded) > 0 {
+		placeholders := make([]string, len(excluded))
+		for i, ns := range excluded {
+			placeholders[i] = "?"
+			args = append(args, ns)
+		}
+		b.WriteString("\n\t\tAND ")
+		b.WriteString(nsExpr)
+		b.WriteString(" NOT IN (")
+		b.WriteString(strings.Join(placeholders, ","))
+		b.WriteString(")")
+	}
+
+	if len(quotas) > 0 {
+		names := slices.Sorted(maps.Keys(quotas))
+		placeholders := make([]string, len(names))
+		for i, ns := range names {
+			placeholders[i] = "?"
+			args = append(args, ns)
+		}
+		b.WriteString("\n\t\tAND (")
+		b.WriteString(nsExpr)
+		b.WriteString(" NOT IN (")
+		b.WriteString(strings.Join(placeholders, ","))
+		b.WriteString(") OR (SELECT COUNT(*) FROM task_runs AS ntr JOIN job_runs AS njr ON njr.id = ntr.job_run_id WHERE ntr.status = ? AND njr.status = ? AND COALESCE(NULLIF(njr.namespace, ''), 'default') = ")
+		b.WriteString(nsExpr)
+		b.WriteString(") < CASE ")
+		b.WriteString(nsExpr)
+		args = append(args, string(run.TaskStatusRunning), string(run.StatusRunning))
+		for _, ns := range names {
+			b.WriteString(" WHEN ? THEN ?")
+			args = append(args, ns, quotas[ns])
+		}
+		b.WriteString(" ELSE 0 END)")
+	}
+
+	return b.String(), args
 }
 
 func (c *Claimer) fanOutMaxParallelSQL(dialect, trAlias, taskAlias string) (string, error) {
@@ -368,7 +500,8 @@ func (c *Claimer) liveLeaseGuardSQL(dialect, tableAlias string, now time.Time) (
 
 type claimedTaskRunRow struct {
 	models.TaskRun
-	ClaimJobID uuid.UUID `gorm:"column:claim_job_id"`
+	ClaimJobID     uuid.UUID `gorm:"column:claim_job_id"`
+	ClaimNamespace string    `gorm:"column:claim_namespace"`
 }
 
 func (c *Claimer) recordTaskClaimedEventTx(tx *gorm.DB, claimed *models.TaskRun, jobID uuid.UUID, counts *dbWriteCounts) (*event.Event, error) {

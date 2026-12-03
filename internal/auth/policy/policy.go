@@ -57,9 +57,10 @@ type SecretRules struct {
 	Allow []string `yaml:"allow" json:"allow"`
 }
 
-// Quotas limits concurrent runs; zero means unlimited.
+// Quotas limits concurrent runs and concurrent tasks per namespace; zero means unlimited.
 type Quotas struct {
-	MaxConcurrentRuns int `yaml:"maxConcurrentRuns,omitempty" json:"maxConcurrentRuns,omitempty"`
+	MaxConcurrentRuns  int `yaml:"maxConcurrentRuns,omitempty" json:"maxConcurrentRuns,omitempty"`
+	MaxConcurrentTasks int `yaml:"maxConcurrentTasks,omitempty" json:"maxConcurrentTasks,omitempty"`
 }
 
 // Binding grants a role in each listed namespace when any subject matches.
@@ -152,8 +153,13 @@ func (p *AccessPolicy) Validate() error {
 				return fmt.Errorf("namespaces[%q].kubernetes.serviceAccountName: must be a DNS subdomain", name)
 			}
 		}
-		if ns.Quotas != nil && ns.Quotas.MaxConcurrentRuns < 0 {
-			return fmt.Errorf("namespaces[%q].quotas.maxConcurrentRuns: must not be negative", name)
+		if ns.Quotas != nil {
+			if ns.Quotas.MaxConcurrentRuns < 0 {
+				return fmt.Errorf("namespaces[%q].quotas.maxConcurrentRuns: must not be negative", name)
+			}
+			if ns.Quotas.MaxConcurrentTasks < 0 {
+				return fmt.Errorf("namespaces[%q].quotas.maxConcurrentTasks: must not be negative", name)
+			}
 		}
 		if ns.Secrets != nil {
 			for i, glob := range ns.Secrets.Allow {

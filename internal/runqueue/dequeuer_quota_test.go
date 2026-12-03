@@ -519,3 +519,64 @@ func gaugeSeries(vec *prometheus.GaugeVec) int {
 	}
 	return n
 }
+
+// TestDequeuerInterleavesNamespacesWithinOneTick proves that when multiple
+// namespaces each have multiple eligible queued runs on the same tick, the
+// dequeuer interleaves promotions one per namespace per pass rather than
+// draining one noisy namespace's entire backlog first.
+func TestDequeuerInterleavesNamespacesWithinOneTick(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	useDequeuerPolicy(t, `apiVersion: v1
+kind: AccessPolicy
+namespaces:
+  default: {}
+  quota-a:
+    quotas:
+      maxConcurrentRuns: 2
+  quota-c:
+    quotas:
+      maxConcurrentRuns: 2
+`)
+	a := quotaJob(t, db, "interleave-a", "quota-a", nil)
+	c := quotaJob(t, db, "interleave-c", "quota-c", nil)
+	for i := range 3 {
+		seedQueueRow(t, db, a.ID, ptr("quota-a"), true, time.Duration(30-i)*time.Second)
+		seedQueueRow(t, db, c.ID, ptr("quota-c"), true, time.Duration(10-i)*time.Second)
+	}
+	rec := &launchRecorder{db: db, finish: true}
+	d := newQuotaDequeuer(db, rec, false)
+
+	// Tick 1: quota-a and quota-c each have capacity for 2 runs -> interleaved.
+	require.NoError(t, d.DrainOnce(t.Context()))
+	require.Equal(t, []uuid.UUID{a.ID, c.ID, a.ID, c.ID}, rec.launched,
+		"promotions within a single tick must interleave across namespaces")
+
+	// Tick 2: starting namespace rotates past quota-a -> quota-c goes first.
+	rec.launched = nil
+	require.NoError(t, d.DrainOnce(t.Context()))
+	require.Equal(t, []uuid.UUID{c.ID, a.ID}, rec.launched,
+		"next tick must rotate to start with quota-c")
+}
+
+// TestDequeuerInterleavesUnlimitedNamespacesWithinOneTick verifies that even
+// without run quotas, two namespaces with job-level queue policies interleave
+// promotions rather than one noisy namespace launching its full backlog first.
+func TestDequeuerInterleavesUnlimitedNamespacesWithinOneTick(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	policy.SetProcessHolder(nil)
+	t.Cleanup(func() { policy.SetProcessHolder(nil) })
+
+	a := quotaJob(t, db, "unlim-a", "alpha", &jobdef.Concurrency{MaxRuns: 3, Strategy: jobdef.ConcurrencyStrategyQueue})
+	b := quotaJob(t, db, "unlim-b", "beta", &jobdef.Concurrency{MaxRuns: 3, Strategy: jobdef.ConcurrencyStrategyQueue})
+	for i := range 3 {
+		seedQueueRow(t, db, a.ID, ptr("alpha"), false, time.Duration(30-i)*time.Second)
+		seedQueueRow(t, db, b.ID, ptr("beta"), false, time.Duration(10-i)*time.Second)
+	}
+	rec := &launchRecorder{db: db, finish: false}
+	d := newQuotaDequeuer(db, rec, false)
+
+	require.NoError(t, d.DrainOnce(t.Context()))
+	require.Equal(t, []uuid.UUID{a.ID, b.ID, a.ID, b.ID, a.ID, b.ID}, rec.launched)
+}

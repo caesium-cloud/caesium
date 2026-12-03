@@ -187,7 +187,7 @@ func (l *localRun) acquireRateLimitFor(taskID, taskRef uuid.UUID, partition stri
 	if !ok {
 		return true, time.Time{}, nil
 	}
-	acquired, err := rateLimiter.Acquire(ctx, rule.Resource, rule.Units, rule.Limit, rule.Window)
+	acquired, err := rateLimiter.AcquireInNamespace(ctx, rule.Namespace, rule.Resource, rule.Units, rule.Limit, rule.Window)
 	if err != nil {
 		return false, time.Time{}, err
 	}

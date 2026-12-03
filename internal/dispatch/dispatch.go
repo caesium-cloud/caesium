@@ -83,6 +83,10 @@ const (
 	// ReasonNoIsolationPolicy refuses an isolation re-check on a node that
 	// serves no access policy file: it cannot vouch for any secret rule.
 	ReasonNoIsolationPolicy = "no_isolation_policy"
+	// ReasonNamespaceTaskQuota refuses a dispatch whose namespace is already at
+	// its quotas.maxConcurrentTasks cap; the owner leaves the task pending and
+	// retries once a task in that namespace finishes.
+	ReasonNamespaceTaskQuota = "namespace_task_quota"
 )
 
 // CapabilityIsolationV1 is the capability a worker advertises in GET
@@ -577,6 +581,13 @@ func (h *Handler) HandleDispatch(w http.ResponseWriter, r *http.Request) {
 				Message: fmt.Sprintf(
 					"task %s is expanded into fan-out instances; dispatch must name task_run_id",
 					req.TaskID),
+			})
+			return
+		}
+		if errors.Is(err, run.ErrNamespaceTaskQuota) {
+			writeJSON(w, http.StatusConflict, ErrorResponse{
+				Code:    ReasonNamespaceTaskQuota,
+				Message: err.Error(),
 			})
 			return
 		}
