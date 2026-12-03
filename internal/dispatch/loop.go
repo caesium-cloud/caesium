@@ -636,12 +636,13 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 	// across namespaces (cycling across runs within each namespace and
 	// honoring maxConcurrentTasks budgets), then send them through the bounded
 	// concurrent dispatch pool so a slow or unreachable peer never blocks
-	// healthy namespaces.
+	// healthy namespaces and rate-limit tokens are only spent after worker
+	// capability/placement checks pass.
 	planned := l.planRoundRobinDispatches(ctx, queues)
 	if len(planned) == 0 {
 		return
 	}
-	l.dispatchPlanned(ctx, planned, peers, true)
+	l.dispatchPlanned(ctx, planned, peers)
 }
 
 func (l *DispatchLoop) planRoundRobinDispatches(ctx context.Context, queues []*nsDispatchQueue) []plannedDispatch {
@@ -671,9 +672,6 @@ func (l *DispatchLoop) planRoundRobinDispatches(ctx context.Context, queues []*n
 				continue
 			}
 			progressed = true
-			if !l.acquireRateLimit(ctx, pickedBatch.runID, pickedCand.taskID, pickedCand.executionRef) {
-				continue
-			}
 			if q.hasQuota {
 				q.remaining--
 			}
@@ -905,7 +903,7 @@ func (l *DispatchLoop) dispatchPreparedBatch(ctx context.Context, batch *prepare
 	for i, c := range candidates {
 		planned[i] = plannedDispatch{batch: batch, candidate: c}
 	}
-	l.dispatchPlanned(ctx, planned, peers, false)
+	l.dispatchPlanned(ctx, planned, peers)
 }
 
 func (l *DispatchLoop) currentMembers(fallback []peer) []peer {
@@ -918,7 +916,7 @@ func (l *DispatchLoop) currentMembers(fallback []peer) []peer {
 	return members
 }
 
-func (l *DispatchLoop) dispatchPlanned(ctx context.Context, planned []plannedDispatch, peers []peer, rateLimitAcquired bool) {
+func (l *DispatchLoop) dispatchPlanned(ctx context.Context, planned []plannedDispatch, peers []peer) {
 	const maxConcurrent = 16
 	sem := make(chan struct{}, min(len(planned), maxConcurrent))
 	members := l.currentMembers(peers)
@@ -950,7 +948,7 @@ dispatchLoop:
 		go func(p peer, req DispatchRequest, item plannedDispatch) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if !rateLimitAcquired && !l.acquireRateLimit(ctx, item.batch.runID, req.TaskID, item.candidate.executionRef) {
+			if !l.acquireRateLimit(ctx, item.batch.runID, req.TaskID, item.candidate.executionRef) {
 				return
 			}
 			l.postOne(ctx, item.batch.runID, p, req, item.candidate.quarantine)

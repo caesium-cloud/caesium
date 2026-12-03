@@ -633,3 +633,124 @@ func TestDispatchLoopIsolatesRateLimitsByNamespace(t *testing.T) {
 	require.Equal(t, 1, countsByNS["alpha"], "alpha admits 1 task and rate-limits its 2nd")
 	require.Equal(t, 1, countsByNS["beta"], "beta has its own independent shared-api budget")
 }
+
+// TestDispatchLoopMultiNamespaceIncapableWorkerDoesNotSpendRateLimitTokens
+// verifies that in multi-namespace round-robin dispatch, rate-limit tokens are
+// only acquired AFTER buildDispatchRequest confirms a capable worker can run
+// the task. When an isolated task has no isolation_v1-capable worker, repeated
+// ticks must not spend its rate-limit budget, so once a capable worker becomes
+// available the full budget is still intact and the task dispatches immediately.
+func TestDispatchLoopMultiNamespaceIncapableWorkerDoesNotSpendRateLimitTokens(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	useDispatchPolicy(t, `apiVersion: v1
+kind: AccessPolicy
+namespaces:
+  default: {}
+  alpha:
+    secrets:
+      allow:
+        - env/ALPHA_*
+  beta: {}
+`)
+
+	store := run.NewStore(db)
+	leaseStore := run.NewLeaseStore(db)
+	now := time.Date(2026, 12, 3, 12, 0, 15, 0, time.UTC)
+	limiter := ratelimit.NewLimiter(db, ratelimit.WithClock(func() time.Time { return now }))
+
+	var mu sync.Mutex
+	capable := false
+	dispatchedByNS := map[string]int{}
+	nsByRun := map[uuid.UUID]string{}
+
+	var nodeID string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/internal/capabilities":
+			mu.Lock()
+			isCapable := capable
+			mu.Unlock()
+			caps := []string{}
+			if isCapable {
+				caps = []string{CapabilityIsolationV1}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(CapabilitiesResponse{
+				NodeID:          nodeID,
+				ProtocolVersion: InternalProtocolVersion,
+				Capabilities:    caps,
+			}))
+		case "/internal/dispatch":
+			var req DispatchRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			mu.Lock()
+			dispatchedByNS[nsByRun[req.RunID]]++
+			mu.Unlock()
+			require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", req.TaskRunID).
+				Updates(map[string]any{"status": string(run.TaskStatusRunning), "claimed_by": req.WorkerNode}).Error)
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var apiPort int
+	nodeID, apiPort = serverNodeID(t, srv)
+
+	// alpha is isolated and rate-limited to 1 unit/1m; beta is non-isolated.
+	runA, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "alpha", 1, "vendor-api", 1)
+	runB, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "beta", 1, "", 0)
+	nsByRun[runA] = "alpha"
+	nsByRun[runB] = "beta"
+
+	loop := NewDispatchLoop(DispatchLoopConfig{
+		NodeID:      nodeID,
+		APIPort:     apiPort,
+		Token:       loopToken,
+		LeaseStore:  leaseStore,
+		Store:       store,
+		RateLimitDB: db,
+		RateLimiter: limiter,
+		Peers:       &testPeerLister{peers: []string{nodeID}},
+	})
+
+	// Ticks 1 & 2 while worker lacks isolation_v1: beta runs, alpha waits and
+	// MUST NOT spend any rate-limit tokens.
+	loop.tick(t.Context())
+	// Re-seed another beta task so tick 2 also exercises the multi-namespace path.
+	runB2, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "beta", 1, "", 0)
+	nsByRun[runB2] = "beta"
+	loop.tick(t.Context())
+
+	mu.Lock()
+	require.Equal(t, 0, dispatchedByNS["alpha"], "incapable worker must not receive isolated alpha task")
+	require.Equal(t, 2, dispatchedByNS["beta"], "non-isolated beta tasks still dispatch")
+	mu.Unlock()
+
+	var tokenCount int64
+	require.NoError(t, db.Model(&models.NamespaceRateLimitToken{}).
+		Where("namespace = ? AND resource = ?", "alpha", "vendor-api").
+		Count(&tokenCount).Error)
+	require.Zero(t, tokenCount, "unschedulable isolated task must not spend rate-limit tokens")
+
+	// Once a capable worker becomes available, alpha's full rate-limit budget is
+	// still intact and the task dispatches immediately.
+	mu.Lock()
+	capable = true
+	mu.Unlock()
+	loop.forgetPeerCapability(nodeID)
+	runB3, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "beta", 1, "", 0)
+	nsByRun[runB3] = "beta"
+
+	loop.tick(t.Context())
+	mu.Lock()
+	require.Equal(t, 1, dispatchedByNS["alpha"], "alpha must dispatch using its unspent budget once a capable worker arrives")
+	require.Equal(t, 3, dispatchedByNS["beta"])
+	mu.Unlock()
+
+	var tok models.NamespaceRateLimitToken
+	require.NoError(t, db.First(&tok, "namespace = ? AND resource = ?", "alpha", "vendor-api").Error)
+	require.Equal(t, 1, tok.Consumed)
+}
