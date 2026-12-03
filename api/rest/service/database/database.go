@@ -140,7 +140,7 @@ func (s *Service) Query(req QueryRequest) (resp *QueryResponse, err error) {
 	ctx, cancel := context.WithTimeout(s.ctx, queryTimeout)
 	defer cancel()
 
-	sqlDB, err := s.db.DB()
+	sqlDB, err := db.ReadConnectionPool(s.db)
 	if err != nil {
 		return nil, withQueryStage(queryStageConnection, err)
 	}
