@@ -1478,10 +1478,11 @@ are namespace-local, so a step's PVCs are the mapped namespace's, and relative
   re-runs nothing after a restart, so a pod left by a crash runs on alone (see
   [When a server stops](distributed-execution.md#when-a-server-stops)).
   After a restart in distributed mode the task waits for its claim to lapse
-  first: a dispatched claim's first lease is what remains of
-  `CAESIUM_RUN_OWNER_DISPATCH_DEADLINE` (5m by default) when the worker accepts
-  it, and less than 30 s remaining (so a 30 s setting too) falls back to a 5m
-  claim. If you lower it, keep it above `CAESIUM_WORKER_LEASE_TTL / 4`, how
+  first: a dispatched claim's first lease is bounded by
+  `CAESIUM_WORKER_LEASE_TTL` (5m by default) and narrowed further only by a
+  tighter `CAESIUM_RUN_OWNER_DISPATCH_DEADLINE` with at least 30 s remaining on
+  arrival; shorter deadlines fall back to `CAESIUM_WORKER_LEASE_TTL`. If you
+  lower it, keep it above `CAESIUM_WORKER_LEASE_TTL / 4`, how
   often a worker renews, so a live attempt's claim is renewed before it lapses.
   Docker and Podman containers are left to their host.
 - **Distributed mode.** The run's owner resolves the mapping and carries it to

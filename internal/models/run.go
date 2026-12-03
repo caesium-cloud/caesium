@@ -277,6 +277,14 @@ type TaskRun struct {
 	// engine's shutdown window from an ordinary never-dispatched fan-out row.
 	// It is set only by RetryPartition and cleared by every terminal transition.
 	PartitionRetryPending bool `gorm:"not null;default:false" json:"-"`
+	// PartitionRetryAbandoned marks an operator-requested per-partition retry
+	// that AbandonPartitionRetries resolved as skipped because no replacement
+	// engine could dispatch it. Owner recovery uses this durable provenance
+	// marker to distinguish an abandoned retry (whose caller finalizes the run
+	// with its abandon failure reason) from an ordinary branch or trigger-rule
+	// skip on a fanned instance. Set only by AbandonPartitionRetries and cleared
+	// by retryResetColumns and ordinary skip writes.
+	PartitionRetryAbandoned bool `gorm:"not null;default:false" json:"-"`
 	// PartitionIndex is emission order (never topological order). Unfanned and
 	// the rewritten template row are 0. Unique with (job_run_id, task_id).
 	//

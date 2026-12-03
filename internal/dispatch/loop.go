@@ -137,6 +137,11 @@ type DispatchLoopConfig struct {
 	// Deadline is added to time.Now() to produce the DispatchRequest.Deadline
 	// (CAESIUM_RUN_OWNER_DISPATCH_DEADLINE).
 	Deadline time.Duration
+	// WorkerLeaseTTL is the worker claim lease TTL (CAESIUM_WORKER_LEASE_TTL).
+	// When set and shorter than Deadline, it bounds the in-memory lease expiry
+	// recorded on MarkDispatched so ReclaimExpiredClaims detects dead workers on
+	// the worker lease budget rather than waiting for the full dispatch deadline.
+	WorkerLeaseTTL time.Duration
 	// ProgressDeadline bounds how long a ready task may go on being refused for
 	// worker capacity before the loop surfaces it as a stall — a warn log plus
 	// caesium_dispatch_stalled_total (CAESIUM_RUN_OWNER_DISPATCH_PROGRESS_DEADLINE,
@@ -499,8 +504,8 @@ func (l *DispatchLoop) dispatchRun(ctx context.Context, runID uuid.UUID, generat
 // replay from checkpoint + terminal tail, re-queuing lost in-flight work).
 func (l *DispatchLoop) dispatchRunInMemory(ctx context.Context, runID uuid.UUID, generation int64, peers []peer) {
 	mgr := l.cfg.OwnerManager
-	if !mgr.Owns(runID) {
-		if _, err := mgr.Recover(runID, generation); err != nil {
+	if !mgr.OwnsGeneration(runID, generation) {
+		if _, err := mgr.RecoverForOwner(runID, l.cfg.NodeID, generation); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -1063,7 +1068,7 @@ func (l *DispatchLoop) postOne(ctx context.Context, runID uuid.UUID, p peer, req
 	// In-memory mode: record the dispatch in the owner's RunState so the task
 	// leaves the ready queue and becomes running (re-dispatched on lease expiry).
 	if l.cfg.OwnerManager != nil {
-		leaseMs := time.Now().Add(l.cfg.Deadline).UnixMilli()
+		leaseMs := time.Now().Add(l.claimLeaseTTL()).UnixMilli()
 		// RunState is keyed by instance identity for a fanned task; marking the
 		// catalog task would leave the instance on the ready queue and
 		// re-dispatch it every tick.
@@ -1075,6 +1080,14 @@ func (l *DispatchLoop) postOne(ctx context.Context, runID uuid.UUID, p peer, req
 		"task_run_id", req.TaskRunID,
 		"peer", p.nodeID,
 	)
+}
+
+func (l *DispatchLoop) claimLeaseTTL() time.Duration {
+	ttl := l.cfg.Deadline
+	if l.cfg.WorkerLeaseTTL > 0 && l.cfg.WorkerLeaseTTL < ttl {
+		return l.cfg.WorkerLeaseTTL
+	}
+	return ttl
 }
 
 // benchPeer marks a peer unreachable for peerBenchCooldown.  Self is never
