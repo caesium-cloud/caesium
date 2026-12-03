@@ -62,6 +62,43 @@ func (s *IntegrationTestSuite) TestCheckImagesCLIGatesLocalDockerAvailability() 
 		s.NotContains(stderr, "one or more checks failed", "a successful image check must not report a command failure")
 	})
 
+	s.Run("CAESIUM_SOCK and HOME Docker Desktop socket resolve when DOCKER_HOST is unset", func() {
+		liveSock := strings.TrimPrefix(os.Getenv("DOCKER_HOST"), "unix://")
+		if liveSock == "" {
+			liveSock = "/var/run/docker.sock"
+		}
+		path := s.writeImageCheckManifest("sock-lookup", present, "")
+
+		// CAESIUM_SOCK pointing at the live daemon succeeds without DOCKER_HOST.
+		stdout, stderr, err := s.runCLIWithEnv(
+			[]string{"DOCKER_HOST=", "CAESIUM_SOCK=" + liveSock},
+			"test", "--path", path, "--check-images",
+		)
+		s.Require().NoError(err, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+		s.Contains(stdout, "PASS  "+present+"  (available in local Docker daemon)")
+
+		// CAESIUM_SOCK pointing at a missing path fails against that path (does not silently ignore CAESIUM_SOCK).
+		missingSock := filepath.Join(s.T().TempDir(), "missing-caesium.sock")
+		stdout, stderr, err = s.runCLIWithEnv(
+			[]string{"DOCKER_HOST=", "CAESIUM_SOCK=" + missingSock},
+			"test", "--path", path, "--check-images",
+		)
+		s.Require().Error(err, "missing CAESIUM_SOCK must fail")
+		s.Contains(stdout, "FAIL  "+present+"  (local Docker daemon error:")
+		s.Contains(stderr, "one or more checks failed")
+
+		// $HOME/.docker/run/docker.sock is discovered when DOCKER_HOST and CAESIUM_SOCK are unset.
+		fakeHome := s.T().TempDir()
+		s.Require().NoError(os.MkdirAll(filepath.Join(fakeHome, ".docker", "run"), 0o755))
+		s.Require().NoError(os.Symlink(liveSock, filepath.Join(fakeHome, ".docker", "run", "docker.sock")))
+		stdout, stderr, err = s.runCLIWithEnv(
+			[]string{"DOCKER_HOST=", "CAESIUM_SOCK=", "HOME=" + fakeHome},
+			"test", "--path", path, "--check-images",
+		)
+		s.Require().NoError(err, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+		s.Contains(stdout, "PASS  "+present+"  (available in local Docker daemon)")
+	})
+
 	s.Run("missing local image", func() {
 		missing := "caesium-dx-nonexistent-image:" + uuid.NewString()
 		path := s.writeImageCheckManifest("missing", missing, "")

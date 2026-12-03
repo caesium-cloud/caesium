@@ -2892,10 +2892,11 @@ allowlist entry explaining why that lane is exempt.
      before anything is pushed (fails loudly if it doesn't — every `v*` tag
      must bump `appVersion` to the tag, and `version` per semver, in the
      merge PR);
-   - verifies the two `.smoke-ok` markers (one per architecture — the CLI
-     binary ran natively on its own runner, `ubuntu-26.04` for amd64,
-     `ubuntu-26.04-arm` for arm64) and their `sha256sum`s before attaching
-     any release asset;
+   - verifies all four `.smoke-ok` markers (one per platform/architecture —
+     each CLI binary ran natively on its own runner: `ubuntu-26.04` for
+     `linux/amd64`, `ubuntu-26.04-arm` for `linux/arm64`, `macos-15-intel` for
+     `darwin/amd64`, `macos-15` for `darwin/arm64`) and their `sha256sum`s
+     before attaching any release asset;
    - writes `SHA256SUMS` over the release binaries;
    - pushes the multi-arch `caesiumcloud/caesium:<tag>` manifest (amd64 +
      arm64) plus multi-arch manifests for the four reagent images
@@ -2905,7 +2906,7 @@ allowlist entry explaining why that lane is exempt.
      same tag is safe.
 5. After `publish` succeeds, verify:
    - the release page lists `caesium-linux-amd64`, `caesium-linux-arm64`,
-     `SHA256SUMS`;
+     `caesium-darwin-amd64`, `caesium-darwin-arm64`, and `SHA256SUMS`;
    - `docker manifest inspect caesiumcloud/caesium:<tag>` lists both
      `linux/amd64` and `linux/arm64`;
    - `just tag=<tag> cli` yields a runnable `./.tmp/caesium-cli/caesium --help`

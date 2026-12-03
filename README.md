@@ -116,7 +116,7 @@ The walkthrough in [docs/getting-started.md](docs/getting-started.md) ends with 
 
 ## Quick start
 
-**1. Install the CLI.** Linux gets a static binary; everything else runs the CLI inside the release image.
+**1. Install the CLI.** Linux ships a static binary and macOS ships a native binary (`arm64` / `amd64`); anywhere else with Docker you can run the CLI inside the release image.
 
 ```bash
 # Linux (amd64 or arm64)
@@ -124,10 +124,16 @@ curl -LO https://github.com/caesium-cloud/caesium/releases/download/v0.1.0/caesi
 curl -LO https://github.com/caesium-cloud/caesium/releases/download/v0.1.0/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 chmod +x caesium-linux-amd64 && sudo mv caesium-linux-amd64 /usr/local/bin/caesium
+
+# macOS (arm64 Apple Silicon or amd64 Intel, on releases with darwin assets; or build locally with `just build-darwin-cli`)
+curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/caesium-darwin-arm64
+curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/SHA256SUMS
+shasum -a 256 --ignore-missing -c SHA256SUMS
+chmod +x caesium-darwin-arm64 && sudo mv caesium-darwin-arm64 /usr/local/bin/caesium
 ```
 
 ```bash
-# macOS, or anywhere with Docker: a wrapper that runs the CLI in caesiumcloud/caesium:v0.1.0
+# Or from a clone: downloads the native binary when published, or falls back to a Docker wrapper
 git clone https://github.com/caesium-cloud/caesium.git && cd caesium
 just tag=v0.1.0 cli        # writes ./.tmp/caesium-cli/caesium
 ```
@@ -152,7 +158,7 @@ caesium dev --once --path minimal.job.yaml
 caesium job apply --path minimal.job.yaml --server http://localhost:8080
 ```
 
-On macOS the CLI runs inside a container, so call the generated wrapper and address the server through Docker Desktop's host alias:
+If you are using the container-wrapped CLI on macOS (e.g. against an older release without native darwin assets), call the generated wrapper and address the server through Docker Desktop's host alias:
 
 ```bash
 ./.tmp/caesium-cli/caesium dev --once --path docs/examples/minimal.job.yaml

@@ -519,6 +519,84 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # Native macOS CLI binaries (#418). Canonical's embedded libdqlite is
+  # Linux-only, so darwin builds compile via a separate native macOS toolchain
+  # path (Apple Clang + mattn/go-sqlite3, no embedded dqlite) and smoke-test
+  # natively on Apple Silicon (macos-15) and Intel (macos-15-intel).
+  cli-darwin-arm64:
+    permissions:
+      contents: read
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build console UI bundle
+        working-directory: ui
+        run: npm ci --prefer-offline && npm run build:ci
+      - name: Build native darwin CLI (arm64)
+        run: bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-arm64 arm64
+      - name: Bare-host smoke test (darwin/arm64, native)
+        run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-arm64 arm64
+      - name: Run darwin platform unit tests (arm64)
+        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+      - name: Publish native darwin arm64 CLI
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-cli-darwin-arm64
+          path: |
+            /tmp/caesium-darwin-arm64
+            /tmp/caesium-darwin-arm64.smoke-ok
+          retention-days: 1
+          compression-level: 0
+
+  cli-darwin-amd64:
+    permissions:
+      contents: read
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build console UI bundle
+        working-directory: ui
+        run: npm ci --prefer-offline && npm run build:ci
+      - name: Build native darwin CLI (amd64)
+        run: bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-amd64 amd64
+      - name: Bare-host smoke test (darwin/amd64, native)
+        run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-amd64 amd64
+      - name: Run darwin platform unit tests (amd64)
+        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+      - name: Publish native darwin amd64 CLI
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-cli-darwin-amd64
+          path: |
+            /tmp/caesium-darwin-amd64
+            /tmp/caesium-darwin-amd64.smoke-ok
+          retention-days: 1
+          compression-level: 0
+
   # Parallel with `images`: lint/unit-test only need the reagent toolchain,
   # and the infra lane needs the four role images. Keeping this off the
   # product bake means Docker integration can start as soon as `images`
@@ -2695,6 +2773,8 @@ jobs:
       - images
       - robustness-image
       - images-arm64
+      - cli-darwin-arm64
+      - cli-darwin-amd64
       - reagents
       - lint
       - unit-test
@@ -2806,6 +2886,8 @@ jobs:
             images \
             robustness-image \
             images-arm64 \
+            cli-darwin-arm64 \
+            cli-darwin-amd64 \
             reagents \
             lint \
             unit-test \
@@ -2835,7 +2917,7 @@ jobs:
   # Performance and soak are advisory and never required to publish.
   release-qualification:
     if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish-dry-run)
-    needs: [changes, ci-ok, images, images-arm64, qualification]
+    needs: [changes, ci-ok, images, images-arm64, cli-darwin-arm64, cli-darwin-amd64, qualification]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -2903,6 +2985,8 @@ jobs:
       - ui-e2e-keycloak
       - images
       - images-arm64
+      - cli-darwin-arm64
+      - cli-darwin-amd64
       - reagents
       - reagents-arm64
       - integration
@@ -2951,16 +3035,23 @@ jobs:
         with:
           name: release-cli-arm64
           path: /tmp/cli
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-cli-darwin-amd64
+          path: /tmp/cli
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-cli-darwin-arm64
+          path: /tmp/cli
       - name: Verify CLI smoke markers and checksums
         run: |
           set -euo pipefail
           cd /tmp/cli
-          for arch in amd64 arm64; do
-            bin="caesium-linux-${arch}"
+          for bin in caesium-linux-amd64 caesium-linux-arm64 caesium-darwin-amd64 caesium-darwin-arm64; do
             marker="${bin}.smoke-ok"
             test -f "$bin" || { echo "missing $bin"; exit 1; }
             test -f "$marker" || {
-              echo "missing $marker - the $arch build job did not smoke-test its binary"
+              echo "missing $marker - the build job for $bin did not smoke-test its binary"
               exit 1
             }
             expected="$(sed -n 's/^sha256=//p' "$marker")"
@@ -2972,7 +3063,7 @@ jobs:
             echo "verified $bin ($actual)"
             cat "$marker"
           done
-          sha256sum caesium-linux-amd64 caesium-linux-arm64 > SHA256SUMS
+          sha256sum caesium-linux-amd64 caesium-linux-arm64 caesium-darwin-amd64 caesium-darwin-arm64 > SHA256SUMS
           cat SHA256SUMS
       # Everything below the verification steps writes outside this run; a
       # publish dry run skips all of it.
@@ -3023,12 +3114,12 @@ jobs:
           cat > /tmp/release-notes.md <<EOF
           ## Install
 
-          ### CLI binary (Linux only)
+          ### CLI binary (Linux & macOS)
 
-          \`caesium-linux-amd64\` and \`caesium-linux-arm64\` are **statically
-          linked** executables: they need no shared libraries and run on any
-          Linux host of the matching architecture. Verify against
-          \`SHA256SUMS\`, then:
+          **Linux** — \`caesium-linux-amd64\` and \`caesium-linux-arm64\` are
+          **statically linked** executables (including the embedded dqlite
+          server): they need no shared libraries and run on any Linux host of
+          the matching architecture. Verify against \`SHA256SUMS\`, then:
 
           \`\`\`sh
           curl -fsSLo caesium https://github.com/${GITHUB_REPOSITORY}/releases/download/${IMAGE_TAG}/caesium-linux-\$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
@@ -3036,16 +3127,26 @@ jobs:
           caesium --help
           \`\`\`
 
-          There is **no macOS or Windows binary**: the toolchain builds
-          \`GOOS=linux\` against a CGO dqlite. On macOS run the CLI through the
-          container image instead — \`just tag=${IMAGE_TAG} cli\` writes a
-          wrapper to \`./.tmp/caesium-cli/caesium\`.
+          **macOS** — \`caesium-darwin-arm64\` (Apple Silicon) and
+          \`caesium-darwin-amd64\` (Intel) are native macOS executables linked
+          only against Apple system libraries. All client and local-dev commands
+          (\`job\`, \`dev\`, \`test\`, \`reproduce\`, \`why\`, \`blame\`,
+          \`receipt\`, \`login\`, etc.) run natively; embedded-dqlite
+          \`caesium start\` is Linux-only and runs via the container image below.
 
-          Each binary was smoke-tested **natively on its own architecture's
-          runner** (\`ubuntu-26.04\` / \`ubuntu-26.04-arm\`, no emulation) inside
-          a plain \`ubuntu:24.04\` container carrying none of the caesium
-          runtime libraries: \`caesium --help\` and \`caesium job lint\` both
-          succeed there.
+          \`\`\`sh
+          curl -fsSLo caesium https://github.com/${GITHUB_REPOSITORY}/releases/download/${IMAGE_TAG}/caesium-darwin-\$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+          chmod +x caesium && sudo mv caesium /usr/local/bin/caesium
+          caesium --help
+          \`\`\`
+
+          There is **no Windows binary** yet; anywhere Docker is available,
+          \`just tag=${IMAGE_TAG} cli\` also provides a container-wrapped CLI.
+
+          Each binary was smoke-tested **natively on its own platform and
+          architecture's runner** (\`ubuntu-26.04\` / \`ubuntu-26.04-arm\` in a
+          plain \`ubuntu:24.04\` container, and \`macos-15\` / \`macos-15-intel\`
+          on bare macOS, no emulation).
 
           ### Container image
 
@@ -3064,7 +3165,7 @@ jobs:
           un-overridden \`helm install caesium ./helm/caesium\` deploys this
           release.
           EOF
-          assets=(/tmp/cli/caesium-linux-amd64 /tmp/cli/caesium-linux-arm64 /tmp/cli/SHA256SUMS)
+          assets=(/tmp/cli/caesium-linux-amd64 /tmp/cli/caesium-linux-arm64 /tmp/cli/caesium-darwin-amd64 /tmp/cli/caesium-darwin-arm64 /tmp/cli/SHA256SUMS)
           if gh release view "${IMAGE_TAG}" >/dev/null 2>&1; then
             echo "release ${IMAGE_TAG} already exists; re-uploading assets with --clobber"
             gh release upload "${IMAGE_TAG}" --clobber "${assets[@]}"
