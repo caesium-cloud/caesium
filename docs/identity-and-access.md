@@ -1433,10 +1433,13 @@ namespaces the policy declares with a quota.
   `high > normal > low` priority ordering. The run-owner push dispatch loop
   similarly interleaves tasks round-robin across namespaces within each tick
   and rotates the starting namespace across ticks.
-- **Per-namespace rate-limit budgets**: `rate_limit_tokens` is keyed by
-  `(namespace, resource, window_key)`, so jobs in different namespaces that
-  declare the same rate-limit resource name consume independent budgets and
-  cannot starve one another.
+- **Per-namespace rate-limit budgets**: the `default` namespace keeps its
+  buckets in `rate_limit_tokens` keyed by `(resource, window_key)` (preserving
+  mixed-version rolling-upgrade compatibility with older nodes), while
+  non-default namespaces store their buckets in `namespace_rate_limit_tokens`
+  keyed by `(namespace, resource, window_key)`. Jobs in different namespaces
+  that declare the same rate-limit resource name consume independent budgets
+  and cannot starve one another.
 
 ### Kubernetes target
 

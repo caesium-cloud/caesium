@@ -88,18 +88,33 @@ func (l *Limiter) AcquireInNamespace(ctx context.Context, namespace, resource st
 
 	var acquired bool
 	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// A resource's limit should be consistent across jobs within a
-		// namespace. Within a window, every guard uses the caller's limit, and
-		// successful conflict updates persist that most-recent caller's limit.
-		result := tx.Exec(`
-	INSERT INTO rate_limit_tokens (namespace, resource, window_key, consumed, limit_val, expires_at)
+		// Default-namespace buckets stay in rate_limit_tokens with its original
+		// (resource, window_key) primary key so older nodes running the legacy
+		// ON CONFLICT(resource, window_key) upsert continue working and share
+		// the default budget during rolling upgrades. Non-default namespaces
+		// use namespace_rate_limit_tokens keyed by (namespace, resource, window_key).
+		var result *gorm.DB
+		if namespace == models.DefaultNamespace {
+			result = tx.Exec(`
+	INSERT INTO rate_limit_tokens (resource, window_key, consumed, limit_val, expires_at)
+	VALUES (?, ?, ?, ?, ?)
+	ON CONFLICT(resource, window_key) DO UPDATE SET
+		consumed = consumed + ?,
+		limit_val = ?
+	WHERE consumed + ? <= ?`,
+				resource, windowKey, units, limit, expiresAt, units, limit, units, limit,
+			)
+		} else {
+			result = tx.Exec(`
+	INSERT INTO namespace_rate_limit_tokens (namespace, resource, window_key, consumed, limit_val, expires_at)
 	VALUES (?, ?, ?, ?, ?, ?)
 	ON CONFLICT(namespace, resource, window_key) DO UPDATE SET
 		consumed = consumed + ?,
 		limit_val = ?
 	WHERE consumed + ? <= ?`,
-			namespace, resource, windowKey, units, limit, expiresAt, units, limit, units, limit,
-		)
+				namespace, resource, windowKey, units, limit, expiresAt, units, limit, units, limit,
+			)
+		}
 		if result.Error != nil {
 			return result.Error
 		}

@@ -124,8 +124,9 @@ func seedOwnedRunWithPendingTasks(t *testing.T, db *gorm.DB, leaseStore *run.Lea
 }
 
 // TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks verifies that
-// push-dispatch interleaves tasks across namespaces within a single tick and
-// rotates the starting namespace across consecutive ticks.
+// push-dispatch plans tasks in strict round-robin order across namespaces
+// within a single tick, rotates the starting namespace across ticks, and
+// dispatches every planned task across namespaces.
 func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 	db := testutil.OpenTestDB(t)
 	t.Cleanup(func() { testutil.CloseDB(db) })
@@ -136,14 +137,14 @@ func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 	leaseStore := run.NewLeaseStore(db)
 
 	var mu sync.Mutex
-	var received []string
+	countsByNS := map[string]int{}
 	nsByRun := map[uuid.UUID]string{}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req DispatchRequest
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		mu.Lock()
-		received = append(received, nsByRun[req.RunID])
+		countsByNS[nsByRun[req.RunID]]++
 		mu.Unlock()
 		// Mark dispatched row running so the next tick does not re-dispatch it.
 		require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", req.TaskRunID).
@@ -167,15 +168,32 @@ func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 		Peers:      &testPeerLister{peers: []string{nodeID}},
 	})
 
-	// Tick 1: alpha and beta interleave strictly within one tick.
+	// Verify exact round-robin selection order across namespaces.
+	batchA := loop.prepareRunBatch(t.Context(), runA, 1, "alpha", []peer{{nodeID: nodeID, baseURL: srv.URL}})
+	batchB := loop.prepareRunBatch(t.Context(), runB, 1, "beta", []peer{{nodeID: nodeID, baseURL: srv.URL}})
+	require.NotNil(t, batchA)
+	require.NotNil(t, batchB)
+	planned := loop.planRoundRobinDispatches(t.Context(), []*nsDispatchQueue{
+		{namespace: "alpha", remaining: -1, batches: []*preparedRunBatch{batchA}, candIdx: []int{0}},
+		{namespace: "beta", remaining: -1, batches: []*preparedRunBatch{batchB}, candIdx: []int{0}},
+	})
+	var plannedOrder []string
+	for _, item := range planned {
+		plannedOrder = append(plannedOrder, item.batch.namespace)
+	}
+	require.Equal(t, []string{"alpha", "beta", "alpha", "beta", "alpha", "beta"}, plannedOrder)
+
+	// Tick 1: serves alpha first (sets fairNsCursor="alpha") and dispatches all 6 tasks.
 	loop.tick(t.Context())
 	mu.Lock()
-	tick1 := append([]string(nil), received...)
-	received = nil
+	require.Equal(t, 3, countsByNS["alpha"])
+	require.Equal(t, 3, countsByNS["beta"])
 	mu.Unlock()
-	require.Equal(t, []string{"alpha", "beta", "alpha", "beta", "alpha", "beta"}, tick1)
+	loop.fairMu.Lock()
+	require.Equal(t, "alpha", loop.fairNsCursor)
+	loop.fairMu.Unlock()
 
-	// Seed one new ready task in each namespace; tick 2 rotates to start with beta.
+	// Tick 2: rotates past "alpha" so "beta" goes first.
 	runA2, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "alpha", 1, "", 0)
 	runB2, _ := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "beta", 1, "", 0)
 	nsByRun[runA2] = "alpha"
@@ -183,9 +201,239 @@ func TestDispatchLoopRoundRobinsAcrossNamespacesAndRotatesTicks(t *testing.T) {
 
 	loop.tick(t.Context())
 	mu.Lock()
-	tick2 := append([]string(nil), received...)
+	require.Equal(t, 4, countsByNS["alpha"])
+	require.Equal(t, 4, countsByNS["beta"])
 	mu.Unlock()
-	require.Equal(t, []string{"beta", "alpha"}, tick2)
+	loop.fairMu.Lock()
+	require.Equal(t, "beta", loop.fairNsCursor)
+	loop.fairMu.Unlock()
+}
+
+// TestDispatchLoopReclaimsExpiredClaimsBeforeApplyingTaskQuota verifies that a
+// crashed worker holding an expired running claim in a maxConcurrentTasks=1
+// namespace is reclaimed BEFORE computing namespace budgets, so the namespace
+// recovers automatically instead of staying permanently blocked at budget=0.
+func TestDispatchLoopReclaimsExpiredClaimsBeforeApplyingTaskQuota(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	useDispatchPolicy(t, `apiVersion: v1
+kind: AccessPolicy
+namespaces:
+  default: {}
+  alpha:
+    quotas:
+      maxConcurrentTasks: 1
+`)
+
+	store := run.NewStore(db)
+	leaseStore := run.NewLeaseStore(db)
+
+	var mu sync.Mutex
+	var dispatched []uuid.UUID
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req DispatchRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		mu.Lock()
+		dispatched = append(dispatched, req.TaskRunID)
+		mu.Unlock()
+		require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", req.TaskRunID).
+			Updates(map[string]any{"status": string(run.TaskStatusRunning), "claimed_by": req.WorkerNode}).Error)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	nodeID, apiPort := serverNodeID(t, srv)
+	runA, tasksA := seedOwnedRunWithPendingTasks(t, db, leaseStore, nodeID, "alpha", 2, "", 0)
+
+	// Simulate a dead worker holding alpha's only task-quota slot with an
+	// expired claim lease.
+	expired := time.Now().UTC().Add(-2 * time.Minute)
+	require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", tasksA[0]).Updates(map[string]any{
+		"status":           string(run.TaskStatusRunning),
+		"claimed_by":       "dead-worker",
+		"claim_expires_at": expired,
+		"owner_generation": 1,
+	}).Error)
+
+	loop := NewDispatchLoop(DispatchLoopConfig{
+		NodeID:     nodeID,
+		APIPort:    apiPort,
+		Token:      loopToken,
+		LeaseStore: leaseStore,
+		Store:      store,
+		Peers:      &testPeerLister{peers: []string{nodeID}},
+	})
+
+	// On the very next tick, the expired claim must be reclaimed before
+	// budgets["alpha"] is computed, freeing the slot and dispatching 1 task.
+	loop.tick(t.Context())
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, dispatched, 1, "expired claim must be reclaimed before namespace budget check so alpha makes progress")
+	require.Equal(t, tasksA[0], dispatched[0], "oldest ready task (reclaimed) dispatches first")
+
+	// Confirm the second task remained pending due to maxConcurrentTasks=1.
+	var second models.TaskRun
+	require.NoError(t, db.First(&second, "id = ?", tasksA[1]).Error)
+	require.Equal(t, string(run.TaskStatusPending), second.Status)
+	_ = runA
+}
+
+// TestDispatchLoopMultiNamespaceSlowPeerDoesNotBlockHealthyNamespace verifies
+// that multi-namespace round-robin dispatch runs through the bounded
+// concurrent pool: a blocked/slow peer handling one request does not serialize
+// or stall tasks routed to a healthy peer, and a dead peer benched mid-tick is
+// skipped by subsequent tasks in the same tick.
+func TestDispatchLoopMultiNamespaceSlowPeerDoesNotBlockHealthyNamespace(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	policy.SetProcessHolder(nil)
+	t.Cleanup(func() { policy.SetProcessHolder(nil) })
+
+	store := run.NewStore(db)
+	leaseStore := run.NewLeaseStore(db)
+
+	releaseSlow := make(chan struct{})
+	slowStarted := make(chan struct{}, 4)
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slowStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-releaseSlow:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer slowSrv.Close()
+
+	fastGot := make(chan uuid.UUID, 16)
+	fastSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req DispatchRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		fastGot <- req.TaskRunID
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer fastSrv.Close()
+
+	slowID, _ := serverNodeID(t, slowSrv)
+	fastID, _ := serverNodeID(t, fastSrv)
+
+	// Seed 2 namespaces so multi-namespace round-robin path is exercised.
+	seedOwnedRunWithPendingTasks(t, db, leaseStore, fastID, "alpha", 2, "", 0)
+	seedOwnedRunWithPendingTasks(t, db, leaseStore, fastID, "beta", 2, "", 0)
+
+	loop := NewDispatchLoop(DispatchLoopConfig{
+		NodeID:     fastID,
+		Token:      loopToken,
+		LeaseStore: leaseStore,
+		Store:      store,
+		Peers:      &testPeerLister{peers: []string{slowID, fastID}},
+		PeerBaseURL: func(nodeAddr string) string {
+			if nodeAddr == slowID {
+				return slowSrv.URL
+			}
+			return fastSrv.URL
+		},
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		loop.tick(t.Context())
+	}()
+
+	// Wait until slowSrv is actively blocked, then confirm fastSrv STILL
+	// completes its dispatches while slowSrv remains blocked.
+	select {
+	case <-slowStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected slow peer to receive a dispatch")
+	}
+
+	receivedFast := 0
+	deadline := time.After(2 * time.Second)
+	for receivedFast < 2 {
+		select {
+		case <-fastGot:
+			receivedFast++
+		case <-deadline:
+			close(releaseSlow)
+			t.Fatalf("healthy peer received only %d tasks while slow peer was blocked; multi-namespace dispatch must be concurrent", receivedFast)
+		}
+	}
+
+	close(releaseSlow)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tick did not finish after releasing slow peer")
+	}
+}
+
+// TestDispatchLoopMultiNamespaceSkipsBenchedPeerMidTick verifies that when a
+// peer fails with a network error mid-tick during a multi-namespace batch
+// exceeding maxConcurrent (16), dispatchPlanned refreshes healthyPeers per
+// slot so subsequent dispatches in the same tick skip the newly benched peer.
+func TestDispatchLoopMultiNamespaceSkipsBenchedPeerMidTick(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	policy.SetProcessHolder(nil)
+	t.Cleanup(func() { policy.SetProcessHolder(nil) })
+
+	store := run.NewStore(db)
+	leaseStore := run.NewLeaseStore(db)
+
+	// Dead peer: start a test server and immediately close it so connections
+	// fail fast with ECONNREFUSED and bench the peer mid-tick.
+	deadSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	deadID, _ := serverNodeID(t, deadSrv)
+	deadURL := deadSrv.URL
+	deadSrv.Close()
+
+	var fastHits sync.Mutex
+	fastCount := 0
+	fastSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fastHits.Lock()
+		fastCount++
+		fastHits.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer fastSrv.Close()
+	fastID, _ := serverNodeID(t, fastSrv)
+
+	// 24 total tasks across 2 namespaces (> maxConcurrent=16).
+	seedOwnedRunWithPendingTasks(t, db, leaseStore, fastID, "alpha", 12, "", 0)
+	seedOwnedRunWithPendingTasks(t, db, leaseStore, fastID, "beta", 12, "", 0)
+
+	loop := NewDispatchLoop(DispatchLoopConfig{
+		NodeID:     fastID,
+		Token:      loopToken,
+		LeaseStore: leaseStore,
+		Store:      store,
+		Peers:      &testPeerLister{peers: []string{deadID, fastID}},
+		PeerBaseURL: func(nodeAddr string) string {
+			if nodeAddr == deadID {
+				return deadURL
+			}
+			return fastSrv.URL
+		},
+	})
+
+	loop.tick(t.Context())
+	loop.benchMu.Lock()
+	_, deadBenched := loop.benchedPeers[deadID]
+	loop.benchMu.Unlock()
+	require.True(t, deadBenched, "dead peer must be benched mid-tick")
+
+	fastHits.Lock()
+	got := fastCount
+	fastHits.Unlock()
+	// Without mid-tick healthyPeers refresh, round-robin over 2 peers would
+	// send 12/24 to deadID and only 12 to fastID. With refresh, once deadID
+	// benches after the first wave, remaining tasks route straight to fastID.
+	require.Greater(t, got, 12, "healthy peer must receive tasks redirected away from the mid-tick benched peer")
 }
 
 // TestDispatchLoopEnforcesNamespaceMaxConcurrentTasksQuota verifies that
@@ -241,13 +489,14 @@ namespaces:
 	// Tick 1: alpha dispatches only 1 task (cap=1); beta dispatches both tasks.
 	loop.tick(t.Context())
 	mu.Lock()
-	var tick1NS []string
+	tick1Counts := map[string]int{}
 	for _, r := range received {
-		tick1NS = append(tick1NS, nsByRun[r.RunID])
+		tick1Counts[nsByRun[r.RunID]]++
 	}
 	received = nil
 	mu.Unlock()
-	require.Equal(t, []string{"alpha", "beta", "beta"}, tick1NS)
+	require.Equal(t, 1, tick1Counts["alpha"], "alpha is capped at maxConcurrentTasks=1")
+	require.Equal(t, 2, tick1Counts["beta"], "beta is uncapped and dispatches both tasks")
 
 	// Tick 2: alpha is still at cap -> zero HTTP posts.
 	loop.tick(t.Context())

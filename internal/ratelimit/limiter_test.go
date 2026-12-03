@@ -216,9 +216,61 @@ func TestLimiterIsolatesBudgetsAcrossNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 
-	var count int64
-	require.NoError(t, db.Model(&models.RateLimitToken{}).Where("resource = ?", "vendor-api").Count(&count).Error)
-	require.Equal(t, int64(3), count, "marketing, finance, and default hold separate buckets")
+	var defaultCount, namespacedCount int64
+	require.NoError(t, db.Model(&models.RateLimitToken{}).Where("resource = ?", "vendor-api").Count(&defaultCount).Error)
+	require.NoError(t, db.Model(&models.NamespaceRateLimitToken{}).Where("resource = ?", "vendor-api").Count(&namespacedCount).Error)
+	require.Equal(t, int64(1), defaultCount, "default namespace uses rate_limit_tokens")
+	require.Equal(t, int64(2), namespacedCount, "marketing and finance hold separate namespace_rate_limit_tokens buckets")
+}
+
+// TestLimiterRollingUpgradeCompatibilityWithLegacyWriter verifies that an old
+// cluster member executing the pre-fairness ON CONFLICT(resource, window_key)
+// upsert against an upgraded catalog continues making progress and shares the
+// exact same default-namespace budget with upgraded nodes, while non-default
+// namespaces remain isolated in namespace_rate_limit_tokens.
+func TestLimiterRollingUpgradeCompatibilityWithLegacyWriter(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+
+	now := time.Date(2026, 12, 2, 12, 0, 15, 0, time.UTC)
+	windowStart := now.Truncate(time.Minute)
+	windowKey := windowStart.Format(time.RFC3339Nano)
+	expiresAt := windowStart.Add(time.Minute)
+
+	legacyAcquire := func(resource string, units, limit int) (bool, error) {
+		res := db.Exec(`
+	INSERT INTO rate_limit_tokens (resource, window_key, consumed, limit_val, expires_at)
+	VALUES (?, ?, ?, ?, ?)
+	ON CONFLICT(resource, window_key) DO UPDATE SET
+		consumed = consumed + ?,
+		limit_val = ?
+	WHERE consumed + ? <= ?`,
+			resource, windowKey, units, limit, expiresAt, units, limit, units, limit,
+		)
+		return res.RowsAffected == 1, res.Error
+	}
+
+	limiter := NewLimiter(db, WithClock(func() time.Time { return now }))
+
+	// Old node acquires 1 of 2 units in default.
+	ok, err := legacyAcquire("vendor-api", 1, 2)
+	require.NoError(t, err)
+	require.True(t, ok, "old writer must succeed against upgraded catalog")
+
+	// Upgraded node acquires the 2nd of 2 units in default (shared budget).
+	ok, err = limiter.AcquireInNamespace(context.Background(), models.DefaultNamespace, "vendor-api", 1, 2, time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok, "new writer shares default budget with old writer")
+
+	// Old node's 3rd acquire is rejected because the shared default budget is full.
+	ok, err = legacyAcquire("vendor-api", 1, 2)
+	require.NoError(t, err)
+	require.False(t, ok, "old writer observes consumption written by new writer")
+
+	// Upgraded node in a non-default namespace still gets its own full budget.
+	ok, err = limiter.AcquireInNamespace(context.Background(), "marketing", "vendor-api", 2, 2, time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok, "non-default namespace must remain isolated from default")
 }
 
 func TestLimiterConcurrentMultiNamespaceContention(t *testing.T) {

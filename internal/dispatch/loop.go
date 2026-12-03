@@ -442,6 +442,20 @@ type preparedRunBatch struct {
 	candidates     []dispatchCandidate
 }
 
+type nsDispatchQueue struct {
+	namespace string
+	hasQuota  bool
+	remaining int
+	batches   []*preparedRunBatch
+	runIdx    int
+	candIdx   []int
+}
+
+type plannedDispatch struct {
+	batch     *preparedRunBatch
+	candidate dispatchCandidate
+}
+
 func (l *DispatchLoop) ownedRunNamespace(ctx context.Context, runID uuid.UUID) string {
 	info, err := l.runIsolationInfo(ctx, runID)
 	if err != nil {
@@ -460,6 +474,26 @@ func rotateNamespacesAfter(sorted []string, cursor string) []string {
 	}
 	idx %= len(sorted)
 	return append(slices.Clone(sorted[idx:]), sorted[:idx]...)
+}
+
+func (l *DispatchLoop) reclaimOwnedRunExpiredClaims(ctx context.Context, runID uuid.UUID, generation int64) {
+	if l.cfg.OwnerManager != nil {
+		mgr := l.cfg.OwnerManager
+		if !mgr.Owns(runID) {
+			if _, err := mgr.Recover(runID, generation); err != nil {
+				if ctx.Err() == nil {
+					log.Warn("dispatch loop: owner recover failed", "run_id", runID, "error", err)
+				}
+				return
+			}
+		}
+		if requeued := mgr.ReclaimExpiredClaims(runID); len(requeued) > 0 {
+			log.Warn("dispatch loop: re-queued tasks whose worker claim lease expired",
+				"run_id", runID, "count", len(requeued))
+		}
+		return
+	}
+	l.reclaimExpiredClaims(runID, generation)
 }
 
 func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid.UUID]int64, peers []peer) {
@@ -500,6 +534,22 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 
 	var budgets map[string]int
 	if len(taskQuotas) > 0 {
+		// Reclaim expired worker claims for owned runs in quota-capped
+		// namespaces BEFORE counting running tasks. Otherwise a crashed worker
+		// holding the last slot in a maxConcurrentTasks=1 namespace would keep
+		// budgets[ns] == 0 on every tick and skip collectRunCandidates forever.
+		for _, ns := range order {
+			if taskQuotas[ns] <= 0 {
+				continue
+			}
+			for _, entry := range byNS[ns] {
+				if ctx.Err() != nil {
+					return
+				}
+				l.reclaimOwnedRunExpiredClaims(ctx, entry.runID, entry.generation)
+			}
+		}
+
 		var running map[string]int64
 		if reader, ok := l.cfg.Store.(runningTasksByNamespaceReader); ok {
 			counts, err := reader.RunningTasksByNamespace(ctx)
@@ -521,16 +571,7 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 		}
 	}
 
-	type nsQueue struct {
-		namespace string
-		hasQuota  bool
-		remaining int
-		batches   []*preparedRunBatch
-		runIdx    int
-		candIdx   []int
-	}
-
-	queues := make([]*nsQueue, 0, len(order))
+	queues := make([]*nsDispatchQueue, 0, len(order))
 	for _, ns := range order {
 		if ctx.Err() != nil {
 			return
@@ -556,7 +597,7 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 		if len(batches) == 0 {
 			continue
 		}
-		queues = append(queues, &nsQueue{
+		queues = append(queues, &nsDispatchQueue{
 			namespace: ns,
 			hasQuota:  hasQuota,
 			remaining: rem,
@@ -569,7 +610,7 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 	}
 
 	// Single active namespace (quota-capped): honor its task budget while
-	// preserving concurrent dispatch within each run.
+	// preserving bounded concurrent dispatch.
 	if len(queues) == 1 {
 		q := queues[0]
 		for _, batch := range q.batches {
@@ -591,14 +632,25 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 		return
 	}
 
-	// Multiple active namespaces: interleave one task per namespace per round
-	// (cycling across runs within each namespace) so a noisy namespace cannot
-	// claim every worker slot before quieter namespaces get a turn.
+	// Multiple active namespaces: select tasks in strict round-robin order
+	// across namespaces (cycling across runs within each namespace and
+	// honoring maxConcurrentTasks budgets), then send them through the bounded
+	// concurrent dispatch pool so a slow or unreachable peer never blocks
+	// healthy namespaces.
+	planned := l.planRoundRobinDispatches(ctx, queues)
+	if len(planned) == 0 {
+		return
+	}
+	l.dispatchPlanned(ctx, planned, peers, true)
+}
+
+func (l *DispatchLoop) planRoundRobinDispatches(ctx context.Context, queues []*nsDispatchQueue) []plannedDispatch {
+	var planned []plannedDispatch
 	for {
 		progressed := false
 		for _, q := range queues {
 			if ctx.Err() != nil {
-				return
+				return planned
 			}
 			if q.hasQuota && q.remaining <= 0 {
 				continue
@@ -619,20 +671,16 @@ func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid
 				continue
 			}
 			progressed = true
-			req, targetPeer, ok := l.buildDispatchRequest(ctx, pickedBatch, pickedCand, peers)
-			if !ok {
-				continue
-			}
-			if !l.acquireRateLimit(ctx, pickedBatch.runID, req.TaskID, pickedCand.executionRef) {
+			if !l.acquireRateLimit(ctx, pickedBatch.runID, pickedCand.taskID, pickedCand.executionRef) {
 				continue
 			}
 			if q.hasQuota {
 				q.remaining--
 			}
-			l.postOne(ctx, pickedBatch.runID, targetPeer, req, pickedCand.quarantine)
+			planned = append(planned, plannedDispatch{batch: pickedBatch, candidate: pickedCand})
 		}
 		if !progressed {
-			return
+			return planned
 		}
 	}
 }
@@ -853,27 +901,60 @@ func (l *DispatchLoop) dispatchCandidates(ctx context.Context, runID uuid.UUID, 
 }
 
 func (l *DispatchLoop) dispatchPreparedBatch(ctx context.Context, batch *preparedRunBatch, candidates []dispatchCandidate, peers []peer) {
+	planned := make([]plannedDispatch, len(candidates))
+	for i, c := range candidates {
+		planned[i] = plannedDispatch{batch: batch, candidate: c}
+	}
+	l.dispatchPlanned(ctx, planned, peers, false)
+}
+
+func (l *DispatchLoop) currentMembers(fallback []peer) []peer {
+	l.memberMu.Lock()
+	members := l.memberPeers
+	l.memberMu.Unlock()
+	if len(members) == 0 {
+		return fallback
+	}
+	return members
+}
+
+func (l *DispatchLoop) dispatchPlanned(ctx context.Context, planned []plannedDispatch, peers []peer, rateLimitAcquired bool) {
 	const maxConcurrent = 16
-	sem := make(chan struct{}, min(len(candidates), maxConcurrent))
+	sem := make(chan struct{}, min(len(planned), maxConcurrent))
+	members := l.currentMembers(peers)
 	var wg sync.WaitGroup
-	for _, candidate := range candidates {
+dispatchLoop:
+	for _, item := range planned {
 		if ctx.Err() != nil {
 			break
 		}
-		req, p, ok := l.buildDispatchRequest(ctx, batch, candidate, peers)
+		select {
+		case <-ctx.Done():
+			break dispatchLoop
+		case sem <- struct{}{}:
+		}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
+		// Refresh healthy peers right before building each request so a peer
+		// benched by an earlier network failure in this tick is skipped
+		// immediately rather than selected again.
+		activePeers := l.healthyPeers(members)
+		req, p, ok := l.buildDispatchRequest(ctx, item.batch, item.candidate, activePeers)
 		if !ok {
+			<-sem
 			continue
 		}
 		wg.Add(1)
-		sem <- struct{}{}
-		go func(p peer, req DispatchRequest, candidate dispatchCandidate) {
+		go func(p peer, req DispatchRequest, item plannedDispatch) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if !l.acquireRateLimit(ctx, batch.runID, req.TaskID, candidate.executionRef) {
+			if !rateLimitAcquired && !l.acquireRateLimit(ctx, item.batch.runID, req.TaskID, item.candidate.executionRef) {
 				return
 			}
-			l.postOne(ctx, batch.runID, p, req, candidate.quarantine)
-		}(p, req, candidate)
+			l.postOne(ctx, item.batch.runID, p, req, item.candidate.quarantine)
+		}(p, req, item)
 	}
 	wg.Wait()
 }
