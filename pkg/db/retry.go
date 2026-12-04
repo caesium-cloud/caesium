@@ -346,6 +346,16 @@ func (p *rwSplitConnPool) GetDBConn() (*sql.DB, error) {
 	return p.write.GetDBConn()
 }
 
+// ReadConnectionPool provides the physical pool for callers that need to pin a
+// connection for read-only work. The caller remains responsible for enforcing
+// read-only access and restoring any session state before returning the connection.
+func ReadConnectionPool(db *gorm.DB) (*sql.DB, error) {
+	if pool, ok := db.ConnPool.(*rwSplitConnPool); ok {
+		return pool.read.GetDBConn()
+	}
+	return db.DB()
+}
+
 func (p *rwSplitConnPool) Ping() error {
 	if err := p.write.Ping(); err != nil {
 		return err
