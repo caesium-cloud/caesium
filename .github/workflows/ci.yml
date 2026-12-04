@@ -1757,7 +1757,8 @@ jobs:
           set -euo pipefail
           kubectl apply -f test/testdata/k8s/infra-storage-kind.yaml
           kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/caesium-integration-infra-rwx --timeout=60s
-          log=.tmp/kubernetes-infra-reagents.log
+          log=.tmp/helm-integration-diagnostics/kubernetes-infra-reagents.log
+          mkdir -p "${log%/*}"
           docker run --rm \
             -v "$(pwd)":/bld/caesium \
             -e CAESIUM_TEST_ENGINE=kubernetes \
@@ -1920,9 +1921,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: helm-integration-diag-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: |
-            .tmp/helm-integration-diagnostics/
-            .tmp/kubernetes-infra-reagents.log*
+          path: .tmp/helm-integration-diagnostics/
           if-no-files-found: error
           retention-days: 14
       - name: Stop port-forward

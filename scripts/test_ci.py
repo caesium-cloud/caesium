@@ -4065,6 +4065,11 @@ class ResourceHarnessTests(unittest.TestCase):
         self.assertNotIn("CAESIUM_TEST_SHARD_", phase["run"])
         self.assertIn("-e CAESIUM_INFRA_LANE=true", phase["run"])
         self.assertIn("-testify.m '^TestInfra'", phase["run"])
+        upload = next(step for step in job["steps"]
+                      if step.get("name") == "Upload Helm integration diagnostics")
+        diagnostics = upload["with"]["path"]
+        self.assertEqual(diagnostics, ".tmp/helm-integration-diagnostics/")
+        self.assertIn(f"log={diagnostics}kubernetes-infra-reagents.log", phase["run"])
         command = phase["run"]
         verifier = "set -euo pipefail\n" + command[command.index("\nsed -nE "):]
         passed = "    --- PASS: TestIntegrationTestSuite/TestInfraExample (1.23s)\n"
