@@ -1,0 +1,233 @@
+diff --git a/src/raft/uv_send.c b/src/raft/uv_send.c
+index cd2929d..08aa683 100644
+--- a/src/raft/uv_send.c
++++ b/src/raft/uv_send.c
+@@ -16,14 +16,17 @@
+  *
+  * - The uv->clients queue has no client object with a matching address. In this
+  *   case add a new client object to the array, add the send request to the
+- *   queue of pending requests and submit a connection request. Once the
++ *   bounded queue of pending requests and submit a connection request. Once the
+  *   connection request succeeds, try to write the encoded request to the
+  *   connected stream handle. If the connection request fails, schedule another
+  *   attempt.
+  *
+- * - The uv->clients queue has a client object which is not connected. Add the
+- *   send request to the pending queue, and, if there's no connection attempt
+- *   already in progress, start a new one.
++ * - The uv->clients queue has a client object which is not connected. Queue
++ *   the send request if there is room. Otherwise return RAFT_NOCONNECTION
++ *   so the caller can retry.
++ *
++ * - A connected peer can stop draining writes. Apply backpressure once one
++ *   segment's worth of bytes is waiting in libuv.
+  *
+  * - The write request fails (either synchronously or asynchronously). In this
+  *   case we fire the request callback with an error, close the connection
+@@ -201,19 +204,40 @@ static void uvSendWriteCb(struct uv_write_s *write, const int status)
+ 	}
+ }
+ 
++/* Return the number of send requests that we have been parked in the send queue
++ * because no connection is available yet. */
++static unsigned uvClientPendingCount(struct uvClient *c)
++{
++	queue *head;
++	unsigned n = 0;
++	QUEUE_FOREACH(head, &c->pending)
++	{
++		n++;
++	}
++	return n;
++}
++
+ static int uvClientSend(struct uvClient *c, struct uvSend *send)
+ {
+ 	int rv;
+ 	dqlite_assert(!c->closing);
+ 	send->client = c;
+ 
+-	/* If there's no connection available, let's queue the request. */
++	/* A stalled dial does not drain the queue. Bound it when submitting. */
+ 	if (c->stream == NULL) {
++		if (uvClientPendingCount(c) >= UV__CLIENT_MAX_PENDING) {
++			return RAFT_NOCONNECTION;
++		}
+ 		tracef("no connection available -> enqueue message");
+ 		queue_insert_tail(&c->pending, &send->queue);
+ 		return 0;
+ 	}
+ 
++	/* Allow a large catch-up message on a drained connection without
++	 * queuing more writes behind a stalled peer. */
++	if (uv_stream_get_write_queue_size(c->stream) >= UV__MAX_SEGMENT_SIZE) {
++		return RAFT_NOCONNECTION;
++	}
+ 	tracef("connection available -> write message");
+ 	send->write.data = send;
+ 	rv = uv_write(&send->write, c->stream, send->bufs, send->n_bufs,
+@@ -257,25 +281,11 @@ static void uvClientTimerCb(uv_timer_t *timer)
+ 	uvClientConnect(c); /* Retry to connect. */
+ }
+ 
+-/* Return the number of send requests that we have been parked in the send queue
+- * because no connection is available yet. */
+-static unsigned uvClientPendingCount(struct uvClient *c)
+-{
+-	queue *head;
+-	unsigned n = 0;
+-	QUEUE_FOREACH(head, &c->pending)
+-	{
+-		n++;
+-	}
+-	return n;
+-}
+-
+ static void uvClientConnectCb(struct raft_uv_connect *req,
+ 			      struct uv_stream_s *stream,
+ 			      int status)
+ {
+ 	struct uvClient *c = req->data;
+-	unsigned n_pending;
+ 	int rv;
+ 
+ 	tracef("connect attempt completed -> status %s",
+@@ -313,26 +323,6 @@ static void uvClientConnectCb(struct raft_uv_connect *req,
+ 		return;
+ 	}
+ 
+-	/* Shrink the queue of pending requests, by failing the oldest ones */
+-	n_pending = uvClientPendingCount(c);
+-	if (n_pending > UV__CLIENT_MAX_PENDING) {
+-		unsigned i;
+-		for (i = 0; i < n_pending - UV__CLIENT_MAX_PENDING; i++) {
+-			tracef("queue full -> evict oldest message");
+-			queue *head;
+-			struct uvSend *old_send;
+-			struct raft_io_send *old_req;
+-			head = queue_head(&c->pending);
+-			old_send = QUEUE_DATA(head, struct uvSend, queue);
+-			queue_remove(head);
+-			old_req = old_send->req;
+-			uvSendDestroy(old_send);
+-			if (old_req->cb != NULL) {
+-				old_req->cb(old_req, RAFT_NOCONNECTION);
+-			}
+-		}
+-	}
+-
+ 	/* Let's schedule another attempt. */
+ 	rv = uv_timer_start(&c->timer, uvClientTimerCb,
+ 			    c->uv->connect_retry_delay, 0);
+diff --git a/test/raft/integration/test_uv_send.c b/test/raft/integration/test_uv_send.c
+index 426a581..4147375 100644
+--- a/test/raft/integration/test_uv_send.c
++++ b/test/raft/integration/test_uv_send.c
+@@ -1,5 +1,7 @@
++#include <sys/socket.h>
+ #include <unistd.h>
+ 
++#include "../../../src/raft/uv.h"
+ #include "../../lib/runner.h"
+ #include "../lib/tcp.h"
+ #include "../lib/uv.h"
+@@ -163,6 +165,28 @@ TEST(send, parallel, setUp, tearDown, 0, NULL)
+     return MUNIT_OK;
+ }
+ 
++/* Bound pending sends while the event loop has not completed the dial. */
++TEST(send, pendingBound, setUp, tearDown, 0, NULL)
++{
++    struct fixture *f = data;
++
++    /* The connection callback cannot run before we drive the loop. */
++    SEND_SUBMIT(0, 0, 0);
++    SEND_SUBMIT(1, 0, 0);
++    SEND_SUBMIT(2, 0, 0);
++    SEND_SUBMIT(3, RAFT_NOCONNECTION, 0);
++    SEND_SUBMIT(4, RAFT_NOCONNECTION, 0);
++    munit_assert_false(_result3.done);
++    munit_assert_false(_result4.done);
++
++    SEND_WAIT(0);
++    SEND_WAIT(1);
++    SEND_WAIT(2);
++    munit_assert_false(_result3.done);
++    munit_assert_false(_result4.done);
++    return MUNIT_OK;
++}
++
+ /* Send a request vote result message. */
+ TEST(send, voteResult, setUp, tearDown, 0, NULL)
+ {
+@@ -297,18 +321,62 @@ TEST(send, badMessage, setUp, tearDown, 0, NULL)
+     return MUNIT_OK;
+ }
+ 
+-/* Old send requests that have accumulated and could not yet be sent are
+- * progressively evicted. */
+-TEST(send, evictOldPending, setUp, tearDownDeps, 0, NULL)
++/* If the peer remains unavailable, close cancels the accepted requests.
++ * The rejected request stays with its caller and gets no callback. */
++TEST(send, rejectOverflowForUnavailablePeer, setUp, tearDownDeps, 0, NULL)
+ {
+     struct fixture *f = data;
+     TCP_SERVER_STOP;
+-    SEND_SUBMIT(0 /* message */, 0 /* rv */, RAFT_NOCONNECTION /* status */);
+-    SEND_SUBMIT(1 /* message */, 0 /* rv */, RAFT_CANCELED /* status */);
+-    SEND_SUBMIT(2 /* message */, 0 /* rv */, RAFT_CANCELED /* status */);
+-    SEND_SUBMIT(3 /* message */, 0 /* rv */, RAFT_CANCELED /* status */);
+-    SEND_WAIT(0);
++    SEND_SUBMIT(0, 0, RAFT_CANCELED);
++    SEND_SUBMIT(1, 0, RAFT_CANCELED);
++    SEND_SUBMIT(2, 0, RAFT_CANCELED);
++    SEND_SUBMIT(3, RAFT_NOCONNECTION, 0);
+     TEAR_DOWN_UV;
++    munit_assert_true(_result0.done);
++    munit_assert_true(_result1.done);
++    munit_assert_true(_result2.done);
++    munit_assert_false(_result3.done);
++    return MUNIT_OK;
++}
++
++static void limitSendBuffer(uv_handle_t *handle, void *data)
++{
++    (void)data;
++    if (handle->type == UV_TCP) {
++        int size = 4096;
++        munit_assert_int(uv_send_buffer_size(handle, &size), ==, 0);
++    }
++}
++
++/* A connected peer that stops reading cannot accumulate new writes. */
++TEST(send, backpressureForNonReadingPeer, setUp, tearDownDeps, 0, NULL)
++{
++    struct fixture *f = data;
++    struct raft_entry entry = {0};
++    int receive_buffer = 4096;
++
++    SEND(0);
++    int peer = TcpServerAccept(&f->server);
++    uv_walk(&f->loop, limitSendBuffer, NULL);
++    munit_assert_int(setsockopt(peer, SOL_SOCKET, SO_RCVBUF, &receive_buffer,
++                                sizeof receive_buffer), ==, 0);
++
++    /* One large send can start on a drained connection. Its unsent tail
++     * exceeds the write queue threshold because the peer is not reading. */
++    entry.buf.len = 2 * UV__MAX_SEGMENT_SIZE;
++    entry.buf.base = raft_calloc(1, entry.buf.len);
++    munit_assert_not_null(entry.buf.base);
++    MESSAGE(1)->type = RAFT_IO_APPEND_ENTRIES;
++    MESSAGE(1)->append_entries.entries = &entry;
++    MESSAGE(1)->append_entries.n_entries = 1;
++
++    SEND_SUBMIT(1, 0, RAFT_CANCELED);
++    SEND_SUBMIT(2, RAFT_NOCONNECTION, 0);
++    TEAR_DOWN_UV;
++    munit_assert_true(_result1.done);
++    munit_assert_false(_result2.done);
++    munit_assert_int(close(peer), ==, 0);
++    raft_free(entry.buf.base);
+     return MUNIT_OK;
+ }
+ 

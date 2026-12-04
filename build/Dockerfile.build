@@ -13,8 +13,10 @@ WORKDIR /bld/dqlite
 # SQLite may recompile SELECT * on its first step after a peer migrates the
 # schema. Keep the wire metadata aligned with that refreshed result (#613).
 COPY build/patches/dqlite-query-schema.patch /tmp/dqlite-query-schema.patch
-RUN git apply --check /tmp/dqlite-query-schema.patch && \
-    git apply /tmp/dqlite-query-schema.patch
+# Bound the disconnected peer's send queue before its dial finishes (#583).
+COPY build/patches/dqlite-bound-pending-sends.patch /tmp/dqlite-bound-pending-sends.patch
+RUN git apply --check /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch && \
+    git apply /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch
 # --enable-static also emits /usr/lib/libdqlite.a alongside the shared library.
 # The shared library is what the release image links (unchanged); the archive is
 # what build/Dockerfile's `cli-static` stage links for the bare-host CLI
@@ -24,7 +26,10 @@ RUN autoreconf -i && \
     CFLAGS="-Wno-error=maybe-musttail-local-addr" \
     CXXFLAGS="-Wno-error=maybe-musttail-local-addr" \
     ./configure --disable-backtrace --prefix=/usr --enable-static && \
-    make -j$(nproc) install
+    make -j$(nproc) install && \
+    make -j$(nproc) raft-uv-integration-test \
+        CFLAGS="-Wno-error=maybe-musttail-local-addr -Wno-error=suggest-attribute=noreturn" && \
+    ./raft-uv-integration-test send/
 
 # -------- Stage 2: Lean builder for compiling the release binary --------
 FROM golang:1.27.1-alpine3.23 AS builder
