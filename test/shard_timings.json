@@ -117,7 +117,7 @@
   "TestInfraDriftJobGoesRedOnAnOutOfBandChange": 100,
   "TestInfraDynamicModuleSourceIsRejected": 100,
   "TestInfraFixtureMaterializesAsAGitRepo": 100,
-  "TestInfraFreshNamedVolumesAreWritableByTheReagentImages": 100,
+  "TestInfraFreshVolumesAreWritable": 100,
   "TestInfraKeyedProviderSetsShareOneCacheEndToEnd": 100,
   "TestInfraMaterializeAndDiscoverEmitTheirContracts": 100,
   "TestInfraMultiRootDiscoverDrivesFanOut": 100,

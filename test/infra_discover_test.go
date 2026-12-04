@@ -39,16 +39,16 @@ func (s *IntegrationTestSuite) infraPipelineManifest(f *infraFixture, opts infra
 		sshKey = fmt.Sprintf("\n      GIT_SSH_KEY: %q", opts.sshKeyRef)
 	}
 
-	// The bind sources are HOST paths: the server resolves them through the
-	// host Docker daemon, which knows nothing about this test container's
-	// mounts. The fixture repo is mounted read-only (git only reads it) and the
-	// workspace read-write for checkout, then read-only for discover — which is
-	// only possible because tf-discover relocates TF_DATA_DIR out of the source.
+	// The bind sources are HOST paths on Docker/Podman, or the pre-provisioned
+	// RWX PVC with per-fixture subPaths on Kubernetes. The fixture repo is
+	// mounted read-only (git only reads it) and the workspace read-write for
+	// checkout, then read-only for discover — which is only possible because
+	// tf-discover relocates TF_DATA_DIR out of the source.
 	return fmt.Sprintf(`
 apiVersion: v1
 kind: Job
 metadata:
-  alias: %[1]s
+  alias: %[1]s%[8]s
 trigger:
   type: cron
   configuration:
@@ -56,10 +56,10 @@ trigger:
 volumes:
   - name: fixture
     source:
-      bind: %[2]q
+      %[2]s
   - name: src
     source:
-      bind: %[3]q
+      %[3]s
 steps:
   - name: checkout
     image: %[4]s
@@ -69,8 +69,8 @@ steps:
       GIT_SPARSE: "stacks/** modules/** fail-closed/**"
       DEST: "/src"%[7]s
     volumeMounts:
-      - {volume: fixture, path: /fixture, readOnly: true}
-      - {volume: src, path: /src}
+      - %[9]s
+      - %[10]s
     next: discover
   - name: discover
     image: %[5]s
@@ -79,7 +79,7 @@ steps:
       SCAN_ROOT: %[6]q
       TF_WORKSPACE: "default"
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
+      - %[11]s
     next: plan
   - name: plan
     image: alpine:3.23
@@ -92,12 +92,16 @@ steps:
     command: ["sh", "-c", "echo '##caesium::output {\"applied\":\"true\"}'"]
 `,
 		opts.alias,
-		f.hostRepo,
-		f.hostWorkspace,
+		s.infraVolumeSource(f.hostRepo),
+		s.infraVolumeSource(f.hostWorkspace),
 		s.reagentImage("git-source"),
 		s.reagentImage("tf-discover"),
 		opts.scanRoot,
 		sshKey,
+		s.infraCacheMetadata(),
+		s.infraVolumeMount("fixture", "/fixture", f.subPath("repo"), true),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace"), false),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace"), true),
 	)
 }
 
@@ -326,7 +330,7 @@ func (s *IntegrationTestSuite) TestInfraMultiRootDiscoverDrivesFanOut() {
 apiVersion: v1
 kind: Job
 metadata:
-  alias: %[1]s
+  alias: %[1]s%[6]s
 trigger:
   type: cron
   configuration:
@@ -334,10 +338,10 @@ trigger:
 volumes:
   - name: fixture
     source:
-      bind: %[2]q
+      %[2]s
   - name: src
     source:
-      bind: %[3]q
+      %[3]s
 steps:
   - name: checkout
     image: %[4]s
@@ -347,8 +351,8 @@ steps:
       GIT_SPARSE: "stacks/** modules/**"
       DEST: "/src"
     volumeMounts:
-      - {volume: fixture, path: /fixture, readOnly: true}
-      - {volume: src, path: /src}
+      - %[7]s
+      - %[8]s
     next: discover
   - name: discover
     image: %[5]s
@@ -356,7 +360,7 @@ steps:
     env:
       SCAN_ROOT: "/src/stacks"
     volumeMounts:
-      - {volume: src, path: /src, readOnly: true}
+      - %[9]s
     next: plan
   - name: plan
     image: alpine:3.23
@@ -366,7 +370,16 @@ steps:
       from: discover
       maxPartitions: 8
       onEmpty: fail
-`, alias, f.hostRepo, f.hostWorkspace, s.reagentImage("git-source"), s.reagentImage("tf-discover"))
+`, alias,
+		s.infraVolumeSource(f.hostRepo),
+		s.infraVolumeSource(f.hostWorkspace),
+		s.reagentImage("git-source"),
+		s.reagentImage("tf-discover"),
+		s.infraCacheMetadata(),
+		s.infraVolumeMount("fixture", "/fixture", f.subPath("repo"), true),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace"), false),
+		s.infraVolumeMount("src", "/src", f.subPath("workspace"), true),
+	)
 
 	dir := s.writeJobManifest(manifest)
 	defer func() { _ = os.RemoveAll(dir) }()

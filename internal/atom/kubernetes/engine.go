@@ -644,7 +644,7 @@ func convertKubernetesMounts(baseName string, mounts []container.Mount, resolved
 		if m.Source == "" || m.Target == "" {
 			continue
 		}
-		name := sanitizeVolumeName(fmt.Sprintf("%s-mnt-%d", baseName, idx))
+		name := kubernetesVolumeName(baseName, "mnt", "", idx)
 		volumeMounts = append(volumeMounts, v1.VolumeMount{
 			Name:      name,
 			MountPath: m.Target,
@@ -655,22 +655,47 @@ func convertKubernetesMounts(baseName string, mounts []container.Mount, resolved
 			HostPath: &v1.HostPathVolumeSource{Path: m.Source},
 		})
 	}
+	// Deduplicate pod-level PVC volumes by claim name so multiple mounts against
+	// the same PVC (e.g. distinct subPaths with mixed readOnly flags) share one
+	// PersistentVolumeClaim volume whose ReadOnly stays true only when every
+	// mount referencing that claim is read-only.
+	pvcVolumeIndex := make(map[string]int)
 	for idx, m := range resolvedMounts {
 		if m.Target == "" {
 			continue
 		}
-		name := sanitizeVolumeName(fmt.Sprintf("%s-vol-%s-%d", baseName, m.Name, idx))
+		if m.Type == container.VolumeMountTypePVC {
+			if m.Source == "" {
+				return nil, nil, fmt.Errorf("kubernetes pvc volume %q missing source", m.Name)
+			}
+			if existingIdx, ok := pvcVolumeIndex[m.Source]; ok {
+				if !m.ReadOnly {
+					volumes[existingIdx].PersistentVolumeClaim.ReadOnly = false
+				}
+				volumeMounts = append(volumeMounts, v1.VolumeMount{
+					Name:      volumes[existingIdx].Name,
+					MountPath: m.Target,
+					ReadOnly:  m.ReadOnly,
+					SubPath:   m.SubPath,
+				})
+				continue
+			}
+		}
+		name := kubernetesVolumeName(baseName, "vol", m.Name, idx)
+		volume, err := convertResolvedKubernetesVolume(name, m)
+		if err != nil {
+			return nil, nil, err
+		}
+		if m.Type == container.VolumeMountTypePVC {
+			pvcVolumeIndex[m.Source] = len(volumes)
+		}
+		volumes = append(volumes, volume)
 		volumeMounts = append(volumeMounts, v1.VolumeMount{
 			Name:      name,
 			MountPath: m.Target,
 			ReadOnly:  m.ReadOnly,
 			SubPath:   m.SubPath,
 		})
-		volume, err := convertResolvedKubernetesVolume(name, m)
-		if err != nil {
-			return nil, nil, err
-		}
-		volumes = append(volumes, volume)
 	}
 	return volumeMounts, volumes, nil
 }
@@ -738,11 +763,78 @@ func buildPersistentVolumeClaimTemplate(template *container.KubernetesClaimTempl
 	return claim, nil
 }
 
-func sanitizeVolumeName(value string) string {
-	value = strings.ToLower(value)
-	value = strings.ReplaceAll(value, "_", "-")
-	if len(value) > 63 {
-		return value[:63]
+const maxKubernetesVolumeNameLen = 63
+
+// kubernetesVolumeName builds a valid RFC 1123 DNS label (1..63 chars) for a
+// pod volume while always preserving the unique kind+index tail (`mnt-<idx>` or
+// `vol-<idx>`). Production atom names are `<taskID>-<runID>` (73 chars) or
+// longer for fan-out instances, so naive prefix truncation would clip the index
+// off and collide across mounts on the same pod.
+func kubernetesVolumeName(baseName, kind, logicalName string, idx int) string {
+	tail := fmt.Sprintf("%s-%d", sanitizeVolumeLabelSegment(kind), idx)
+	parts := make([]string, 0, 2)
+	if base := sanitizeVolumeLabelSegment(baseName); base != "" {
+		parts = append(parts, base)
 	}
-	return value
+	if logical := sanitizeVolumeLabelSegment(logicalName); logical != "" {
+		parts = append(parts, logical)
+	}
+	if len(parts) == 0 {
+		return tail
+	}
+	maxHead := maxKubernetesVolumeNameLen - len(tail) - 1
+	if maxHead <= 0 {
+		return tail
+	}
+	head := strings.Join(parts, "-")
+	if len(head) > maxHead {
+		if len(parts) == 2 {
+			logical := parts[1]
+			if len(logical) >= maxHead {
+				head = trimVolumeLabelSegment(logical, maxHead)
+			} else {
+				baseBudget := maxHead - len(logical) - 1
+				base := trimVolumeLabelSegment(parts[0], baseBudget)
+				if base != "" {
+					head = base + "-" + logical
+				} else {
+					head = logical
+				}
+			}
+		} else {
+			head = trimVolumeLabelSegment(head, maxHead)
+		}
+	}
+	if head == "" {
+		return tail
+	}
+	return head + "-" + tail
+}
+
+func sanitizeVolumeLabelSegment(value string) string {
+	value = strings.ToLower(value)
+	var b strings.Builder
+	b.Grow(len(value))
+	prevDash := false
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			b.WriteByte(c)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func trimVolumeLabelSegment(value string, maxLen int) string {
+	if maxLen <= 0 {
+		return ""
+	}
+	if len(value) > maxLen {
+		value = value[:maxLen]
+	}
+	return strings.Trim(value, "-")
 }

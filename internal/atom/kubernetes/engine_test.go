@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -661,4 +662,78 @@ func (s *KubernetesTestSuite) TestLogsError() {
 	assert.NotNil(s.T(), err)
 	assert.Nil(s.T(), logs)
 	s.backend.AssertExpectations(s.T())
+}
+
+func (s *KubernetesTestSuite) TestConvertKubernetesMountsLongAtomNameProducesUniqueDNSLabels() {
+	// Production atom names are `<taskID>-<runID>` (73 chars) or
+	// `<taskID>-<runID>-<instanceID>` (110 chars) — longer than Kubernetes's
+	// 63-char DNS-1123 volume-name limit.
+	longBase := "11111111-1111-1111-1111-111111111111-22222222-2222-2222-2222-222222222222-33333333-3333-3333-3333-333333333333"
+	dns1123Label := regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+	mounts := []container.Mount{
+		{Type: container.MountTypeBind, Source: "/host/a", Target: "/a"},
+		{Type: container.MountTypeBind, Source: "/host/b", Target: "/b", ReadOnly: true},
+	}
+	resolved := []container.VolumeMount{
+		{Name: "src", Type: container.VolumeMountTypePVC, Source: "pvc-src", Target: "/src", ReadOnly: true},
+		{Name: "tfstate_network", Type: container.VolumeMountTypePVC, Source: "pvc-state", Target: "/state"},
+		{Name: strings.Repeat("verylongvolumename", 5), Type: container.VolumeMountTypePVC, Source: "pvc-cache", Target: "/cache", ReadOnly: true},
+	}
+
+	volMounts, vols, err := convertKubernetesMounts(longBase, mounts, resolved)
+	s.Require().NoError(err)
+	s.Require().Len(volMounts, 5)
+	s.Require().Len(vols, 5)
+
+	seen := map[string]struct{}{}
+	for i, v := range vols {
+		s.Require().LessOrEqual(len(v.Name), maxKubernetesVolumeNameLen, "volume %d name too long: %q", i, v.Name)
+		s.Require().Regexp(dns1123Label, v.Name, "volume %d name must be a valid DNS-1123 label", i)
+		_, dup := seen[v.Name]
+		s.Require().Falsef(dup, "duplicate volume name %q", v.Name)
+		seen[v.Name] = struct{}{}
+		s.Equal(v.Name, volMounts[i].Name)
+	}
+}
+
+func (s *KubernetesTestSuite) TestConvertKubernetesMountsDeduplicatesSharedPVC() {
+	longBase := "11111111-1111-1111-1111-111111111111-22222222-2222-2222-2222-222222222222"
+
+	// Mixed readOnly + readWrite mounts against the same PVC must share one
+	// pod-level PersistentVolumeClaim volume with ReadOnly=false while keeping
+	// per-mount ReadOnly and SubPath intact.
+	volMounts, vols, err := convertKubernetesMounts(longBase, nil, []container.VolumeMount{
+		{Name: "fixture", Type: container.VolumeMountTypePVC, Source: "caesium-integration-infra-rwx", Target: "/fixture", ReadOnly: true, SubPath: "run1/repo"},
+		{Name: "src", Type: container.VolumeMountTypePVC, Source: "caesium-integration-infra-rwx", Target: "/src", ReadOnly: false, SubPath: "run1/workspace/src"},
+		{Name: "tfcache", Type: container.VolumeMountTypePVC, Source: "caesium-integration-infra-rwx", Target: "/cache", ReadOnly: true, SubPath: "run1/workspace/cache"},
+	})
+	s.Require().NoError(err)
+	s.Require().Len(vols, 1)
+	s.Require().NotNil(vols[0].PersistentVolumeClaim)
+	s.Equal("caesium-integration-infra-rwx", vols[0].PersistentVolumeClaim.ClaimName)
+	s.False(vols[0].PersistentVolumeClaim.ReadOnly, "PVC volume must stay writable when any mount is read-write")
+	s.Require().Len(volMounts, 3)
+	for _, vm := range volMounts {
+		s.Equal(vols[0].Name, vm.Name)
+	}
+	s.True(volMounts[0].ReadOnly)
+	s.Equal("run1/repo", volMounts[0].SubPath)
+	s.False(volMounts[1].ReadOnly)
+	s.Equal("run1/workspace/src", volMounts[1].SubPath)
+	s.True(volMounts[2].ReadOnly)
+	s.Equal("run1/workspace/cache", volMounts[2].SubPath)
+
+	// When every mount referencing the shared PVC is read-only, the pod-level
+	// PVC volume stays ReadOnly=true.
+	roMounts, roVols, err := convertKubernetesMounts(longBase, nil, []container.VolumeMount{
+		{Name: "src", Type: container.VolumeMountTypePVC, Source: "caesium-integration-infra-rwx", Target: "/src", ReadOnly: true, SubPath: "run1/workspace/src"},
+		{Name: "tfcache", Type: container.VolumeMountTypePVC, Source: "caesium-integration-infra-rwx", Target: "/cache", ReadOnly: true, SubPath: "run1/workspace/cache"},
+	})
+	s.Require().NoError(err)
+	s.Require().Len(roVols, 1)
+	s.True(roVols[0].PersistentVolumeClaim.ReadOnly)
+	s.Require().Len(roMounts, 2)
+	s.Equal(roVols[0].Name, roMounts[0].Name)
+	s.Equal(roVols[0].Name, roMounts[1].Name)
 }

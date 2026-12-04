@@ -579,7 +579,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(job["strategy"]["fail-fast"])
             self.assertEqual(job["strategy"]["matrix"]["shard"], [1, 2, 3])
             runs = [step["run"] for step in job["steps"] if "sh scripts/integration-test.sh" in step.get("run", "")]
-            self.assertEqual(len(runs), 3 if name == "helm-integration-test" else 1)
+            self.assertEqual(len(runs), 4 if name == "helm-integration-test" else 1)
             full_suite = [run for run in runs if "CAESIUM_TEST_SHARD_INDEX=" in run]
             self.assertEqual(len(full_suite), 1)
             self.assertNotIn("-run", full_suite[0])
@@ -4053,6 +4053,39 @@ class ResourceHarnessTests(unittest.TestCase):
                                         env={**os.environ, "rwx_log": str(log)},
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_helm_infra_phase_rejects_missing_and_skipped_scenarios(self):
+        job = JOBS["helm-integration-test"]
+        self.assertIn("reagents", job["needs"])
+        self.assertIn("reagents", job_selectors("helm-integration-test"))
+        self.assertIn("helm", job_selectors("reagents"))
+        phase = next(step for step in job["steps"]
+                     if step.get("name") == "Kubernetes infra deploy reagents (shard 2)")
+        self.assertEqual(phase["if"], "matrix.shard == 2")
+        self.assertNotIn("CAESIUM_TEST_SHARD_", phase["run"])
+        self.assertIn("-e CAESIUM_INFRA_LANE=true", phase["run"])
+        self.assertIn("-testify.m '^TestInfra'", phase["run"])
+        upload = next(step for step in job["steps"]
+                      if step.get("name") == "Upload Helm integration diagnostics")
+        diagnostics = upload["with"]["path"]
+        self.assertEqual(diagnostics, ".tmp/helm-integration-diagnostics/")
+        self.assertIn(f"log={diagnostics}kubernetes-infra-reagents.log", phase["run"])
+        command = phase["run"]
+        verifier = "set -euo pipefail\n" + command[command.index("\nsed -nE "):]
+        passed = "    --- PASS: TestIntegrationTestSuite/TestInfraExample (1.23s)\n"
+        skipped = "    --- SKIP: TestIntegrationTestSuite/TestInfraExample (0.00s)\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp)
+            (fixture / "test").mkdir()
+            (fixture / "test/infra_example_test.go").write_text(
+                "func (s *IntegrationTestSuite) TestInfraExample() {}\n")
+            for output, expected in ((passed, 0), (skipped, 1), ("PASS\n", 1)):
+                with self.subTest(output=output):
+                    (fixture / "infra.log").write_text(output)
+                    result = subprocess.run(["bash", "-c", verifier], cwd=fixture,
+                                            env={**os.environ, "log": "infra.log"},
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_missing_ci_fixture_fails_without_rebuilding(self):
         with tempfile.TemporaryDirectory() as tmp:

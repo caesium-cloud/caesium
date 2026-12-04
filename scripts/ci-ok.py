@@ -82,7 +82,7 @@ SELECTORS = {
     "images-arm64": ("images",),
     "cli-darwin-arm64": ("go", "ui", "ci"),
     "cli-darwin-amd64": ("go", "ui", "ci"),
-    "reagents": ("go", "reagents", "ci"),
+    "reagents": ("go", "reagents", "helm", "ci"),
     "reagents-arm64": ("go", "reagents", "ci"),
     "lint": ("go", "reagents", "ci"),
     "unit-test": ("go", "reagents", "ci"),

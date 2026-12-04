@@ -14,6 +14,11 @@ config:
     # Deliberately fake secret shared with Docker lanes for log-redaction tests.
     - name: CAESIUM_IT_REGISTRY_CREDS
       value: ci-user:ci-pass
+    # Deliberately fake deploy key resolved through secret://env by
+    # TestInfraMaterializeAndDiscoverEmitTheirContracts (matches
+    # integration-up-infra and podman-integration-test).
+    - name: CAESIUM_INFRA_FAKE_DEPLOY_KEY
+      value: caesium-infra-lane-canary-not-a-real-key
     # Enable the run-queue dequeuer so the concurrency queue strategy scenarios run here.
     - name: CAESIUM_RUN_QUEUE_ENABLED
       value: "true"

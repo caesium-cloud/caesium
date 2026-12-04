@@ -606,7 +606,7 @@ jobs:
       contents: read
       actions: read
     needs: [changes]
-    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.reagents == 'true' || needs.changes.outputs.ci == 'true'
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.reagents == 'true' || needs.changes.outputs.helm == 'true' || needs.changes.outputs.ci == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -1575,8 +1575,8 @@ jobs:
         run: just integration-down-keycloak
 
   helm-integration-test:
-    needs: [changes, images, helm-lint]
-    if: needs.changes.outputs.helm == 'true' || needs.changes.outputs.go == 'true' || needs.changes.outputs.ci == 'true'
+    needs: [changes, images, helm-lint, reagents]
+    if: needs.changes.outputs.helm == 'true' || needs.changes.outputs.go == 'true' || needs.changes.outputs.reagents == 'true' || needs.changes.outputs.ci == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1591,6 +1591,10 @@ jobs:
       - uses: ./.github/actions/load-docker-images
         with:
           name: integration-runner-amd64
+      - uses: ./.github/actions/load-docker-images
+        if: matrix.shard == 2
+        with:
+          name: reagents-amd64
       # kind's documented "too many open files" fix. The ubuntu-24.04 image
       # applied these values at boot; ubuntu-26.04 runs the kernel defaults
       # (128 instances), which starve multi-node clusters' kubelets.
@@ -1612,7 +1616,23 @@ jobs:
         with:
           version: v3.22.0
       - name: Create kind cluster
-        run: kind create cluster --wait 120s
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.shard }}" != 2 ]]; then
+            kind create cluster --wait 120s
+            exit
+          fi
+          mkdir -p .tmp/infra-fixtures
+          cat >"$RUNNER_TEMP/infra-kind.yaml" <<EOF
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          nodes:
+            - role: control-plane
+              extraMounts:
+                - hostPath: "$PWD/.tmp/infra-fixtures"
+                  containerPath: /var/lib/caesium-infra-fixtures
+          EOF
+          kind create cluster --config "$RUNNER_TEMP/infra-kind.yaml" --wait 120s
       - name: Load Caesium image into kind
         run: kind load docker-image caesiumcloud/caesium:${{ env.IMAGE_TAG }}-amd64
       - name: Helm install
@@ -1655,6 +1675,11 @@ jobs:
           docker pull alpine:3.23
           kind_load alpine:3.23
           kind_load caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64
+          if [[ "${{ matrix.shard }}" == 2 ]]; then
+            for role in git-source tf-discover tf-warm tf-runner; do
+              kind_load "caesiumcloud/${role}:${{ env.IMAGE_TAG }}-amd64"
+            done
+          fi
       - name: Start port-forward to Caesium
         run: |
           kubectl port-forward service/caesium 8080:8080 >/tmp/port-forward-full.log 2>&1 &
@@ -1726,6 +1751,33 @@ jobs:
             echo "Kubernetes RWX unit-pipeline scenario skipped required coverage" >&2
             exit 1
           fi
+      - name: Kubernetes infra deploy reagents (shard 2)
+        if: matrix.shard == 2
+        run: |
+          set -euo pipefail
+          kubectl apply -f test/testdata/k8s/infra-storage-kind.yaml
+          kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/caesium-integration-infra-rwx --timeout=60s
+          log=.tmp/helm-integration-diagnostics/kubernetes-infra-reagents.log
+          mkdir -p "${log%/*}"
+          docker run --rm \
+            -v "$(pwd)":/bld/caesium \
+            -e CAESIUM_TEST_ENGINE=kubernetes \
+            -e CAESIUM_INFRA_LANE=true \
+            -e CAESIUM_REAGENT_IMAGE_TAG=${{ env.IMAGE_TAG }}-amd64 \
+            -e CAESIUM_INFRA_DEPLOY_KEY_REF=secret://env/CAESIUM_INFRA_FAKE_DEPLOY_KEY \
+            -e CAESIUM_INFRA_DEPLOY_KEY_CANARY=caesium-infra-lane-canary-not-a-real-key \
+            -e CAESIUM_CLI_PATH=/bld/caesium/.tmp/caesium-cli/caesium \
+            --network=host \
+            -w /bld/caesium \
+            caesiumcloud/caesium-integration:${{ env.IMAGE_TAG }}-amd64 \
+            sh scripts/integration-test.sh \
+              -test.run '^TestIntegrationTestSuite$' -testify.m '^TestInfra' | tee "$log"
+          # Require one top-level PASS for each TestInfra method. A filtered or
+          # skipped scenario must fail the lane even when go test exits zero.
+          sed -nE 's/^func \(s \*IntegrationTestSuite\) (TestInfra[[:alnum:]_]+)\(.*/\1/p' test/infra_*_test.go | sort >"$log.expected"
+          sed -nE 's/^[[:space:]]*--- PASS: TestIntegrationTestSuite\/(TestInfra[[:alnum:]_]+) \(.*/\1/p' "$log" | sort >"$log.passed"
+          test -s "$log.expected"
+          diff -u "$log.expected" "$log.passed"
       # identity-and-access C3: a second release (`c3`, namespace caesium-c3)
       # serving a policy that maps `kubeteam` to caesium-mapped, with the
       # chart's per-namespace RBAC; TestKubernetesMappedNamespace proves

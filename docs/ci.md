@@ -408,7 +408,7 @@ publish ← tag only, needs the full matrix and ci-ok
 | `ui-e2e-keycloak` | ubuntu-26.04 | `[ui-test, images]` | 20 | `integration-up-keycloak`, then host Playwright `--project=keycloak` | Keycloak + `caesium-server-keycloak-test` via `integration-up-keycloak` |
 | `connector-fixture-images` | ubuntu-26.04 | `[changes, builder]` | 30 | Bake pinned fixture and retain candidate/image identity | none |
 | `connectors` | ubuntu-26.04 | `[changes]` | 45 | Producer handoff and `integration-test-connectors` (`ci-ok` re-validates `connectors-evidence`) | `integration-up-connectors` and three persistent Helm members on one kind node |
-| `helm-integration-test` | ubuntu-26.04 | `[images, helm-lint]` | 60 | kind + `helm install` + `helm test` + static RWX PV/PVC (`test/testdata/k8s/rwx-storage-kind.yaml`) + full suite in three shards (no policy file); shard 2 runs dedicated RWX verification requiring a recorded PASS for `TestGenericUnitPipelineCachesPerUnit`; shard 3 then installs release `c3` with a mapped-namespace policy and runs `TestKubernetesMappedNamespace` (`scripts/kind-mapped-namespace.sh`, identity-and-access C3) | kind pod via the Helm chart; `c3` in `caesium-c3` serves `test/testdata/policy/kubernetes-mapped.yaml` |
+| `helm-integration-test` | ubuntu-26.04 | `[images, helm-lint, reagents]` | 60 | kind + `helm install` + `helm test` + full suite in three shards (no policy file). Shard 2 requires a recorded PASS for the RWX unit-pipeline scenario and every `TestInfra*` scenario. Shard 3 runs `TestKubernetesMappedNamespace` (`scripts/kind-mapped-namespace.sh`, identity-and-access C3). | kind pod via the Helm chart and a second release for mapped namespaces |
 | `helm-pod-replacement-test` | ubuntu-26.04 | `[changes, images, helm-lint]` | 45 | `scripts/helm-pod-replacement.sh` — kind + `helm install` at three replicas with retained PVCs, then replaces every pod and proves it rejoins (issue #493) | three kind pods via the Helm chart |
 | `podman-integration-test` | ubuntu-26.04 | `[images, reagents]` | 45 | inline `docker run` + reagents loaded into Podman + full suite (including `TestInfra*`) in three shards | inline `docker run --name caesium-server-podman` |
 | `early-evidence` | ubuntu-26.04 | `changes`, `images`, `robustness-image`, `helm-lint` | 60 | `integration-test-sql-budget`, `robustness-test`, `check-evidence` (kind + Helm, three persistent replicas) | `integration-up`, then three kind pods via the Helm chart |
@@ -2830,13 +2830,13 @@ Lanes that set server env inline and do **not** go through any
   but not calling the `integration-up-podman` / `integration-test-podman`
   justfile recipes. Both load the four reagent images into Podman and enable
   `CAESIUM_INFRA_LANE=true`; the CI job runs the full suite in three shards.
-- `helm-integration-test` — server env comes from Helm values
+- `helm-integration-test` uses `helm/caesium/ci/test-values-k8s.yaml` for
+  server env. Shard 2 loads the candidate's four reagent images and runs
+  `TestInfra*` against a separate static RWX claim whose fixture directory
+  is shared between the test runner and the single kind node. The test log
+  is retained with the Helm diagnostics.
 - `helm-pod-replacement-test` — server env comes from
-  `helm/caesium/ci/test-values-replacement.yaml`
-  (`helm/caesium/ci/test-values-k8s.yaml`), not from any `docker run -e`
-  block or justfile recipe; env parity has to be checked in that values file
-  separately. After `helm test`, the Go invocation runs the full suite
-  across three shards.
+  `helm/caesium/ci/test-values-replacement.yaml`.
 
 ### Parity rule and its guardrail
 
