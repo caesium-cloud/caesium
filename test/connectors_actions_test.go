@@ -174,6 +174,60 @@ func connectorActionPath(ref messageFixtureRef) string {
 	return "/v1/connectors/fixture/executions/" + url.PathEscape(connector.ReferenceID(execution))
 }
 
+func (s *IntegrationTestSuite) requireQueryRecoversAfterWorkerOutage(proof *connectorActionProof, viewer string, ref messageFixtureRef, body map[string]any) {
+	s.T().Helper()
+	type readEvent struct {
+		Kind       string `json:"kind"`
+		Method     string `json:"method"`
+		WorkflowID string `json:"request_workflow_id"`
+		RunID      string `json:"request_run_id"`
+		Code       string `json:"rpc_code"`
+	}
+	var checkpoint []readEvent
+	s.messageFixtureControl(http.MethodGet, "/evidence", nil, &checkpoint)
+	path := connectorActionPath(ref) + "/queries/publication_status"
+	before := connectorProviderRPCs(s.T(), "/QueryWorkflow")
+	stopped := true
+	defer func() {
+		if stopped {
+			s.messageFixtureControl(http.MethodPost, "/worker", map[string]bool{"running": true}, nil)
+		}
+	}()
+	s.messageFixtureControl(http.MethodPost, "/worker", map[string]bool{"running": false}, nil)
+	raw := s.connectorActionHTTP(proof, viewer, http.MethodPost, path, "", body, nil, http.StatusServiceUnavailable)
+	s.Require().JSONEq(`{"message":"connector unavailable"}`, string(raw))
+
+	// The HTTP deadline and the proxy's terminal record can land in either
+	// order. Wait for the fixture's evidence without repeating the HTTP Query.
+	var terminalCode string
+	deadline := time.Now().Add(3 * time.Second)
+	for terminalCode == "" && time.Now().Before(deadline) {
+		var events []readEvent
+		s.messageFixtureControl(http.MethodGet, "/evidence", nil, &events)
+		s.Require().GreaterOrEqual(len(events), len(checkpoint), "fixture evidence must retain its pre-outage history")
+		for _, event := range events[len(checkpoint):] {
+			if event.Kind == "read_rpc" && strings.HasSuffix(event.Method, "/QueryWorkflow") &&
+				event.WorkflowID == ref.WorkflowID && event.RunID == ref.RunID && event.Code != "OK" {
+				terminalCode = event.Code
+			}
+		}
+		if terminalCode == "" {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	s.Require().Contains([]string{"Canceled", "DeadlineExceeded"}, terminalCode, "expected a terminal provider deadline for the pinned run")
+	s.Require().Equal(before+1, connectorProviderRPCs(s.T(), "/QueryWorkflow"), "one HTTP Query must dispatch one provider Query")
+	s.messageFixtureControl(http.MethodPost, "/worker", map[string]bool{"running": true}, nil)
+	stopped = false
+
+	var recovered struct {
+		Result fixtureState `json:"result"`
+	}
+	s.connectorActionHTTP(proof, viewer, http.MethodPost, path, "", body, &recovered, http.StatusOK)
+	s.Require().Equal("awaiting_approval", recovered.Result.Stage)
+	s.Require().Equal(before+2, connectorProviderRPCs(s.T(), "/QueryWorkflow"))
+}
+
 func connectorActionInput(note string) map[string]any {
 	return map[string]any{"binding_name": "publication", "binding_version": "1", "input": map[string]any{"note": note}}
 }
@@ -360,6 +414,7 @@ func (s *IntegrationTestSuite) TestConnectorsActions() {
 	s.connectorActionHTTP(proof, viewer.Plaintext, http.MethodPost, path+"/queries/publication_status", "", queryBody, &queried, http.StatusOK)
 	s.Require().Equal("awaiting_approval", queried.Result.Stage)
 	s.Require().False(queried.Result.Approved)
+	s.requireQueryRecoversAfterWorkerOutage(proof, viewer.Plaintext, ref, queryBody)
 	beforeQueries := connectorProviderRPCs(s.T(), "/QueryWorkflow")
 	for range 2 {
 		s.connectorActionHTTP(proof, viewer.Plaintext, http.MethodGet, path, "", nil, &detail, http.StatusOK)
