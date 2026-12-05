@@ -1936,11 +1936,16 @@ func (sr *soakRunner) waitRejoin(ctx context.Context, old cluster.Member, bound 
 		if back.UID != old.UID {
 			return false, fmt.Errorf("pod UID changed on restart: %s -> %s", old.UID, back.UID)
 		}
-		if back.VolumeName != old.VolumeName {
-			return false, fmt.Errorf("PVC volume changed: %s -> %s", old.VolumeName, back.VolumeName)
-		}
 		if back.IP != old.IP {
 			return false, fmt.Errorf("pod IP changed on restart: %s -> %s", old.IP, back.IP)
+		}
+		// RefreshMember leaves the volume empty when the PVC lookup fails.
+		if back.VolumeName == "" {
+			last = fmt.Errorf("%s: bound volume for PVC %s was not observed", back.Name, back.PVCName)
+			return false, nil
+		}
+		if back.VolumeName != old.VolumeName {
+			return false, fmt.Errorf("PVC volume changed: %s -> %s", old.VolumeName, back.VolumeName)
 		}
 		// Kubelet can still report the killed incarnation as Ready.
 		if back.ContainerID == "" || back.ContainerID == old.ContainerID {
@@ -1965,6 +1970,9 @@ func (sr *soakRunner) killMember(t *testing.T, ep *SoakEpisode, rec *episodeReco
 	live, err := cluster.RefreshMember(ctx, sr.fe.kube, sr.fe.env.Namespace, m.Name)
 	if err != nil || live.ContainerID == "" {
 		sr.blockf(t, rec, "refresh %s container: %v", m.Name, err)
+	}
+	if live.VolumeName == "" {
+		sr.blockf(t, rec, "%s: bound volume for PVC %s was not observed before kill", live.Name, live.PVCName)
 	}
 	kctx, kcancel := context.WithTimeout(ctx, 90*time.Second)
 	ack, err := sr.hostRequest(kctx, ep, cluster.HostRequest{
