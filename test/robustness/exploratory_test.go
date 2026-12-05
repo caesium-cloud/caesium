@@ -1921,8 +1921,8 @@ func (sr *soakRunner) restartNode(ep *SoakEpisode, m cluster.Member) error {
 	return err
 }
 
-// waitRejoin requires the SAME pod (UID, IP and volume retained) Ready again
-// and the three live voters restored.
+// waitRejoin requires a new, Ready container on the same pod and volume,
+// followed by agreement among the three live voters.
 func (sr *soakRunner) waitRejoin(ctx context.Context, old cluster.Member, bound time.Duration) (soakMembership, error) {
 	rctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
@@ -1936,8 +1936,21 @@ func (sr *soakRunner) waitRejoin(ctx context.Context, old cluster.Member, bound 
 		if back.UID != old.UID {
 			return false, fmt.Errorf("pod UID changed on restart: %s -> %s", old.UID, back.UID)
 		}
-		if back.VolumeName != "" && old.VolumeName != "" && back.VolumeName != old.VolumeName {
+		if back.IP != old.IP {
+			return false, fmt.Errorf("pod IP changed on restart: %s -> %s", old.IP, back.IP)
+		}
+		// RefreshMember leaves the volume empty when the PVC lookup fails.
+		if back.VolumeName == "" {
+			last = fmt.Errorf("%s: bound volume for PVC %s was not observed", back.Name, back.PVCName)
+			return false, nil
+		}
+		if back.VolumeName != old.VolumeName {
 			return false, fmt.Errorf("PVC volume changed: %s -> %s", old.VolumeName, back.VolumeName)
+		}
+		// Kubelet can still report the killed incarnation as Ready.
+		if back.ContainerID == "" || back.ContainerID == old.ContainerID {
+			last = fmt.Errorf("%s has not published a new container ID", old.Name)
+			return false, nil
 		}
 		if !cluster.PodReady(&back.Pod) {
 			last = fmt.Errorf("%s not Ready", old.Name)
@@ -1951,12 +1964,15 @@ func (sr *soakRunner) waitRejoin(ctx context.Context, old cluster.Member, bound 
 	return sr.waitHealthy(ctx, bound)
 }
 
-func (sr *soakRunner) killMember(t *testing.T, ep *SoakEpisode, rec *episodeRecord, m cluster.Member, runID string) (string, time.Time) {
+func (sr *soakRunner) killMember(t *testing.T, ep *SoakEpisode, rec *episodeRecord, m cluster.Member, runID string) (cluster.Member, time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	live, err := cluster.RefreshMember(ctx, sr.fe.kube, sr.fe.env.Namespace, m.Name)
 	if err != nil || live.ContainerID == "" {
 		sr.blockf(t, rec, "refresh %s container: %v", m.Name, err)
+	}
+	if live.VolumeName == "" {
+		sr.blockf(t, rec, "%s: bound volume for PVC %s was not observed before kill", live.Name, live.PVCName)
 	}
 	kctx, kcancel := context.WithTimeout(ctx, 90*time.Second)
 	ack, err := sr.hostRequest(kctx, ep, cluster.HostRequest{
@@ -1970,7 +1986,41 @@ func (sr *soakRunner) killMember(t *testing.T, ep *SoakEpisode, rec *episodeReco
 	if !killEvidenceShowsDeath(ack.Evidence, live.ContainerID) {
 		sr.blockf(t, rec, "kill evidence did not show %s stopped:\n%s", live.ContainerID, truncate([]byte(ack.Evidence), 800))
 	}
-	return live.ContainerID, time.Now().UTC()
+	return live, time.Now().UTC()
+}
+
+// recordFailoverRunReads preserves one direct observation per available member.
+// Reads while a member is down are diagnostic. Once all voters have rejoined,
+// every member must return the same acknowledged terminal run.
+func (sr *soakRunner) recordFailoverRunReads(t *testing.T, rec *episodeRecord, jobID, runID string, rejoined bool) {
+	t.Helper()
+	reads, _ := rec.Observations["failover_run_reads"].([]map[string]any)
+	var problems []string
+	for _, m := range sr.liveMembers() {
+		started := time.Now().UTC()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		run, err := sr.fe.httpAPI.GetRun(ctx, m.HTTPBase(), jobID, runID)
+		cancel()
+		read := map[string]any{
+			"member": m.Name, "pod_uid": m.UID, "container_id": m.ContainerID,
+			"job_id": jobID, "run_id": runID, "rejoined": rejoined, "observed_at": started,
+		}
+		switch {
+		case err != nil:
+			read["error"] = err.Error()
+			problems = append(problems, fmt.Sprintf("%s: %v", m.Name, err))
+		case run.ID != runID || run.JobID != jobID || run.Status != "succeeded":
+			read["observed_run_id"], read["observed_job_id"], read["status"] = run.ID, run.JobID, run.Status
+			problems = append(problems, fmt.Sprintf("%s: read run %s for job %s in state %q", m.Name, run.ID, run.JobID, run.Status))
+		default:
+			read["status"] = run.Status
+		}
+		reads = append(reads, read)
+	}
+	rec.Observations["failover_run_reads"] = reads
+	if rejoined && len(problems) > 0 {
+		sr.failf(t, rec, "acknowledged run %s was not read back on all rejoined members: %v", runID, problems)
+	}
 }
 
 func (sr *soakRunner) cordon(t *testing.T, ep *SoakEpisode, rec *episodeRecord, m cluster.Member) {
@@ -2056,7 +2106,7 @@ func (sr *soakRunner) ownerKill(t *testing.T, ep *SoakEpisode, rec *episodeRecor
 		sr.blockf(t, rec, "%s invalidated: leader moved to %s before the kill", kind, now.LeaderPod)
 	}
 	sr.setFaulted(owner.Name, kind)
-	cid, killedAt := sr.killMember(t, ep, rec, owner, e.RunID)
+	killed, killedAt := sr.killMember(t, ep, rec, owner, e.RunID)
 	sr.fe.sink.Release(e.RunID)
 
 	var recovered cluster.Lease
@@ -2102,17 +2152,19 @@ func (sr *soakRunner) ownerKill(t *testing.T, ep *SoakEpisode, rec *episodeRecor
 	e.Final = final.Status
 	sr.mu.Unlock()
 
+	sr.recordFailoverRunReads(t, rec, job.ID, e.RunID, false)
 	if err := sr.restartNode(ep, owner); err != nil {
 		sr.failf(t, rec, "restart %s: %v", owner.Name, err)
 	}
 	restarted = true
-	after, err := sr.waitRejoin(ctx, owner, sr.w.Failover.RejoinBound.Duration)
+	after, err := sr.waitRejoin(ctx, killed, sr.w.Failover.RejoinBound.Duration)
 	if err != nil {
 		sr.failf(t, rec, "%s did not rejoin with its retained volume and address: %v", owner.Name, err)
 	}
 	sr.setFaulted(owner.Name, "")
+	sr.recordFailoverRunReads(t, rec, job.ID, e.RunID, true)
 	return map[string]any{
-		"kind": kind, "owner": owner.Name, "owner_node": owner.Node, "container_id": cid,
+		"kind": kind, "owner": owner.Name, "owner_node": owner.Node, "container_id": killed.ContainerID,
 		"killed_at": killedAt, "run_id": e.RunID, "lease_before": lease, "lease_after": recovered,
 		"recovery_seconds": recoverySeconds, "leader_before": ms.LeaderPod, "leader_after": after.LeaderPod,
 		"block_starts": len(sr.fe.sink.StartsFor(e.RunID, cluster.BlockStep)),
@@ -2137,7 +2189,7 @@ func (sr *soakRunner) leaderKill(t *testing.T, ep *SoakEpisode, rec *episodeReco
 		}
 	}()
 	sr.setFaulted(leader.Name, KillLeaderOnly)
-	cid, killedAt := sr.killMember(t, ep, rec, leader, "")
+	killed, killedAt := sr.killMember(t, ep, rec, leader, "")
 
 	var newLeader string
 	ectx, ecancel := context.WithTimeout(ctx, sr.w.Failover.RecoveryBound.Duration)
@@ -2167,12 +2219,12 @@ func (sr *soakRunner) leaderKill(t *testing.T, ep *SoakEpisode, rec *episodeReco
 		sr.failf(t, rec, "restart %s: %v", leader.Name, err)
 	}
 	restarted = true
-	if _, err := sr.waitRejoin(ctx, leader, sr.w.Failover.RejoinBound.Duration); err != nil {
+	if _, err := sr.waitRejoin(ctx, killed, sr.w.Failover.RejoinBound.Duration); err != nil {
 		sr.failf(t, rec, "%s did not rejoin with its retained volume and address: %v", leader.Name, err)
 	}
 	sr.setFaulted(leader.Name, "")
 	return map[string]any{
-		"kind": KillLeaderOnly, "killed": leader.Name, "node": leader.Node, "container_id": cid,
+		"kind": KillLeaderOnly, "killed": leader.Name, "node": leader.Node, "container_id": killed.ContainerID,
 		"killed_at": killedAt, "new_leader": newLeader, "election_seconds": electionSeconds,
 		"progress_while_degraded": degraded,
 	}
