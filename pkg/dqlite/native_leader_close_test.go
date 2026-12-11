@@ -38,13 +38,6 @@ func TestLeaderCloseImmediatelyAfterCommitSurvivesRestart(t *testing.T) {
 		reserveLoopbackAddress(t, ctx, "127.0.0.1"),
 	}
 	apps := make([]*dqliteapp.App, len(dirs))
-	for idx := range dirs {
-		var seeds []string
-		if idx > 0 {
-			seeds = addrs[:1]
-		}
-		apps[idx] = startNode(t, ctx, dirs[idx], addrs[idx], seeds)
-	}
 	defer func() {
 		for _, app := range apps {
 			if app != nil {
@@ -52,6 +45,13 @@ func TestLeaderCloseImmediatelyAfterCommitSurvivesRestart(t *testing.T) {
 			}
 		}
 	}()
+	for idx := range dirs {
+		var seeds []string
+		if idx > 0 {
+			seeds = addrs[:1]
+		}
+		apps[idx] = startNode(t, ctx, dirs[idx], addrs[idx], seeds)
+	}
 
 	// Discover the leader before the write burst so Close() runs immediately
 	// after the final commit without extra discovery round trips giving the
