@@ -6,6 +6,7 @@ import {
   loadFixtureDefinition,
   loadFixtureDefinitions,
   triggerJob,
+  uniqueSuffix,
 } from "./helpers/fixtures";
 
 function shortId(value: string) {
@@ -81,11 +82,20 @@ test("jobs live activity de-duplicates terminal events and resolves aliases", as
   const definitions = await loadFixtureDefinitions("run-history.job.yaml");
   const successAlias = String(definitions[0]?.metadata?.alias);
   const failureAlias = String(definitions[1]?.metadata?.alias);
-  await applyDefinitions(request, ...definitions);
+  // The shared server's cron fixtures can fill the last-20 feed while this
+  // test is waiting for its two runs. Select a namespace for this fixture only.
+  const namespace = `activity-${uniqueSuffix()}`;
+  for (const definition of definitions) {
+    definition.metadata = { ...definition.metadata, namespace };
+  }
+  const defaultJob = await loadFixtureDefinition("minimal.job.yaml");
+  await applyDefinitions(request, defaultJob, ...definitions);
   const successJob = await findJobByAlias(request, successAlias);
   const failureJob = await findJobByAlias(request, failureAlias);
 
   await page.goto("/jobs");
+  await page.getByTestId("namespace-switcher").selectOption(namespace);
+  await expect(page.getByTestId("job-row")).toHaveCount(2);
   await expect(page.locator('[data-testid="job-row"]', { hasText: successAlias }).first()).toBeVisible();
   await expect(page.locator('[data-testid="job-row"]', { hasText: failureAlias }).first()).toBeVisible();
 
