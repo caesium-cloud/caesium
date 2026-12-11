@@ -127,7 +127,11 @@ func startNode(t *testing.T, ctx context.Context, dir, address string, cluster [
 
 	readyCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	require.NoError(t, app.Ready(readyCtx))
+	err = app.Ready(readyCtx)
+	if err != nil {
+		_ = app.Close()
+	}
+	require.NoError(t, err)
 	return app
 }
 
