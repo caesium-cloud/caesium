@@ -205,11 +205,25 @@ func TestNativeSharedObjectNamespaceUpgradeKeepsChildRows(t *testing.T) {
 		require.ErrorContains(t, db.Exec("INSERT INTO notification_policies (id, namespace, name, channel_id, event_types, enabled, created_at, updated_at) VALUES (?, 'default', 'orphan', ?, '[]', 1, ?, ?)", uuid.New(), uuid.New(), now, now).Error, "FOREIGN KEY", "run %d: policy FK must still reference notification_channels", run)
 	}
 	mu.Lock()
+	autoMigrateAgentDrops := drops["agent_profiles"]
+	autoMigrateChannelDrops := drops["notification_channels"]
+	mu.Unlock()
+	t.Logf("parent/child table rebuilds across two AutoMigrate runs: agent_profiles=%d notification_channels=%d", autoMigrateAgentDrops, autoMigrateChannelDrops)
+	// Tightening agent_profiles.namespace must rebuild agent_profiles once on
+	// the upgrade run and not again on the idempotent second run.
+	require.Equal(t, 1, autoMigrateAgentDrops, "agent_profiles must be rebuilt once when namespace is tightened")
+	require.Zero(t, autoMigrateChannelDrops, "notification_channels must not be rebuilt when only adding a column")
+
+	// Still prove that an explicit parent rebuild of notification_channels keeps
+	// notification_policies intact without firing ON DELETE CASCADE.
+	require.NoError(t, db.Migrator().AlterColumn(&models.NotificationChannel{}, "Enabled"))
+	var policyCount int64
+	require.NoError(t, db.Raw("SELECT count(*) FROM notification_policies").Scan(&policyCount).Error)
+	require.Equal(t, int64(len(policies)), policyCount, "ON DELETE CASCADE fired during explicit notification_channels rebuild")
+	assertSharedNSForeignKeysOn(t, db)
+	mu.Lock()
 	defer mu.Unlock()
-	t.Logf("parent/child table rebuilds across two AutoMigrate runs: %v", drops)
-	// The probe is only meaningful if the parents were actually rebuilt.
-	require.Positive(t, drops["agent_profiles"], "agent_profiles must be rebuilt (namespace tightened)")
-	require.Positive(t, drops["notification_channels"], "notification_channels rebuild (default-value branch) not exercised")
+	require.Equal(t, 1, drops["notification_channels"], "explicit notification_channels rebuild not exercised")
 }
 
 func assertSharedNSForeignKeysOn(t *testing.T, db *gorm.DB) {
