@@ -23,6 +23,10 @@ const (
 	defaultQueryLimit = 200
 	maxQueryLimit     = 1000
 	queryTimeout      = 10 * time.Second
+	// maxBadConnRetries matches database/sql.maxBadConnRetries so a pinned
+	// *sql.Conn query recovers from stale pooled connections (driver.ErrBadConn)
+	// the same way (*sql.DB).QueryContext does.
+	maxBadConnRetries = 2
 )
 
 var (
@@ -145,21 +149,41 @@ func (s *Service) Query(req QueryRequest) (resp *QueryResponse, err error) {
 		return nil, withQueryStage(queryStageConnection, err)
 	}
 
-	conn, err := sqlDB.Conn(ctx)
-	if err != nil {
-		return nil, withQueryStage(queryStageConnection, err)
+	var (
+		conn    *sql.Conn
+		rows    *sql.Rows
+		cleanup func() error
+	)
+	started := time.Now()
+	for attempt := 0; attempt <= maxBadConnRetries; attempt++ {
+		var connErr error
+		conn, connErr = sqlDB.Conn(ctx)
+		if connErr != nil {
+			return nil, withQueryStage(queryStageConnection, connErr)
+		}
+
+		rows, cleanup, err = s.queryRows(ctx, conn, query)
+		if err == nil {
+			break
+		}
+		// Only the primary error determines whether the query can be retried.
+		retry := errors.Is(err, driver.ErrBadConn)
+		if cleanup != nil {
+			err = errors.Join(err, cleanup())
+		}
+		_ = conn.Close()
+		conn = nil
+		if !retry || ctx.Err() != nil || attempt == maxBadConnRetries {
+			return nil, withQueryStage(queryStageExecute, err)
+		}
 	}
 	defer func() {
-		if closeErr := conn.Close(); err == nil && closeErr != nil {
-			err = withQueryStage(queryStageCleanup, closeErr)
+		if conn != nil {
+			if closeErr := conn.Close(); err == nil && closeErr != nil {
+				err = withQueryStage(queryStageCleanup, closeErr)
+			}
 		}
 	}()
-
-	started := time.Now()
-	rows, cleanup, err := s.queryRows(ctx, conn, query)
-	if err != nil {
-		return nil, withQueryStage(queryStageExecute, err)
-	}
 	defer func() {
 		if cleanupErr := cleanup(); cleanupErr != nil {
 			resp = nil
@@ -267,7 +291,11 @@ func (s *Service) queryRows(ctx context.Context, conn *sql.Conn, query string) (
 
 	rows, err := conn.QueryContext(ctx, query)
 	if err != nil {
-		return nil, nil, errors.Join(err, reset())
+		if errors.Is(err, driver.ErrBadConn) {
+			discard()
+			return nil, nil, err
+		}
+		return nil, reset, err
 	}
 
 	return rows, func() error {
