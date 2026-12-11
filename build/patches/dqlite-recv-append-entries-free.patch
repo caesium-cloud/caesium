@@ -1,0 +1,140 @@
+diff --git a/src/raft/recv_append_entries.c b/src/raft/recv_append_entries.c
+index 35a9c69..f29692a 100644
+--- a/src/raft/recv_append_entries.c
++++ b/src/raft/recv_append_entries.c
+@@ -136,15 +136,6 @@ int recvAppendEntries(struct raft *r,
+ reply:
+ 	result->term = r->current_term;
+ 
+-	/* Free the entries batch, if any. */
+-	if (args->n_entries > 0 && args->entries[0].batch != NULL) {
+-		raft_free(args->entries[0].batch);
+-	}
+-
+-	if (args->entries != NULL) {
+-		raft_free(args->entries);
+-	}
+-
+ 	message.type = RAFT_IO_APPEND_ENTRIES_RESULT;
+ 	message.server_id = id;
+ 	message.server_address = address;
+@@ -161,6 +152,16 @@ reply:
+ 		return rv;
+ 	}
+ 
++	/* Free the entries batch only after send succeeds. Returning a non-zero
++	 * status transfers cleanup responsibility back to recvMessage(). */
++	if (args->n_entries > 0 && args->entries[0].batch != NULL) {
++		raft_free(args->entries[0].batch);
++	}
++
++	if (args->entries != NULL) {
++		raft_free(args->entries);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/test/raft/integration/test_replication.c b/test/raft/integration/test_replication.c
+index f5a9c7a..03670be 100644
+--- a/test/raft/integration/test_replication.c
++++ b/test/raft/integration/test_replication.c
+@@ -1,6 +1,7 @@
+ #include "../../../src/raft/configuration.h"
+ #include "../../../src/raft/flags.h"
+ #include "../../../src/raft/progress.h"
++#include "../../../src/raft/recv.h"
+ #include "../lib/cluster.h"
+ #include "../../lib/runner.h"
+ 
+@@ -1275,3 +1276,90 @@ TEST(replication, receiveSameWithPendingSend, setUp, tearDown, 0, NULL)
+     CLUSTER_STEP_UNTIL_APPLIED(2, 3, 1000);
+     return MUNIT_OK;
+ }
++
++static int (*savedAppendEntriesSend)(struct raft_io *,
++                                     struct raft_io_send *,
++                                     const struct raft_message *,
++                                     raft_io_send_cb);
++static unsigned appendEntriesSendFailures;
++
++static int failAppendEntriesResultSend(struct raft_io *io,
++                                       struct raft_io_send *req,
++                                       const struct raft_message *message,
++                                       raft_io_send_cb cb)
++{
++    if (message->type == RAFT_IO_APPEND_ENTRIES_RESULT) {
++        appendEntriesSendFailures++;
++        return RAFT_NOCONNECTION;
++    }
++    return savedAppendEntriesSend(io, req, message, cb);
++}
++
++static void initSingleEntryAppendMessage(struct raft_message *message,
++                                         raft_id leader_id,
++                                         const char *leader_addr,
++                                         raft_term term,
++                                         raft_index prev_index,
++                                         raft_term prev_term,
++                                         raft_index leader_commit)
++{
++    struct raft_entry *entries = raft_calloc(1, sizeof *entries);
++    void *batch = raft_calloc(1, 8);
++    munit_assert_not_null(entries);
++    munit_assert_not_null(batch);
++    entries[0].term = term;
++    entries[0].type = RAFT_COMMAND;
++    entries[0].buf.base = batch;
++    entries[0].buf.len = 8;
++    entries[0].batch = batch;
++
++    memset(message, 0, sizeof *message);
++    message->type = RAFT_IO_APPEND_ENTRIES;
++    message->server_id = leader_id;
++    message->server_address = leader_addr;
++    message->append_entries.term = term;
++    message->append_entries.prev_log_index = prev_index;
++    message->append_entries.prev_log_term = prev_term;
++    message->append_entries.entries = entries;
++    message->append_entries.n_entries = 1;
++    message->append_entries.leader_commit = leader_commit;
++}
++
++/* Returning RAFT_NOCONNECTION synchronously when replying to an AppendEntries
++ * RPC with entries must not double-free the entries batch. */
++TEST(replication, recvSendNoConnection, setUp, tearDown, 0, NULL)
++{
++    struct fixture *f = data;
++    struct raft *leader;
++    struct raft *follower;
++    struct raft_message message;
++
++    BOOTSTRAP_START_AND_ELECT;
++    CLUSTER_MAKE_PROGRESS;
++
++    leader = CLUSTER_RAFT(0);
++    follower = CLUSTER_RAFT(1);
++    savedAppendEntriesSend = follower->io->send;
++    appendEntriesSendFailures = 0;
++    follower->io->send = failAppendEntriesResultSend;
++
++    /* Duplicate entry already present in the follower log (async=false). */
++    initSingleEntryAppendMessage(&message, leader->id, leader->address,
++                                 follower->current_term, 2, 2,
++                                 leader->commit_index);
++    recvCb(follower->io, &message);
++
++    /* Stale term rejection with entries (match < 0). */
++    initSingleEntryAppendMessage(&message, leader->id, leader->address,
++                                 follower->current_term - 1, 2, 1,
++                                 leader->commit_index);
++    recvCb(follower->io, &message);
++
++    follower->io->send = savedAppendEntriesSend;
++    savedAppendEntriesSend = NULL;
++
++    munit_assert_uint(appendEntriesSendFailures, ==, 2);
++    ASSERT_FOLLOWER(1);
++    CLUSTER_MAKE_PROGRESS;
++    return MUNIT_OK;
++}
