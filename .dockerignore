@@ -9,7 +9,9 @@ build
 # COPYs this file, so it must remain in the build context.
 !build/triage-agent.sh
 !build/patches/
+!build/patches/dqlite-bound-pending-sends.patch
 !build/patches/dqlite-query-schema.patch
+!build/patches/dqlite-recv-append-entries-free.patch
 !build/patches/go-conn-close.patch
 tools
 **/*_test.go

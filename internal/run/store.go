@@ -37,7 +37,30 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
+
+var (
+	jobRunSelectColumns  = qualifiedModelColumns("job_runs", &models.JobRun{})
+	taskRunSelectColumns = qualifiedModelColumns("task_runs", &models.TaskRun{})
+)
+
+// qualifiedModelColumns enumerates a model's concrete DB columns qualified by
+// table name (for example "job_runs.namespace, job_runs.id, ..."). Using an
+// explicit list instead of `table.*` prevents column-position drift during
+// mixed-version rolling upgrades when an older dqlite leader serves a query
+// whose schema changed via ALTER TABLE.
+func qualifiedModelColumns(table string, model any) string {
+	s, err := schema.Parse(model, &sync.Map{}, schema.NamingStrategy{})
+	if err != nil {
+		panic(fmt.Sprintf("parse %s schema: %v", table, err))
+	}
+	cols := make([]string, 0, len(s.DBNames))
+	for _, name := range s.DBNames {
+		cols = append(cols, table+"."+name)
+	}
+	return strings.Join(cols, ", ")
+}
 
 type Status string
 
@@ -6750,7 +6773,7 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 	}
 
 	q := authz.NamespaceFilter(db.Table("job_runs").
-		Select("job_runs.*, jobs.alias as job_alias, triggers.type as trigger_type, triggers.alias as trigger_alias").
+		Select(jobRunSelectColumns+", jobs.alias as job_alias, triggers.type as trigger_type, triggers.alias as trigger_alias").
 		Joins("join jobs on jobs.id = job_runs.job_id").
 		Joins("left join triggers on triggers.id = job_runs.trigger_id").
 		Where("job_runs.job_id = ? AND job_runs.quarantine IS NOT TRUE", jobID), "job_runs.namespace").
@@ -6892,7 +6915,7 @@ func (s *Store) loadRunWithDB(conn *gorm.DB, runID uuid.UUID) (*JobRun, error) {
 
 	// Use a JOIN to fetch job and trigger information for human readability
 	err := conn.Table("job_runs").
-		Select("job_runs.*, jobs.alias as job_alias, jobs.labels as job_labels, triggers.type as trigger_type, triggers.alias as trigger_alias").
+		Select(jobRunSelectColumns+", jobs.alias as job_alias, jobs.labels as job_labels, triggers.type as trigger_type, triggers.alias as trigger_alias").
 		Joins("left join jobs on jobs.id = job_runs.job_id").
 		Joins("left join triggers on triggers.id = job_runs.trigger_id").
 		Where("job_runs.id = ?", runID).
