@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,31 @@ func TestQueryCompletesWithDqliteWriterCheckedOut(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &reply))
 	require.True(t, reply.ReadOnly)
 	require.Equal(t, [][]any{{float64(42)}}, reply.Rows)
+
+	// Sever the idle read connection's underlying dqlite session without
+	// informing database/sql so the pool serves a stale connection (matching a
+	// post-failover / reset socket). POST /v1/database/query must discard it
+	// on driver.ErrBadConn and succeed on a fresh connection.
+	readPool, err := db.ReadConnectionPool(router.Catalog())
+	require.NoError(t, err)
+	staleConn, err := readPool.Conn(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, staleConn.Raw(func(raw any) error {
+		return raw.(driver.Conn).Close()
+	}))
+	require.NoError(t, staleConn.Close())
+
+	retryReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/database/query",
+		strings.NewReader(`{"sql":"SELECT value FROM probe"}`))
+	retryReq.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	retryRec := httptest.NewRecorder()
+	e.ServeHTTP(retryRec, retryReq)
+	require.Equal(t, http.StatusOK, retryRec.Code, "%s", retryRec.Body.String())
+	var retryReply dbsvc.QueryResponse
+	require.NoError(t, json.Unmarshal(retryRec.Body.Bytes(), &retryReply))
+	require.True(t, retryReply.ReadOnly)
+	require.Equal(t, [][]any{{float64(42)}}, retryReply.Rows)
+
 	_, err = conn.ExecContext(t.Context(), "INSERT INTO probe VALUES (43)")
 	require.NoError(t, err, "the writer remains available to its holder after inspection")
 }
