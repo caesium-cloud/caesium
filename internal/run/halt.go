@@ -250,45 +250,48 @@ func (s *Store) haltReasonTx(tx *gorm.DB, runID, failedTaskID uuid.UUID) (string
 // without the edge walk.
 func (s *Store) HasReleasablePending(runID uuid.UUID) (bool, error) {
 	var releasable bool
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var rows []models.TaskRun
-		if err := tx.Select("id", "task_id", "outstanding_predecessors").
-			Where("job_run_id = ? AND status = ?", runID, string(TaskStatusPending)).
-			Find(&rows).Error; err != nil {
-			return err
-		}
-		checked := make(map[uuid.UUID]bool, len(rows))
-		for i := range rows {
-			row := &rows[i]
-			if row.OutstandingPredecessors == 0 {
-				releasable = true
-				return nil
+	err := withStoreBusyRetry(func() error {
+		releasable = false
+		return s.db.Transaction(func(tx *gorm.DB) error {
+			var rows []models.TaskRun
+			if err := tx.Select("id", "task_id", "outstanding_predecessors").
+				Where("job_run_id = ? AND status = ?", runID, string(TaskStatusPending)).
+				Find(&rows).Error; err != nil {
+				return err
 			}
-			if done, ok := checked[row.TaskID]; ok {
-				if done {
+			checked := make(map[uuid.UUID]bool, len(rows))
+			for i := range rows {
+				row := &rows[i]
+				if row.OutstandingPredecessors == 0 {
 					releasable = true
 					return nil
 				}
-				continue
-			}
-			statuses, err := s.predecessorStatusesTx(tx, runID, row.TaskID)
-			if err != nil {
-				return err
-			}
-			allTerminal := true
-			for _, st := range statuses {
-				if !IsTerminal(st) {
-					allTerminal = false
-					break
+				if done, ok := checked[row.TaskID]; ok {
+					if done {
+						releasable = true
+						return nil
+					}
+					continue
+				}
+				statuses, err := s.predecessorStatusesTx(tx, runID, row.TaskID)
+				if err != nil {
+					return err
+				}
+				allTerminal := true
+				for _, st := range statuses {
+					if !IsTerminal(st) {
+						allTerminal = false
+						break
+					}
+				}
+				checked[row.TaskID] = allTerminal
+				if allTerminal {
+					releasable = true
+					return nil
 				}
 			}
-			checked[row.TaskID] = allTerminal
-			if allTerminal {
-				releasable = true
-				return nil
-			}
-		}
-		return nil
+			return nil
+		})
 	})
 	return releasable, err
 }
