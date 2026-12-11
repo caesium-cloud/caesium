@@ -84,6 +84,7 @@ func TestQueryLeavesPoolWritable(t *testing.T) {
 type badConnScriptConnector struct {
 	onPragma func(attempt int32) error
 	onQuery  func(attempt int32) error
+	onReset  func(attempt int32) error
 	attempts atomic.Int32
 	resets   atomic.Int32
 }
@@ -105,6 +106,11 @@ func (c *badConnScriptConn) Begin() (driver.Tx, error)           { return nil, e
 func (c *badConnScriptConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	if strings.EqualFold(strings.TrimSpace(query), "PRAGMA query_only = OFF") {
 		c.connector.resets.Add(1)
+		if c.connector.onReset != nil {
+			if err := c.connector.onReset(c.connector.attempts.Load()); err != nil {
+				return nil, err
+			}
+		}
 		return driver.RowsAffected(0), nil
 	}
 	attempt := c.connector.attempts.Add(1)
@@ -168,9 +174,11 @@ func TestQueryRetriesDriverErrBadConnOnly(t *testing.T) {
 		name         string
 		onPragma     func(int32) error
 		onQuery      func(int32) error
+		onReset      func(int32) error
 		wantAttempts int32
 		wantResets   int32
 		wantErr      error
+		wantResetErr error
 		wantStage    string
 		wantVal      int64
 	}{
@@ -218,11 +226,32 @@ func TestQueryRetriesDriverErrBadConnOnly(t *testing.T) {
 			wantErr:      lockedErr,
 			wantStage:    queryStageExecute,
 		},
+		{
+			name: "does not retry a locked query after a bad conn during reset",
+			onQuery: func(attempt int32) error {
+				if attempt == 1 {
+					return lockedErr
+				}
+				return nil
+			},
+			onReset: func(attempt int32) error {
+				if attempt == 1 {
+					return driver.ErrBadConn
+				}
+				return nil
+			},
+			wantAttempts: 1,
+			wantResets:   1,
+			wantErr:      lockedErr,
+			wantResetErr: driver.ErrBadConn,
+			wantStage:    queryStageExecute,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			connector := &badConnScriptConnector{
 				onPragma: tc.onPragma,
 				onQuery:  tc.onQuery,
+				onReset:  tc.onReset,
 			}
 			sqlDB := sql.OpenDB(connector)
 			t.Cleanup(func() { _ = sqlDB.Close() })
@@ -235,6 +264,9 @@ func TestQueryRetriesDriverErrBadConnOnly(t *testing.T) {
 			require.Equal(t, tc.wantResets, connector.resets.Load())
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
+				if tc.wantResetErr != nil {
+					require.ErrorIs(t, err, tc.wantResetErr)
+				}
 				require.Equal(t, tc.wantStage, QueryStage(err))
 				require.Nil(t, resp)
 				return

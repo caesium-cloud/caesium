@@ -166,9 +166,14 @@ func (s *Service) Query(req QueryRequest) (resp *QueryResponse, err error) {
 		if err == nil {
 			break
 		}
+		// Only the primary error determines whether the query can be retried.
+		retry := errors.Is(err, driver.ErrBadConn)
+		if cleanup != nil {
+			err = errors.Join(err, cleanup())
+		}
 		_ = conn.Close()
 		conn = nil
-		if !errors.Is(err, driver.ErrBadConn) || ctx.Err() != nil || attempt == maxBadConnRetries {
+		if !retry || ctx.Err() != nil || attempt == maxBadConnRetries {
 			return nil, withQueryStage(queryStageExecute, err)
 		}
 	}
@@ -290,7 +295,7 @@ func (s *Service) queryRows(ctx context.Context, conn *sql.Conn, query string) (
 			discard()
 			return nil, nil, err
 		}
-		return nil, nil, errors.Join(err, reset())
+		return nil, reset, err
 	}
 
 	return rows, func() error {
