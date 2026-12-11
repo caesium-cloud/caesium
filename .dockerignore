@@ -12,6 +12,7 @@ build
 !build/patches/dqlite-append-truncate.patch
 !build/patches/dqlite-bound-pending-sends.patch
 !build/patches/dqlite-query-schema.patch
+!build/patches/dqlite-recv-append-entries-free.patch
 !build/patches/go-conn-close.patch
 tools
 **/*_test.go

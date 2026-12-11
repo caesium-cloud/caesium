@@ -203,7 +203,7 @@ func (s *Store) latestTerminalTaskRunsByName(ctx context.Context, runID uuid.UUI
 	var rows []runDiffTaskRunRow
 	if err := s.db.WithContext(ctx).
 		Table("task_runs").
-		Select("task_runs.*, tasks.name AS task_name").
+		Select(taskRunSelectColumns+", tasks.name AS task_name").
 		Joins("JOIN tasks ON tasks.id = task_runs.task_id").
 		Where("task_runs.job_run_id = ? AND task_runs.status IN ?", runID, terminalTaskStatuses()).
 		Order("tasks.name ASC, task_runs.attempt ASC, task_runs.terminal_sequence ASC, task_runs.updated_at ASC, task_runs.id ASC").

@@ -267,3 +267,30 @@ func assertDefaultGeneratedKeywordMigration(t *testing.T, db *gorm.DB) {
 	require.Equal(t, "GENERATED", rows[1].First)
 	require.Equal(t, "GENERATED", rows[1].Derived)
 }
+
+func TestAutoMigrateNoOpSkipsTableRecreation(t *testing.T) {
+	db := sqliteMigrationDB(t)
+	require.NoError(t, db.AutoMigrate(&models.Job{}, &models.Backfill{}, &models.JobRun{}))
+
+	var before int64
+	require.NoError(t, db.Raw("PRAGMA schema_version").Scan(&before).Error)
+
+	// Re-running AutoMigrate on an already up-to-date table must not drop and
+	// recreate unchanged columns or bump SQLite's schema cookie.
+	require.NoError(t, db.AutoMigrate(&models.JobRun{}))
+
+	var after int64
+	require.NoError(t, db.Raw("PRAGMA schema_version").Scan(&after).Error)
+	require.Equal(t, before, after, "no-op AutoMigrate must not rebuild unchanged tables")
+
+	// A column appended via ALTER TABLE ADD has a leading space in sqlite_master;
+	// alterColumnDDLChanged must still recognize it as unchanged.
+	raw := "CREATE TABLE `job_runs` (`id` uuid, `namespace` text NOT NULL DEFAULT \"default\")"
+	_, changed, err := alterColumnDDLChanged(raw, "namespace", `text NOT NULL DEFAULT "default"`)
+	require.NoError(t, err)
+	require.False(t, changed)
+
+	_, changed, err = alterColumnDDLChanged(raw, "namespace", "text")
+	require.NoError(t, err)
+	require.True(t, changed)
+}
