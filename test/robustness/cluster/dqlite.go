@@ -4,12 +4,21 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
 	"time"
 
 	"github.com/canonical/go-dqlite/v3/client"
+)
+
+// memberQueryTimeout bounds a single member's dqlite RPC probe inside
+// DiscoverMembership so one unresponsive member cannot consume the caller's
+// entire poll deadline and starve probes of healthy peers.
+var (
+	memberQueryTimeout = 5 * time.Second
+	queryNodeFn        = QueryNode
 )
 
 type DqliteNode struct {
@@ -56,18 +65,20 @@ func DiscoverMembership(ctx context.Context, addresses []string) (Membership, er
 		members []client.NodeInfo
 	}
 	results := make([]result, 0, len(addresses))
-	var lastErr error
+	var errs []error
 	for _, addr := range addresses {
-		leader, members, err := QueryNode(ctx, addr)
+		attemptCtx, cancel := context.WithTimeout(ctx, memberQueryTimeout)
+		leader, members, err := queryNodeFn(attemptCtx, addr)
+		cancel()
 		if err != nil {
-			lastErr = err
+			errs = append(errs, err)
 			continue
 		}
 		results = append(results, result{addr: addr, leader: leader, members: members})
 	}
 	if len(results) != len(addresses) {
-		if lastErr != nil {
-			return Membership{}, fmt.Errorf("dqlite RPCs succeeded on %d/%d advertised members: %w", len(results), len(addresses), lastErr)
+		if len(errs) > 0 {
+			return Membership{}, fmt.Errorf("dqlite RPCs succeeded on %d/%d advertised members: %w", len(results), len(addresses), errors.Join(errs...))
 		}
 		return Membership{}, fmt.Errorf("dqlite RPCs succeeded on %d/%d advertised members", len(results), len(addresses))
 	}
