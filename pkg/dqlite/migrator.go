@@ -76,6 +76,36 @@ func (m Migrator) HasColumn(value any, name string) bool {
 	return count > 0
 }
 
+// MigrateColumn skips no-op column alterations during AutoMigrate.
+// go-dqlite's sql.ColumnType metadata omits declared defaults and nullability,
+// which otherwise causes GORM's generic MigrateColumn to invoke AlterColumn
+// (dropping and recreating the table) for unchanged columns on every startup.
+func (m Migrator) MigrateColumn(dst any, field *schema.Field, columnType gorm.ColumnType) error {
+	if field == nil || field.IgnoreMigration {
+		return nil
+	}
+	var unchanged bool
+	if err := m.RunWithValue(dst, func(stmt *gorm.Statement) error {
+		dataType := m.FullDataTypeOf(field)
+		if len(dataType.Vars) != 0 {
+			return nil
+		}
+		rawDDL, err := m.getRawDDL(stmt.Table)
+		if err != nil {
+			return err
+		}
+		_, changed, err := alterColumnDDLChanged(rawDDL, field.DBName, dataType.SQL)
+		if err != nil {
+			return nil
+		}
+		unchanged = !changed
+		return nil
+	}); err == nil && unchanged {
+		return nil
+	}
+	return m.Migrator.MigrateColumn(dst, field, columnType)
+}
+
 func (m Migrator) AlterColumn(value any, name string) error {
 	return m.RunWithoutForeignKey(func() error {
 		return m.recreateTablePreservingIndexes(value, nil, func(rawDDL string, stmt *gorm.Statement) (string, []any, error) {
@@ -240,36 +270,57 @@ func splitAlterDDL(raw string) (fields []string, open, closeAt int, err error) {
 }
 
 func alterColumnDDL(raw, name, dataType string) (string, error) {
+	sql, _, err := alterColumnDDLChanged(raw, name, dataType)
+	return sql, err
+}
+
+func alterColumnDDLChanged(raw, name, dataType string) (string, bool, error) {
 	fields, open, closeAt, err := splitAlterDDL(raw)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	found := -1
+	changed := false
 	for i, definition := range fields {
 		tokens, err := ddlTokens(definition)
 		if err != nil {
-			return "", fmt.Errorf("invalid DDL field: %w", err)
+			return "", false, fmt.Errorf("invalid DDL field: %w", err)
 		}
 		if len(tokens) == 0 {
-			return "", fmt.Errorf("invalid DDL: empty field")
+			return "", false, fmt.Errorf("invalid DDL: empty field")
 		}
 		if !strings.EqualFold(ddlIdentifier(tokens[0].text), name) {
 			continue
 		}
 		if found >= 0 {
-			return "", fmt.Errorf("ambiguous DDL field %s", name)
+			return "", false, fmt.Errorf("ambiguous DDL field %s", name)
 		}
 		found = i
 		suffix, err := retainedColumnConstraints(definition, tokens)
 		if err != nil {
-			return "", fmt.Errorf("alter field %s: %w", name, err)
+			return "", false, fmt.Errorf("alter field %s: %w", name, err)
 		}
-		fields[i] = tokens[0].text + " " + dataType + suffix
+		replacement := tokens[0].text + " " + dataType + suffix
+		changed = !ddlFieldTokensEqual(tokens, replacement)
+		fields[i] = replacement
 	}
 	if found < 0 {
-		return "", fmt.Errorf("missing DDL field %s", name)
+		return "", false, fmt.Errorf("missing DDL field %s", name)
 	}
-	return raw[:open+1] + strings.Join(fields, ",") + raw[closeAt:], nil
+	return raw[:open+1] + strings.Join(fields, ",") + raw[closeAt:], changed, nil
+}
+
+func ddlFieldTokensEqual(existing []ddlToken, replacement string) bool {
+	replacementTokens, err := ddlTokens(replacement)
+	if err != nil || len(existing) != len(replacementTokens) {
+		return false
+	}
+	for i := range existing {
+		if existing[i].text != replacementTokens[i].text {
+			return false
+		}
+	}
+	return true
 }
 
 func retainedColumnConstraints(definition string, tokens []ddlToken) (string, error) {
