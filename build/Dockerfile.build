@@ -15,8 +15,10 @@ WORKDIR /bld/dqlite
 COPY build/patches/dqlite-query-schema.patch /tmp/dqlite-query-schema.patch
 # Bound the disconnected peer's send queue before its dial finishes (#583).
 COPY build/patches/dqlite-bound-pending-sends.patch /tmp/dqlite-bound-pending-sends.patch
-RUN git apply --check /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch && \
-    git apply /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch
+# Never truncate committed entries on local append failure (#587).
+COPY build/patches/dqlite-append-truncate.patch /tmp/dqlite-append-truncate.patch
+RUN git apply --check /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-append-truncate.patch && \
+    git apply /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-append-truncate.patch
 # --enable-static also emits /usr/lib/libdqlite.a alongside the shared library.
 # The shared library is what the release image links (unchanged); the archive is
 # what build/Dockerfile's `cli-static` stage links for the bare-host CLI
@@ -27,9 +29,10 @@ RUN autoreconf -i && \
     CXXFLAGS="-Wno-error=maybe-musttail-local-addr" \
     ./configure --disable-backtrace --prefix=/usr --enable-static && \
     make -j$(nproc) install && \
-    make -j$(nproc) raft-uv-integration-test \
+    make -j$(nproc) raft-uv-integration-test raft-core-integration-test \
         CFLAGS="-Wno-error=maybe-musttail-local-addr -Wno-error=suggest-attribute=noreturn" && \
-    ./raft-uv-integration-test send/
+    ./raft-uv-integration-test send/ && \
+    ./raft-core-integration-test replication/
 
 # -------- Stage 2: Lean builder for compiling the release binary --------
 FROM golang:1.27.1-alpine3.23 AS builder

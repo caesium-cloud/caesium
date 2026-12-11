@@ -1,0 +1,528 @@
+diff --git a/src/raft.h b/src/raft.h
+index da75344..194ae80 100644
+--- a/src/raft.h
++++ b/src/raft.h
+@@ -2185,4 +2185,19 @@ RAFT_API unsigned raft_fixture_n_recv(struct raft_fixture *f,
+  */
+ RAFT_API void raft_fixture_make_unavailable(struct raft_fixture *f, unsigned i);
+ 
++/**
++ * Stop the @i'th server by calling raft_close() (canceling any pending I/O
++ * requests with RAFT_CANCELED, matching uvClose/uvAppendClose) while keeping
++ * its durable storage intact so it can later be restarted.
++ */
++RAFT_API void raft_fixture_stop(struct raft_fixture *f, unsigned i);
++
++/**
++ * Restart a previously stopped @i'th server from its durable storage with a
++ * fresh FSM.
++ */
++RAFT_API int raft_fixture_restart(struct raft_fixture *f,
++				  unsigned i,
++				  struct raft_fsm *fsm);
++
+ #endif /* RAFT_H */
+diff --git a/src/raft/fixture.c b/src/raft/fixture.c
+index 5ba4c19..50926ab 100644
+--- a/src/raft/fixture.c
++++ b/src/raft/fixture.c
+@@ -34,6 +34,7 @@
+ struct raft_fixture_server
+ {
+ 	bool alive;                /* If false, the server is down. */
++	bool closed;               /* If true, raft_close() has already run. */
+ 	raft_id id;                /* Server ID. */
+ 	char address[16];          /* Server address (stringified ID). */
+ 	struct raft_tracer tracer; /* Tracer. */
+@@ -267,6 +268,37 @@ static int ioMethodStart(struct raft_io *raft_io,
+ 	return 0;
+ }
+ 
++/* Cancel any queued append requests after an append failure, matching
++ * uv_append.c's in-order append guarantee (uvAppendFinishPendingRequests). */
++static void ioCancelPendingAppends(struct io *io, int status)
++{
++	queue canceled;
++	queue *head;
++	queue *next;
++	queue_init(&canceled);
++	for (head = queue_head(&io->requests); head != &io->requests;
++	     head = next) {
++		struct ioRequest *r = QUEUE_DATA(head, struct ioRequest, queue);
++		next = queue_next(head);
++		if (r->type == APPEND) {
++			queue_remove(head);
++			queue_insert_tail(&canceled, head);
++		}
++	}
++	while (!queue_empty(&canceled)) {
++		struct append *a;
++		head = queue_head(&canceled);
++		queue_remove(head);
++		a = QUEUE_DATA(head, struct append, queue);
++		sm_fail(&a->req->sm, FIO_FAIL, status);
++		sm_fini(&a->req->sm);
++		if (a->req->cb != NULL) {
++			a->req->cb(a->req, status);
++		}
++		raft_free(a);
++	}
++}
++
+ /* Flush an append entries request, appending its entries to the local in-memory
+  * log. */
+ static void ioFlushAppend(struct io *s, struct append *append)
+@@ -306,6 +338,9 @@ done:
+ 		append->req->cb(append->req, status);
+ 	}
+ 	raft_free(append);
++	if (status != 0) {
++		ioCancelPendingAppends(s, status);
++	}
+ }
+ 
+ static void ioFlushTruncate(struct io *io, struct truncate *r)
+@@ -548,8 +583,83 @@ static void ioFlushAll(struct io *io)
+ 	}
+ }
+ 
++/* Cancel all pending requests on close, matching uvClose/uvAppendClose. */
++static void ioCancelAll(struct io *io)
++{
++	while (!queue_empty(&io->requests)) {
++		queue *head = queue_head(&io->requests);
++		struct ioRequest *r = QUEUE_DATA(head, struct ioRequest, queue);
++		queue_remove(head);
++		switch (r->type) {
++			case APPEND: {
++				struct append *a = (struct append *)r;
++				sm_fail(&a->req->sm, FIO_FAIL, RAFT_CANCELED);
++				sm_fini(&a->req->sm);
++				if (a->req->cb != NULL) {
++					a->req->cb(a->req, RAFT_CANCELED);
++				}
++				raft_free(a);
++				break;
++			}
++			case TRUNCATE: {
++				struct truncate *t = (struct truncate *)r;
++				sm_fail(&t->req->sm, FIO_FAIL, RAFT_CANCELED);
++				sm_fini(&t->req->sm);
++				raft_free(t->req);
++				raft_free(t);
++				break;
++			}
++			case SEND: {
++				struct send *s = (struct send *)r;
++				if (s->req->cb != NULL) {
++					s->req->cb(s->req, RAFT_CANCELED);
++				}
++				raft_free(s);
++				break;
++			}
++			case TRANSMIT:
++				ioDestroyTransmit((struct transmit *)r);
++				break;
++			case SNAPSHOT_PUT: {
++				struct snapshot_put *sp =
++				    (struct snapshot_put *)r;
++				if (sp->req->cb != NULL) {
++					sp->req->cb(sp->req, RAFT_CANCELED);
++				}
++				raft_free(sp);
++				break;
++			}
++			case SNAPSHOT_GET: {
++				struct snapshot_get *sg =
++				    (struct snapshot_get *)r;
++				if (sg->req->cb != NULL) {
++					sg->req->cb(sg->req, NULL,
++						    RAFT_CANCELED);
++				}
++				raft_free(sg);
++				break;
++			}
++			case ASYNC_WORK: {
++				struct async_work *aw = (struct async_work *)r;
++				if (aw->req->cb != NULL) {
++					aw->req->cb(aw->req, RAFT_CANCELED);
++				}
++				raft_free(aw);
++				break;
++			}
++			case TIMER:
++				raft_free(r);
++				break;
++			default:
++				dqlite_assert(0);
++		}
++	}
++}
++
+ static void ioMethodClose(struct raft_io *raft_io, raft_io_close_cb cb)
+ {
++	struct io *io = raft_io->impl;
++	ioCancelAll(io);
+ 	if (cb != NULL) {
+ 		cb(raft_io);
+ 	}
+@@ -1069,6 +1179,7 @@ static int serverInit(struct raft_fixture *f, unsigned i, struct raft_fsm *fsm)
+ 	}
+ 	f->servers[i] = s;
+ 	s->alive = true;
++	s->closed = false;
+ 	s->id = i + 1;
+ 	sprintf(s->address, "%" PRIu64, s->id);
+ 	rv = ioInit(&s->io, i, &f->time);
+@@ -1090,7 +1201,10 @@ static int serverInit(struct raft_fixture *f, unsigned i, struct raft_fsm *fsm)
+ 
+ static void serverClose(struct raft_fixture_server *s)
+ {
+-	raft_close(&s->raft, NULL);
++	if (!s->closed) {
++		raft_close(&s->raft, NULL);
++		s->closed = true;
++	}
+ 	ioClose(&s->io);
+ 	raft_free(s);
+ }
+@@ -2148,3 +2262,46 @@ void raft_fixture_make_unavailable(struct raft_fixture *f, unsigned i)
+ 	struct raft *r = &f->servers[i]->raft;
+ 	convertToUnavailable(r);
+ }
++
++void raft_fixture_stop(struct raft_fixture *f, unsigned i)
++{
++	struct raft_fixture_server *s = f->servers[i];
++	dqlite_assert(!s->closed);
++	disconnectFromAll(f, i);
++	s->alive = false;
++	s->closed = true;
++	raft_close(&s->raft, NULL);
++	if (f->leader_id == s->id) {
++		f->leader_id = 0;
++	}
++}
++
++int raft_fixture_restart(struct raft_fixture *f,
++			 unsigned i,
++			 struct raft_fsm *fsm)
++{
++	struct raft_fixture_server *s = f->servers[i];
++	struct io *io = s->io.impl;
++	int rv;
++	dqlite_assert(s->closed);
++	io->append_fault_countdown = -1;
++	io->vote_fault_countdown = -1;
++	io->term_fault_countdown = -1;
++	io->send_fault_countdown = -1;
++	rv = raft_init(&s->raft, &s->io, fsm, s->id, s->address);
++	if (rv != 0) {
++		return rv;
++	}
++	raft_set_election_timeout(&s->raft, ELECTION_TIMEOUT);
++	raft_set_heartbeat_timeout(&s->raft, HEARTBEAT_TIMEOUT);
++	raft_set_install_snapshot_timeout(&s->raft, INSTALL_SNAPSHOT_TIMEOUT);
++	s->raft.tracer = NULL;
++	rv = raft_start(&s->raft);
++	if (rv != 0) {
++		return rv;
++	}
++	s->closed = false;
++	reconnectToAll(f, i);
++	s->alive = true;
++	return 0;
++}
+diff --git a/src/raft/replication.c b/src/raft/replication.c
+index d8711d7..5775dd0 100644
+--- a/src/raft/replication.c
++++ b/src/raft/replication.c
+@@ -576,6 +576,24 @@ out:
+ 	index = request->index;
+ 	raft_free(request);
+ 	if (status != 0) {
++		if (r->state == RAFT_UNAVAILABLE) {
++			/* Already shutting down or unavailable: logClose will
++			 * release the in-memory log without violating entry
++			 * state transitions. */
++			return;
++		}
++		if (index <= r->commit_index) {
++			/* A majority of followers already committed/applied at
++			 * least one entry whose local disk write failed, so
++			 * durable storage is now behind the committed
++			 * in-memory log. Truncating committed entries would
++			 * violate Raft safety and abort in sm_move, while
++			 * stepping down to follower would leave durable and
++			 * logical log indexes out of step. Require a restart
++			 * by transitioning to unavailable. */
++			convertToUnavailable(r);
++			return;
++		}
+ 		if (index <= logLastIndex(r->log)) {
+ 			logTruncate(r->log, index);
+ 		}
+@@ -1025,9 +1043,13 @@ out:
+ 	logRelease(r->log, request->index, request->args.entries,
+ 		   request->args.n_entries);
+ 
+-	/* If the write failed, we need to truncate the log. */
+-	if (status != 0) {
+-		if (request->index <= logLastIndex(r->log)) {
++	/* If the write failed, truncate uncommitted entries unless shutting
++	 * down. If a committed entry's write failed while live, transition to
++	 * unavailable so the server must restart to reconcile durable storage. */
++	if (status != 0 && r->state != RAFT_UNAVAILABLE) {
++		if (request->index <= r->commit_index) {
++			convertToUnavailable(r);
++		} else if (request->index <= logLastIndex(r->log)) {
+ 			logTruncate(r->log, request->index);
+ 		}
+ 	}
+diff --git a/test/raft/integration/test_replication.c b/test/raft/integration/test_replication.c
+index f5a9c7a..609805a 100644
+--- a/test/raft/integration/test_replication.c
++++ b/test/raft/integration/test_replication.c
+@@ -1275,3 +1275,242 @@ TEST(replication, receiveSameWithPendingSend, setUp, tearDown, 0, NULL)
+     CLUSTER_STEP_UNTIL_APPLIED(2, 3, 1000);
+     return MUNIT_OK;
+ }
++
++static void restartServerFromDisk(struct fixture *f, unsigned i)
++{
++    int rv;
++    raft_fixture_stop(&f->cluster, i);
++    FsmClose(CLUSTER_FSM(i));
++    FsmInit(CLUSTER_FSM(i), 3);
++    CLUSTER_SET_DISK_LATENCY(i, 10);
++    rv = raft_fixture_restart(&f->cluster, i, CLUSTER_FSM(i));
++    munit_assert_int(rv, ==, 0);
++}
++
++/* Closing a leader (raft_close -> RAFT_CANCELED on pending appends) after a
++ * follower majority already committed and applied an entry must not abort in
++ * sm_move (#587). After a new leader commits more work and the closed node
++ * restarts from disk, it must recover the missing durable prefix cleanly. */
++TEST(replication, closeLeaderWithPendingCommittedAppend, setUp, tearDown, 0, NULL)
++{
++    struct fixture *f = data;
++    struct raft_apply req1;
++    struct raft_apply req2;
++    unsigned new_leader;
++    raft_index target_index;
++    int rv;
++    CLUSTER_GROW;
++
++    BOOTSTRAP_START_AND_ELECT;
++    CLUSTER_STEP_UNTIL_APPLIED(0, 2, 2000);
++    CLUSTER_STEP_UNTIL_APPLIED(1, 2, 2000);
++    CLUSTER_STEP_UNTIL_APPLIED(2, 2, 2000);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++
++    /* Delay server 0's local disk write for entry 3 so followers 1 and 2
++     * commit and apply it before server 0 persists it locally. */
++    CLUSTER_SET_DISK_LATENCY(0, 1000);
++    req1.data = NULL;
++    CLUSTER_APPLY_ADD_X(0, &req1, 5, NULL);
++
++    CLUSTER_STEP_UNTIL_APPLIED(0, 3, 500);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++    munit_assert_ullong(CLUSTER_RAFT(0)->commit_index, ==, 3);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_applied, ==, 3);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(0)), ==, 5);
++
++    /* Close server 0 while its local disk append for committed entry 3 is
++     * still pending (canceling it with RAFT_CANCELED). Must not abort. */
++    raft_fixture_stop(&f->cluster, 0);
++
++    /* Give servers 1 and 2 distinct election timeouts (BOOTSTRAP_START_AND_ELECT
++     * maximized both to the same value) so a new leader is elected cleanly. */
++    raft_fixture_set_randomized_election_timeout(&f->cluster, 1, 1100);
++    raft_fixture_set_randomized_election_timeout(&f->cluster, 2, 1500);
++
++    /* Servers 1 and 2 elect a new leader and commit a subsequent write. */
++    CLUSTER_STEP_UNTIL_HAS_LEADER(4000);
++    new_leader = CLUSTER_LEADER;
++    munit_assert_uint(new_leader, !=, 0);
++    CLUSTER_STEP_UNTIL_APPLIED(new_leader, 4, 2000);
++
++    req2.data = NULL;
++    CLUSTER_APPLY_ADD_X(new_leader, &req2, 7, NULL);
++    target_index = raft_last_index(CLUSTER_RAFT(new_leader));
++    CLUSTER_STEP_UNTIL_APPLIED(new_leader, target_index, 2000);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(new_leader)), ==, 12);
++
++    /* Restart server 0 from its durable storage (which only persisted up to
++     * entry 2) and verify it replays entry 3 and the new write cleanly. */
++    FsmClose(CLUSTER_FSM(0));
++    FsmInit(CLUSTER_FSM(0), 3);
++    CLUSTER_SET_DISK_LATENCY(0, 10);
++    rv = raft_fixture_restart(&f->cluster, 0, CLUSTER_FSM(0));
++    munit_assert_int(rv, ==, 0);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++
++    CLUSTER_STEP_UNTIL_APPLIED(0, target_index, 4000);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, target_index);
++    munit_assert_ullong(CLUSTER_RAFT(0)->commit_index, ==, target_index);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_applied, ==, target_index);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(0)), ==, 12);
++
++    /* Restart server 0 a second time from disk with an empty FSM to prove
++     * every entry (including entry 3) was durably persisted in order. */
++    restartServerFromDisk(f, 0);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, target_index);
++    CLUSTER_STEP_UNTIL_APPLIED(0, target_index, 4000);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(0)), ==, 12);
++
++    return MUNIT_OK;
++}
++
++/* A leader with slow disk commits and applies an entry via follower quorum
++ * before its own local disk write fails with RAFT_IOERR. appendLeaderCb must
++ * not truncate committed entries (which aborts in sm_move) and must transition
++ * to RAFT_UNAVAILABLE rather than serving as a follower with a durable gap.
++ * After a new leader commits another write and the affected node restarts from
++ * durable storage, it must catch up and read back all committed state. */
++TEST(replication, failPersistCommittedEntry, setUp, tearDown, 0, NULL)
++{
++    struct fixture *f = data;
++    struct raft_apply req1;
++    struct raft_apply req2;
++    unsigned new_leader;
++    raft_index target_index;
++    CLUSTER_GROW;
++
++    BOOTSTRAP_START_AND_ELECT;
++    CLUSTER_STEP_UNTIL_APPLIED(0, 2, 2000);
++    CLUSTER_STEP_UNTIL_APPLIED(1, 2, 2000);
++    CLUSTER_STEP_UNTIL_APPLIED(2, 2, 2000);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++
++    /* Server 0's local disk write for entry 3 is slow and will fail after
++     * followers 1 and 2 have already committed it. */
++    CLUSTER_SET_DISK_LATENCY(0, 1000);
++    raft_fixture_append_fault(&f->cluster, 0, 0);
++    req1.data = NULL;
++    CLUSTER_APPLY_ADD_X(0, &req1, 5, NULL);
++
++    /* Followers 1 and 2 form a majority, so server 0 commits and applies
++     * entry 3 while its own disk write is still pending. */
++    CLUSTER_STEP_UNTIL_APPLIED(0, 3, 500);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++    munit_assert_ullong(CLUSTER_RAFT(0)->commit_index, ==, 3);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_applied, ==, 3);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(0)), ==, 5);
++
++    /* When server 0's local disk write fails, it must transition to
++     * RAFT_UNAVAILABLE (requiring restart) instead of aborting in sm_move or
++     * serving as a follower with a missing durable prefix. */
++    CLUSTER_STEP_UNTIL_STATE_IS(0, RAFT_UNAVAILABLE, 2000);
++
++    /* Remaining voters elect a new leader and commit a subsequent write while
++     * server 0 remains RAFT_UNAVAILABLE (still connected, dropping RPCs so its
++     * durable log is never corrupted by a gap). */
++    raft_set_election_timeout(CLUSTER_RAFT(1), 500);
++    raft_fixture_set_randomized_election_timeout(&f->cluster, 1, 500);
++    CLUSTER_STEP_UNTIL_STATE_IS(1, RAFT_LEADER, 4000);
++    new_leader = 1;
++    CLUSTER_STEP_UNTIL_APPLIED(new_leader, 4, 2000);
++
++    req2.data = NULL;
++    CLUSTER_APPLY_ADD_X(new_leader, &req2, 7, NULL);
++    target_index = raft_last_index(CLUSTER_RAFT(new_leader));
++    CLUSTER_STEP_UNTIL_APPLIED(new_leader, target_index, 2000);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(new_leader)), ==, 12);
++    munit_assert_int(CLUSTER_STATE(0), ==, RAFT_UNAVAILABLE);
++
++    /* Restart server 0 from its durable storage (last_stored == 2) and verify
++     * it replays entry 3 and the new write cleanly as a follower. */
++    restartServerFromDisk(f, 0);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++
++    CLUSTER_STEP_UNTIL_APPLIED(0, target_index, 4000);
++    ASSERT_FOLLOWER(0);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, target_index);
++    munit_assert_ullong(CLUSTER_RAFT(0)->commit_index, ==, target_index);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_applied, ==, target_index);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(0)), ==, 12);
++
++    /* Restart server 0 a second time from disk with an empty FSM to prove
++     * durable log continuity with zero gaps. */
++    restartServerFromDisk(f, 0);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, target_index);
++    CLUSTER_STEP_UNTIL_APPLIED(0, target_index, 4000);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(0)), ==, 12);
++
++    return MUNIT_OK;
++}
++
++/* Same slow-disk leader scenario as failPersistCommittedEntry, plus an
++ * uncommitted entry appended right behind the committed one. When the
++ * committed entry's local disk write fails, server 0 must transition to
++ * RAFT_UNAVAILABLE (failing the uncommitted client request cleanly), drain
++ * remaining queued I/O, and recover only committed state upon restart. */
++TEST(replication, failPersistCommittedAndUncommittedEntries, setUp, tearDown, 0, NULL)
++{
++    struct fixture *f = data;
++    struct raft_apply req1;
++    struct raft_apply req2;
++    struct raft_apply req3;
++    unsigned new_leader;
++    raft_index target_index;
++    CLUSTER_GROW;
++
++    BOOTSTRAP_START_AND_ELECT;
++    CLUSTER_STEP_UNTIL_APPLIED(0, 2, 2000);
++    CLUSTER_STEP_UNTIL_APPLIED(1, 2, 2000);
++    CLUSTER_STEP_UNTIL_APPLIED(2, 2, 2000);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++
++    CLUSTER_SET_DISK_LATENCY(0, 1000);
++    raft_fixture_append_fault(&f->cluster, 0, 0);
++    req1.data = NULL;
++    CLUSTER_APPLY_ADD_X(0, &req1, 5, NULL);
++
++    /* Entry 3 is committed and applied by followers 1 and 2 while server 0's
++     * own disk write for entry 3 is still pending. */
++    CLUSTER_STEP_UNTIL_APPLIED(0, 3, 500);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, 2);
++    munit_assert_ullong(CLUSTER_RAFT(0)->commit_index, ==, 3);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_applied, ==, 3);
++
++    /* Disconnect followers so entry 4 cannot commit before entry 3's disk
++     * write fails. */
++    CLUSTER_DISCONNECT(0, 1);
++    CLUSTER_DISCONNECT(0, 2);
++    req2.data = (void *)(intptr_t)RAFT_LEADERSHIPLOST;
++    CLUSTER_APPLY_ADD_X(0, &req2, 100, NULL);
++
++    /* Entry 3's disk write fails: server 0 transitions to RAFT_UNAVAILABLE,
++     * failing req2 with RAFT_LEADERSHIPLOST without aborting in sm_move. */
++    CLUSTER_STEP_UNTIL_STATE_IS(0, RAFT_UNAVAILABLE, 2000);
++
++    /* Remaining voters elect a new leader and commit a new write (+7). */
++    raft_set_election_timeout(CLUSTER_RAFT(1), 500);
++    raft_fixture_set_randomized_election_timeout(&f->cluster, 1, 500);
++    CLUSTER_STEP_UNTIL_STATE_IS(1, RAFT_LEADER, 4000);
++    new_leader = 1;
++    CLUSTER_STEP_UNTIL_APPLIED(new_leader, 4, 2000);
++
++    req3.data = NULL;
++    CLUSTER_APPLY_ADD_X(new_leader, &req3, 7, NULL);
++    target_index = raft_last_index(CLUSTER_RAFT(new_leader));
++    CLUSTER_STEP_UNTIL_APPLIED(new_leader, target_index, 2000);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(new_leader)), ==, 12);
++
++    /* Reconnect and restart server 0 from disk (also canceling/draining any
++     * leftover I/O) and verify it converges on the committed state (12, not
++     * 112). */
++    CLUSTER_RECONNECT(0, 1);
++    CLUSTER_RECONNECT(0, 2);
++    restartServerFromDisk(f, 0);
++    CLUSTER_STEP_UNTIL_APPLIED(0, target_index, 4000);
++    ASSERT_FOLLOWER(0);
++    munit_assert_ullong(CLUSTER_RAFT(0)->last_stored, ==, target_index);
++    munit_assert_int(FsmGetX(CLUSTER_FSM(0)), ==, 12);
++
++    return MUNIT_OK;
++}
