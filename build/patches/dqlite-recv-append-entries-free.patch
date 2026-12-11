@@ -36,7 +36,7 @@ index 35a9c69..f29692a 100644
  }
  
 diff --git a/test/raft/integration/test_replication.c b/test/raft/integration/test_replication.c
-index f5a9c7a..03670be 100644
+index f5a9c7a..2414986 100644
 --- a/test/raft/integration/test_replication.c
 +++ b/test/raft/integration/test_replication.c
 @@ -1,6 +1,7 @@
@@ -47,11 +47,10 @@ index f5a9c7a..03670be 100644
  #include "../lib/cluster.h"
  #include "../../lib/runner.h"
  
-@@ -1275,3 +1276,90 @@ TEST(replication, receiveSameWithPendingSend, setUp, tearDown, 0, NULL)
-     CLUSTER_STEP_UNTIL_APPLIED(2, 3, 1000);
+@@ -548,6 +549,93 @@ TEST(replication, recvMissingEntries, setUp, tearDown, 0, NULL)
      return MUNIT_OK;
  }
-+
+ 
 +static int (*savedAppendEntriesSend)(struct raft_io *,
 +                                     struct raft_io_send *,
 +                                     const struct raft_message *,
@@ -138,3 +137,7 @@ index f5a9c7a..03670be 100644
 +    CLUSTER_MAKE_PROGRESS;
 +    return MUNIT_OK;
 +}
++
+ /* If the term of the last log entry on the server is different from the one
+  * prevLogTerm, and value of prevLogIndex is greater than server's commit commit
+  * index (i.e. this is a normal inconsistency), we reject the request. */
