@@ -17,8 +17,10 @@ COPY build/patches/dqlite-query-schema.patch /tmp/dqlite-query-schema.patch
 COPY build/patches/dqlite-bound-pending-sends.patch /tmp/dqlite-bound-pending-sends.patch
 # Avoid double-freeing AppendEntries batches when send fails synchronously (#776).
 COPY build/patches/dqlite-recv-append-entries-free.patch /tmp/dqlite-recv-append-entries-free.patch
-RUN git apply --check /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-recv-append-entries-free.patch && \
-    git apply /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-recv-append-entries-free.patch
+# Never truncate committed entries on local append failure (#587).
+COPY build/patches/dqlite-append-truncate.patch /tmp/dqlite-append-truncate.patch
+RUN git apply --check /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-recv-append-entries-free.patch /tmp/dqlite-append-truncate.patch && \
+    git apply /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-recv-append-entries-free.patch /tmp/dqlite-append-truncate.patch
 # --enable-static also emits /usr/lib/libdqlite.a alongside the shared library.
 # The shared library is what the release image links (unchanged); the archive is
 # what build/Dockerfile's `cli-static` stage links for the bare-host CLI

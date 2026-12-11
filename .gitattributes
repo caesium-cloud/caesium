@@ -1,4 +1,5 @@
 # Unified diff context prefixes precede the native source's tabs and blank lines.
+build/patches/dqlite-append-truncate.patch -whitespace
 build/patches/dqlite-bound-pending-sends.patch -whitespace
 build/patches/dqlite-query-schema.patch -whitespace
 build/patches/dqlite-recv-append-entries-free.patch -whitespace
