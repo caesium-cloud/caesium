@@ -30,11 +30,6 @@ const (
 	// repairFileName is Caesium's own journal, described on addressRepair.
 	repairFileName = "address-repair.yaml"
 
-	// How long to wait for the local node to answer a request for its own raft
-	// configuration after it has been started.
-	localConfigurationTimeout = 30 * time.Second
-	localConfigurationRetry   = time.Second
-
 	// How long to wait when checking whether some other address answers as a
 	// live dqlite node. Only used to refuse a local raft reconfiguration.
 	peerProbeTimeout = 3 * time.Second
@@ -43,6 +38,16 @@ const (
 	// connector walks every candidate with its own backoff, which on a cluster
 	// that is entirely down runs far longer than one repair attempt should.
 	leaderConnectTimeout = 15 * time.Second
+)
+
+// How long to wait for the local node to answer a request for its own raft
+// configuration after it has been started, how long a single RPC attempt may
+// take before retrying, and the retry interval. Variables rather than
+// constants so tests can shorten the budget.
+var (
+	localConfigurationTimeout        = 30 * time.Second
+	localConfigurationAttemptTimeout = 5 * time.Second
+	localConfigurationRetry          = time.Second
 )
 
 // How long to keep trying to correct this node's address in the raft
@@ -296,16 +301,30 @@ var ErrNoLocalConfiguration = errors.New("dqlite: local node has no raft configu
 // An empty answer is definitive rather than transient, and returns
 // ErrNoLocalConfiguration immediately.
 func localClusterConfiguration(ctx context.Context, app *dqliteapp.App) ([]client.NodeInfo, error) {
+	return queryLocalClusterConfiguration(ctx, app.Client)
+}
+
+func queryLocalClusterConfiguration(ctx context.Context, connect func(context.Context) (*client.Client, error)) ([]client.NodeInfo, error) {
 	deadline := time.Now().Add(localConfigurationTimeout)
 	var lastErr error
 	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if lastErr != nil {
+				return nil, fmt.Errorf("read local raft configuration: %w", lastErr)
+			}
+			return nil, fmt.Errorf("read local raft configuration: %w", context.DeadlineExceeded)
+		}
+		attemptTimeout := min(remaining, localConfigurationAttemptTimeout)
 		members, err := func() ([]client.NodeInfo, error) {
-			cli, err := app.Client(ctx)
+			attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+			defer cancel()
+			cli, err := connect(attemptCtx)
 			if err != nil {
 				return nil, err
 			}
 			defer func() { _ = cli.Close() }()
-			return cli.Cluster(ctx)
+			return cli.Cluster(attemptCtx)
 		}()
 		switch {
 		case err == nil && len(members) > 0:
@@ -315,15 +334,51 @@ func localClusterConfiguration(ctx context.Context, app *dqliteapp.App) ([]clien
 		default:
 			lastErr = err
 		}
-		if time.Now().After(deadline) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
 			return nil, fmt.Errorf("read local raft configuration: %w", lastErr)
 		}
+		timer := time.NewTimer(min(remaining, localConfigurationRetry))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil, ctx.Err()
-		case <-time.After(localConfigurationRetry):
+		case <-timer.C:
 		}
 	}
+}
+
+func resolveStartupMembership(
+	ctx context.Context,
+	nodeID uint64,
+	nodeAddress string,
+	candidates []string,
+	readLocal func(context.Context) ([]client.NodeInfo, error),
+	readLeader func(context.Context, []string) ([]client.NodeInfo, error),
+) ([]client.NodeInfo, bool, error) {
+	members, err := readLocal(ctx)
+	if err == nil {
+		return members, true, nil
+	}
+	if !errors.Is(err, ErrNoLocalConfiguration) {
+		return nil, false, fmt.Errorf("dqlite: local node did not answer its own raft configuration: %w", err)
+	}
+	log.Warn("this node has no dqlite raft configuration of its own; "+
+		"reading membership from the leader instead",
+		"node_id", nodeID, "node_address", nodeAddress, "error", err)
+	members, err = readLeader(ctx, candidates)
+	if err != nil {
+		// A never-promoted spare has no local configuration, but the leader
+		// may still record it at a stale address. Without either authoritative
+		// view, readiness cannot prove that this node is a cluster member at
+		// its current address. A later rollout could then replace a voter
+		// while this node is unable to take its place.
+		return nil, false, fmt.Errorf("dqlite: could not read cluster membership from the local node or the leader: %w", err)
+	}
+	return members, false, nil
 }
 
 // leaderClusterConfiguration reads membership from the cluster leader, for the
@@ -786,22 +841,16 @@ func openNativeApp(ctx context.Context, dir, address string, seeds, bootstrapPee
 	// localProof records that membership came from this node's own committed
 	// raft configuration. Only that authorizes the local reconfiguration below;
 	// everything else is equally well served by the leader's view.
-	localProof := true
-	members, err := localClusterConfiguration(ctx, app)
+	members, localProof, err := resolveStartupMembership(
+		ctx, app.ID(), app.Address(), candidates,
+		func(callCtx context.Context) ([]client.NodeInfo, error) {
+			return localClusterConfiguration(callCtx, app)
+		},
+		leaderClusterConfiguration,
+	)
 	if err != nil {
-		localProof = false
-		log.Warn("this node has no dqlite raft configuration of its own; "+
-			"reading membership from the leader instead",
-			"node_id", app.ID(), "node_address", app.Address(), "error", err)
-		if members, err = leaderClusterConfiguration(ctx, candidates); err != nil {
-			// A never-promoted spare has no local configuration, but the leader
-			// may still record it at a stale address. Without either authoritative
-			// view, readiness cannot prove that this node is a cluster member at
-			// its current address. A later rollout could then replace a voter
-			// while this node is unable to take its place.
-			_ = app.Close()
-			return nil, fmt.Errorf("dqlite: could not read cluster membership from the local node or the leader: %w", err)
-		}
+		_ = app.Close()
+		return nil, err
 	}
 
 	self := memberByID(members, app.ID())

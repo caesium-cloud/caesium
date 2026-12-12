@@ -5,7 +5,9 @@ package dqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -730,4 +732,97 @@ func TestNeverPromotedSpareRejoinsAtNewAddress(t *testing.T) {
 	require.Error(t, err)
 	require.Nil(t, app)
 	require.ErrorContains(t, err, "could not read cluster membership from the local node or the leader")
+}
+
+func TestLocalClusterConfigurationBoundsStalledAttempt(t *testing.T) {
+	origTimeout := localConfigurationTimeout
+	origAttempt := localConfigurationAttemptTimeout
+	origRetry := localConfigurationRetry
+	localConfigurationTimeout = 350 * time.Millisecond
+	localConfigurationAttemptTimeout = 100 * time.Millisecond
+	localConfigurationRetry = 25 * time.Millisecond
+	t.Cleanup(func() {
+		localConfigurationTimeout = origTimeout
+		localConfigurationAttemptTimeout = origAttempt
+		localConfigurationRetry = origRetry
+	})
+
+	// Blackhole TCP listener: accepts connections and never replies, matching a
+	// wedged local dqlite event loop.
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = ln.Close() }()
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		var conns []net.Conn
+		defer func() {
+			for _, c := range conns {
+				_ = c.Close()
+			}
+		}()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conns = append(conns, c)
+		}
+	}()
+
+	addr := ln.Addr().String()
+	start := time.Now()
+	// Call with context.Background() (as production startup does) to prove the
+	// internal per-attempt timeout bounds the stalled RPC instead of hanging.
+	_, err = queryLocalClusterConfiguration(context.Background(), func(ctx context.Context) (*client.Client, error) {
+		return client.New(ctx, addr)
+	})
+	elapsed := time.Since(start)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "read local raft configuration")
+	require.Less(t, elapsed, 2*time.Second, "stalled local dqlite RPC must not hang past localConfigurationTimeout")
+}
+
+func TestResolveStartupMembershipFailsFastOnLocalError(t *testing.T) {
+	leaderCalled := false
+	localErr := errors.New("read local raft configuration: context deadline exceeded")
+	members, localProof, err := resolveStartupMembership(
+		t.Context(),
+		1,
+		"127.0.0.1:9001",
+		[]string{"127.0.0.1:9002"},
+		func(context.Context) ([]client.NodeInfo, error) {
+			return nil, localErr
+		},
+		func(context.Context, []string) ([]client.NodeInfo, error) {
+			leaderCalled = true
+			return []client.NodeInfo{{ID: 1, Address: "127.0.0.1:9001"}}, nil
+		},
+	)
+	require.ErrorIs(t, err, localErr)
+	require.Nil(t, members)
+	require.False(t, localProof)
+	require.False(t, leaderCalled, "a local RPC failure must not mask a wedged node via leader fallback")
+
+	// A definitive empty local configuration (never-promoted spare) still falls
+	// back to the leader.
+	want := []client.NodeInfo{{ID: 1, Address: "127.0.0.1:9001"}}
+	members, localProof, err = resolveStartupMembership(
+		t.Context(),
+		1,
+		"127.0.0.1:9001",
+		[]string{"127.0.0.1:9002"},
+		func(context.Context) ([]client.NodeInfo, error) {
+			return nil, ErrNoLocalConfiguration
+		},
+		func(context.Context, []string) ([]client.NodeInfo, error) {
+			leaderCalled = true
+			return want, nil
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(t, want, members)
+	require.False(t, localProof)
+	require.True(t, leaderCalled)
 }
