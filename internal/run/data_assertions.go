@@ -728,10 +728,13 @@ func releaseHoldsForCleanRun(
 			return true, nil
 		}
 		held := false
-		err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			var txErr error
-			held, txErr = taskRunClaimHeldTx(tx, taskRunID, *claim)
-			return txErr
+		err := withStoreBusyRetryContext(ctx, func() error {
+			held = false
+			return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				var txErr error
+				held, txErr = taskRunClaimHeldTx(tx, taskRunID, *claim)
+				return txErr
+			})
 		})
 		return held, err
 	}

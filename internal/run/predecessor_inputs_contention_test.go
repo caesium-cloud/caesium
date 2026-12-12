@@ -12,10 +12,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// Every attempt still uses a real SQL transaction. The first commit refuses
-// before committing, after all projections have been built; GORM must roll it
-// back before a new acquisition observes the changed fixture.
-type predecessorContentionPool struct {
+// Every attempt uses a real SQL transaction. The configured commit failures
+// leave the transaction open so GORM must roll back before retrying.
+type commitContentionPool struct {
 	*sql.DB
 	failure       error
 	failures      int
@@ -26,7 +25,7 @@ type predecessorContentionPool struct {
 	afterRollback func()
 }
 
-func (p *predecessorContentionPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+func (p *commitContentionPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
 	if opts != nil {
 		copied := *opts
 		p.options = append(p.options, &copied)
@@ -38,12 +37,12 @@ func (p *predecessorContentionPool) BeginTx(ctx context.Context, opts *sql.TxOpt
 		return nil, err
 	}
 	p.begins++
-	return &predecessorContentionTx{Tx: tx, pool: p}, nil
+	return &commitContentionTx{Tx: tx, pool: p}, nil
 }
 
 func TestPredecessorExecutionInputsRequestsReadOnlySnapshot(t *testing.T) {
 	f := newFanOutFixture(t, nil)
-	store, pool := predecessorContentionStore(t, f, nil, 0)
+	store, pool := storeWithCommitContention(t, f.db, nil, 0)
 	_, err := store.PredecessorExecutionInputs(t.Context(), f.runID, f.consumer.ID)
 	require.NoError(t, err)
 	require.Len(t, pool.options, 1)
@@ -51,12 +50,12 @@ func TestPredecessorExecutionInputsRequestsReadOnlySnapshot(t *testing.T) {
 	require.Zero(t, pool.Stats().InUse)
 }
 
-type predecessorContentionTx struct {
+type commitContentionTx struct {
 	*sql.Tx
-	pool *predecessorContentionPool
+	pool *commitContentionPool
 }
 
-func (tx *predecessorContentionTx) Commit() error {
+func (tx *commitContentionTx) Commit() error {
 	tx.pool.commits++
 	if tx.pool.commits <= tx.pool.failures {
 		return tx.pool.failure
@@ -64,7 +63,7 @@ func (tx *predecessorContentionTx) Commit() error {
 	return tx.Tx.Commit()
 }
 
-func (tx *predecessorContentionTx) Rollback() error {
+func (tx *commitContentionTx) Rollback() error {
 	err := tx.Tx.Rollback()
 	if err == nil {
 		tx.pool.rollbacks++
@@ -75,12 +74,12 @@ func (tx *predecessorContentionTx) Rollback() error {
 	return err
 }
 
-func predecessorContentionStore(t *testing.T, f *fanOutFixture, failure error, failures int) (*Store, *predecessorContentionPool) {
+func storeWithCommitContention(t *testing.T, db *gorm.DB, failure error, failures int) (*Store, *commitContentionPool) {
 	t.Helper()
-	sqlDB, err := f.db.DB()
+	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	pool := &predecessorContentionPool{DB: sqlDB, failure: failure, failures: failures}
-	gdb := f.db.Session(&gorm.Session{NewDB: true}).WithContext(t.Context())
+	pool := &commitContentionPool{DB: sqlDB, failure: failure, failures: failures}
+	gdb := db.Session(&gorm.Session{NewDB: true}).WithContext(t.Context())
 	gdb.Statement.ConnPool = pool
 	return NewStore(gdb), pool
 }
@@ -94,7 +93,7 @@ func TestPredecessorExecutionInputsContentionReacquiresWithoutLeakingProjection(
 				"output": datatypes.JSON(`{"value":"discard"}`), "hash": "discard-hash",
 				"status": string(TaskStatusSucceeded), "partition_count": 1, "partition_value": "discard-partition",
 			}).Error)
-			store, pool := predecessorContentionStore(t, f, errors.New("checkpoint in progress"), 1)
+			store, pool := storeWithCommitContention(t, f.db, errors.New("checkpoint in progress"), 1)
 			pool.afterRollback = func() {
 				require.Equal(t, 1, pool.begins, "rollback precedes the next transaction")
 				if change == "no edges" {
@@ -139,7 +138,7 @@ func TestPredecessorExecutionInputsContentionRefusalsReturnZero(t *testing.T) {
 			if scenario == "permanent" {
 				failure = errors.New("permanent input commit failure")
 			}
-			store, pool := predecessorContentionStore(t, f, failure, len(storeBusyRetryBackoffs)+1)
+			store, pool := storeWithCommitContention(t, f.db, failure, len(storeBusyRetryBackoffs)+1)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if scenario == "canceled" {

@@ -5559,110 +5559,119 @@ func (s *Store) RetryTask(runID, taskRef uuid.UUID, attempt int) error {
 // under the old (job_run_id, task_id) resolution a retry of one partition
 // discarded every sibling's results.
 func (s *Store) retryTask(runID, taskRef uuid.UUID, attempt int) error {
-	pendingEvents := make([]event.Event, 0, 2)
+	var pendingEvents []event.Event
 	var counts dbWriteCounts
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		row, loadErr := loadTaskRunByIDOrUnique(tx, runID, taskRef)
-		if loadErr != nil {
-			return loadErr
-		}
-		taskID := row.TaskID
+	err := withStoreBusyRetry(func() error {
+		counts.reset()
+		attemptEvents := make([]event.Event, 0, 2)
+		txErr := s.db.Transaction(func(tx *gorm.DB) error {
+			row, loadErr := loadTaskRunByIDOrUnique(tx, runID, taskRef)
+			if loadErr != nil {
+				return loadErr
+			}
+			taskID := row.TaskID
 
-		// ONE reset contract, shared with RetryFromFailure, RetryPartition and
-		// RetryTaskInstance. This list used to be a hand-maintained copy that
-		// predated schema_violations and exit_code, so a locally-retried task
-		// re-executed still carrying the previous attempt's violations (what
-		// `caesium why` reports) and its exit code (what the incident classifier
-		// reads). The two overrides are the genuine differences of an in-run
-		// retry: this is attempt N+1 rather than a fresh start at 1, and the
-		// claim columns are left to the caller that owns them.
-		updates := retryResetColumns()
-		updates["attempt"] = attempt
-		delete(updates, "claimed_by")
-		delete(updates, "claim_expires_at")
+			// ONE reset contract, shared with RetryFromFailure, RetryPartition and
+			// RetryTaskInstance. This list used to be a hand-maintained copy that
+			// predated schema_violations and exit_code, so a locally-retried task
+			// re-executed still carrying the previous attempt's violations (what
+			// `caesium why` reports) and its exit code (what the incident classifier
+			// reads). The two overrides are the genuine differences of an in-run
+			// retry: this is attempt N+1 rather than a fresh start at 1, and the
+			// claim columns are left to the caller that owns them.
+			updates := retryResetColumns()
+			updates["attempt"] = attempt
+			delete(updates, "claimed_by")
+			delete(updates, "claim_expires_at")
 
-		// Retryable statuses only — the same predicate and sentinel the fanned
-		// twin carries (store_instance.go RetryTaskInstance).
-		//
-		// This used to be an unguarded `WHERE id = ?`, which made an in-run retry
-		// the one write that could RESURRECT a terminal row. It only became
-		// reachable once a cancelled run started returning an error from the
-		// executor's attempt loop: cancel → the attempt fails → RetryTask flips
-		// cancelled → pending → attempt 2 passes StartTask's own terminal guard
-		// (the row is pending again by then, so the guard sees nothing wrong),
-		// publishes a phantom task_started, launches a second container on a run
-		// the operator already cancelled, and finally lands `failed` — at which
-		// point the failed-task successor advancement runs on a cancelled run.
-		// Every downstream guard was doing its job; this write was undoing them.
-		resultUpdate := tx.Model(&models.TaskRun{}).
-			Where("id = ? AND status IN ?", row.ID, []string{
-				string(TaskStatusPending),
-				string(TaskStatusRunning),
-				string(TaskStatusFailed),
-			}).
-			Updates(updates)
-		if resultUpdate.Error != nil {
-			return resultUpdate.Error
-		}
-		if resultUpdate.RowsAffected > 0 {
-			if err := stampIsolationOnResetTx(tx, row.ID); err != nil {
+			// Retryable statuses only — the same predicate and sentinel the fanned
+			// twin carries (store_instance.go RetryTaskInstance).
+			//
+			// This used to be an unguarded `WHERE id = ?`, which made an in-run retry
+			// the one write that could RESURRECT a terminal row. It only became
+			// reachable once a cancelled run started returning an error from the
+			// executor's attempt loop: cancel → the attempt fails → RetryTask flips
+			// cancelled → pending → attempt 2 passes StartTask's own terminal guard
+			// (the row is pending again by then, so the guard sees nothing wrong),
+			// publishes a phantom task_started, launches a second container on a run
+			// the operator already cancelled, and finally lands `failed` — at which
+			// point the failed-task successor advancement runs on a cancelled run.
+			// Every downstream guard was doing its job; this write was undoing them.
+			resultUpdate := tx.Model(&models.TaskRun{}).
+				Where("id = ? AND status IN ?", row.ID, []string{
+					string(TaskStatusPending),
+					string(TaskStatusRunning),
+					string(TaskStatusFailed),
+				}).
+				Updates(updates)
+			if resultUpdate.Error != nil {
+				return resultUpdate.Error
+			}
+			if resultUpdate.RowsAffected > 0 {
+				if err := stampIsolationOnResetTx(tx, row.ID); err != nil {
+					return err
+				}
+			}
+			if resultUpdate.RowsAffected == 0 {
+				// Already resolved by a cascade or a cancellation; a retry here
+				// would resurrect a terminal row.
+				return ErrTaskInstanceNotRetryable
+			}
+			// Same reset contract, other table — see clearAttemptDatasetMetricsTx.
+			if err := clearAttemptDatasetMetricsTx(tx, row.ID); err != nil {
 				return err
 			}
+			counts.addTaskRunStatus(1)
+
+			if s.eventStore != nil {
+				// Build retrying event payload.
+				taskRunModel := *row
+				var jobRun models.JobRun
+				if err := tx.Preload("Job").First(&jobRun, "id = ?", runID).Error; err != nil {
+					return err
+				}
+				taskPayload := convertRunTaskModel(&taskRunModel)
+				taskPayload.JobAlias = jobRun.Job.Alias
+				taskPayload.JobLabels = jsonmap.ToStringMap(jobRun.Job.Labels)
+				taskPayload.ID = taskRunModel.ID
+				payload, marshalErr := json.Marshal(taskPayload)
+				if marshalErr != nil {
+					return marshalErr
+				}
+
+				batchEvts := []*event.Event{
+					{
+						Type:      event.TypeTaskRetrying,
+						JobID:     jobRun.JobID,
+						RunID:     runID,
+						TaskID:    taskID,
+						Timestamp: time.Now().UTC(),
+						Payload:   payload,
+					},
+				}
+
+				// If the task has no outstanding predecessors, also emit task_ready.
+				if taskRunModel.OutstandingPredecessors == 0 {
+					batchEvts = append(batchEvts, &event.Event{
+						Type:      event.TypeTaskReady,
+						JobID:     jobRun.JobID,
+						RunID:     runID,
+						TaskID:    taskID,
+						Timestamp: time.Now().UTC(),
+					})
+				}
+
+				if err := s.appendBatchEventsTx(tx, batchEvts, &attemptEvents, &counts); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		})
+		if txErr != nil {
+			return txErr
 		}
-		if resultUpdate.RowsAffected == 0 {
-			// Already resolved by a cascade or a cancellation; a retry here
-			// would resurrect a terminal row.
-			return ErrTaskInstanceNotRetryable
-		}
-		// Same reset contract, other table — see clearAttemptDatasetMetricsTx.
-		if err := clearAttemptDatasetMetricsTx(tx, row.ID); err != nil {
-			return err
-		}
-		counts.addTaskRunStatus(1)
-
-		if s.eventStore != nil {
-			// Build retrying event payload.
-			taskRunModel := *row
-			var jobRun models.JobRun
-			if err := tx.Preload("Job").First(&jobRun, "id = ?", runID).Error; err != nil {
-				return err
-			}
-			taskPayload := convertRunTaskModel(&taskRunModel)
-			taskPayload.JobAlias = jobRun.Job.Alias
-			taskPayload.JobLabels = jsonmap.ToStringMap(jobRun.Job.Labels)
-			taskPayload.ID = taskRunModel.ID
-			payload, marshalErr := json.Marshal(taskPayload)
-			if marshalErr != nil {
-				return marshalErr
-			}
-
-			batchEvts := []*event.Event{
-				{
-					Type:      event.TypeTaskRetrying,
-					JobID:     jobRun.JobID,
-					RunID:     runID,
-					TaskID:    taskID,
-					Timestamp: time.Now().UTC(),
-					Payload:   payload,
-				},
-			}
-
-			// If the task has no outstanding predecessors, also emit task_ready.
-			if taskRunModel.OutstandingPredecessors == 0 {
-				batchEvts = append(batchEvts, &event.Event{
-					Type:      event.TypeTaskReady,
-					JobID:     jobRun.JobID,
-					RunID:     runID,
-					TaskID:    taskID,
-					Timestamp: time.Now().UTC(),
-				})
-			}
-
-			if err := s.appendBatchEventsTx(tx, batchEvts, &pendingEvents, &counts); err != nil {
-				return err
-			}
-		}
-
+		pendingEvents = attemptEvents
 		return nil
 	})
 	if err == nil {
@@ -5678,11 +5687,20 @@ func (s *Store) retryTask(runID, taskRef uuid.UUID, attempt int) error {
 // terminal_sequence and its own task_skipped event rather than one UPDATE
 // across the group.
 func (s *Store) SkipTask(runID, taskID uuid.UUID, reason string) error {
-	pendingEvents := make([]event.Event, 0, 1)
+	var pendingEvents []event.Event
 	var counts dbWriteCounts
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		_, err := s.markTaskSkippedTx(tx, runID, taskID, reason, &pendingEvents, &counts)
-		return err
+	err := withStoreBusyRetry(func() error {
+		counts.reset()
+		attemptEvents := make([]event.Event, 0, 1)
+		txErr := s.db.Transaction(func(tx *gorm.DB) error {
+			_, err := s.markTaskSkippedTx(tx, runID, taskID, reason, &attemptEvents, &counts)
+			return err
+		})
+		if txErr != nil {
+			return txErr
+		}
+		pendingEvents = attemptEvents
+		return nil
 	})
 	if err == nil {
 		counts.commit()
@@ -8496,143 +8514,159 @@ func (s *Store) AbandonPendingPartitionRetries(runID uuid.UUID, reason string) (
 }
 
 func (s *Store) retryFromFailure(runID uuid.UUID, admit bool) (*JobRun, error) {
-	pendingEvents := make([]event.Event, 0, 2)
+	var pendingEvents []event.Event
 	var jobID uuid.UUID
 	var namespace string
 	var quarantine bool
 	var counts dbWriteCounts
 
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Lock the run row first on PostgreSQL, the order RetryPartition takes
-		// it in: run row, then (in readmitRetryTx) the namespace quota's
-		// advisory lock. The reverse order would let a concurrent whole-run
-		// and partition retry of this run deadlock (identity-and-access D1).
-		if err := lockJobRunForPartitionRetryTx(tx, runID); err != nil {
-			return err
-		}
-		// 1. Verify the run exists and is in a terminal state (failed/succeeded).
-		var jobRun models.JobRun
-		if err := tx.First(&jobRun, "id = ?", runID).Error; err != nil {
-			return err
-		}
-		if jobRun.Status != string(StatusFailed) && jobRun.Status != string(StatusSucceeded) {
-			return fmt.Errorf("can only retry runs in terminal state, current: %s", jobRun.Status)
-		}
-		jobID = jobRun.JobID
-		namespace = models.NamespaceOrDefault(jobRun.Namespace)
-		quarantine = jobRun.Quarantine
+	err := withStoreBusyRetry(func() error {
+		counts.reset()
+		attemptEvents := make([]event.Event, 0, 2)
+		var attemptJobID uuid.UUID
+		var attemptNamespace string
+		var attemptQuarantine bool
 
-		// A run left behind in its job's previous namespace is never re-executed
-		// under the job's current model (B4).
-		if err := runNamespaceGuardTx(tx, &jobRun); err != nil {
-			return err
-		}
-
-		// Safety valve 1 (agent retries only): a human pause outranks an agent
-		// retry, so refuse while the owning job is paused.
-		if admit {
-			var job models.Job
-			if err := tx.Select("paused").First(&job, "id = ?", jobRun.JobID).Error; err != nil {
+		txErr := s.db.Transaction(func(tx *gorm.DB) error {
+			// Lock the run row first on PostgreSQL, the order RetryPartition takes
+			// it in: run row, then (in readmitRetryTx) the namespace quota's
+			// advisory lock. The reverse order would let a concurrent whole-run
+			// and partition retry of this run deadlock (identity-and-access D1).
+			if err := lockJobRunForPartitionRetryTx(tx, runID); err != nil {
 				return err
 			}
-			if job.Paused {
-				return ErrJobPaused
+			// 1. Verify the run exists and is in a terminal state (failed/succeeded).
+			var jobRun models.JobRun
+			if err := tx.First(&jobRun, "id = ?", runID).Error; err != nil {
+				return err
 			}
-		}
-
-		// 2. Reset the job run status to running.
-		if err := s.readmitRetryTx(tx, &jobRun, admit); err != nil {
-			return err
-		}
-
-		// 3. Get all task runs for this run.
-		var taskRuns []models.TaskRun
-		if err := tx.Where("job_run_id = ?", runID).Find(&taskRuns).Error; err != nil {
-			return err
-		}
-
-		terminalSuccessIDs, err := satisfiedPredecessorTaskIDsTx(tx, runID)
-		if err != nil {
-			return err
-		}
-
-		// 4. Reset failed and skipped *instances* to pending.
-		// Leave succeeded and cached instances as-is. A predecessor group is
-		// satisfied only when every live sibling is a terminal success.
-		type resetInstance struct {
-			id     uuid.UUID
-			taskID uuid.UUID
-		}
-		resetInstances := make([]resetInstance, 0)
-		resetTaskReadyOnce := make(map[uuid.UUID]struct{})
-		for i := range taskRuns {
-			tr := &taskRuns[i]
-			status := TaskStatus(tr.Status)
-			if status == TaskStatusFailed || status == TaskStatusSkipped {
-				if err := tx.Model(tr).Where("id = ?", tr.ID).Updates(retryResetColumns()).Error; err != nil {
-					return err
-				}
-				if err := stampIsolationOnResetTx(tx, tr.ID); err != nil {
-					return err
-				}
-				// Same reset contract, other table — see
-				// clearAttemptDatasetMetricsTx.
-				if err := clearAttemptDatasetMetricsTx(tx, tr.ID); err != nil {
-					return err
-				}
-				resetInstances = append(resetInstances, resetInstance{id: tr.ID, taskID: tr.TaskID})
+			if jobRun.Status != string(StatusFailed) && jobRun.Status != string(StatusSucceeded) {
+				return fmt.Errorf("can only retry runs in terminal state, current: %s", jobRun.Status)
 			}
-		}
+			attemptJobID = jobRun.JobID
+			attemptNamespace = models.NamespaceOrDefault(jobRun.Namespace)
+			attemptQuarantine = jobRun.Quarantine
 
-		// 5. Recalculate outstanding_predecessors for each reset instance.
-		for _, inst := range resetInstances {
-			outstanding, err := s.resetInstanceOutstandingTx(tx, runID, inst.id, inst.taskID, terminalSuccessIDs)
+			// A run left behind in its job's previous namespace is never re-executed
+			// under the job's current model (B4).
+			if err := runNamespaceGuardTx(tx, &jobRun); err != nil {
+				return err
+			}
+
+			// Safety valve 1 (agent retries only): a human pause outranks an agent
+			// retry, so refuse while the owning job is paused.
+			if admit {
+				var job models.Job
+				if err := tx.Select("paused").First(&job, "id = ?", jobRun.JobID).Error; err != nil {
+					return err
+				}
+				if job.Paused {
+					return ErrJobPaused
+				}
+			}
+
+			// 2. Reset the job run status to running.
+			if err := s.readmitRetryTx(tx, &jobRun, admit); err != nil {
+				return err
+			}
+
+			// 3. Get all task runs for this run.
+			var taskRuns []models.TaskRun
+			if err := tx.Where("job_run_id = ?", runID).Find(&taskRuns).Error; err != nil {
+				return err
+			}
+
+			terminalSuccessIDs, err := satisfiedPredecessorTaskIDsTx(tx, runID)
 			if err != nil {
 				return err
 			}
 
-			if outstanding == 0 {
-				if _, ok := resetTaskReadyOnce[inst.taskID]; ok {
-					continue
+			// 4. Reset failed and skipped *instances* to pending.
+			// Leave succeeded and cached instances as-is. A predecessor group is
+			// satisfied only when every live sibling is a terminal success.
+			type resetInstance struct {
+				id     uuid.UUID
+				taskID uuid.UUID
+			}
+			resetInstances := make([]resetInstance, 0)
+			resetTaskReadyOnce := make(map[uuid.UUID]struct{})
+			for i := range taskRuns {
+				tr := &taskRuns[i]
+				status := TaskStatus(tr.Status)
+				if status == TaskStatusFailed || status == TaskStatusSkipped {
+					if err := tx.Model(tr).Where("id = ?", tr.ID).Updates(retryResetColumns()).Error; err != nil {
+						return err
+					}
+					if err := stampIsolationOnResetTx(tx, tr.ID); err != nil {
+						return err
+					}
+					// Same reset contract, other table — see
+					// clearAttemptDatasetMetricsTx.
+					if err := clearAttemptDatasetMetricsTx(tx, tr.ID); err != nil {
+						return err
+					}
+					resetInstances = append(resetInstances, resetInstance{id: tr.ID, taskID: tr.TaskID})
 				}
-				resetTaskReadyOnce[inst.taskID] = struct{}{}
-				if err := s.appendTaskReadyEventTx(tx, runID, inst.taskID, &pendingEvents, &counts); err != nil {
+			}
+
+			// 5. Recalculate outstanding_predecessors for each reset instance.
+			for _, inst := range resetInstances {
+				outstanding, err := s.resetInstanceOutstandingTx(tx, runID, inst.id, inst.taskID, terminalSuccessIDs)
+				if err != nil {
 					return err
 				}
-			}
-		}
 
-		// 5b. Invalidate the owner checkpoints the reset just made stale, so a
-		// run recovered under CAESIUM_RUN_OWNER_IN_MEMORY replays from the
-		// post-retry terminal rows instead of re-adopting the pre-retry snapshot.
-		if err := invalidateCheckpointsForRetryTx(tx, runID); err != nil {
-			return err
-		}
+				if outstanding == 0 {
+					if _, ok := resetTaskReadyOnce[inst.taskID]; ok {
+						continue
+					}
+					resetTaskReadyOnce[inst.taskID] = struct{}{}
+					if err := s.appendTaskReadyEventTx(tx, runID, inst.taskID, &attemptEvents, &counts); err != nil {
+						return err
+					}
+				}
+			}
 
-		// 6. Emit a run_retried event.
-		if s.eventStore != nil {
-			run, loadErr := s.loadRunWithDB(tx, runID)
-			if loadErr != nil {
-				return loadErr
-			}
-			payload, marshalErr := json.Marshal(run)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			evt := event.Event{
-				Type:       event.TypeRunRetried,
-				JobID:      jobRun.JobID,
-				RunID:      runID,
-				Timestamp:  time.Now().UTC(),
-				Payload:    payload,
-				Quarantine: jobRun.Quarantine,
-			}
-			if err := s.eventStore.AppendTx(tx, &evt); err != nil {
+			// 5b. Invalidate the owner checkpoints the reset just made stale, so a
+			// run recovered under CAESIUM_RUN_OWNER_IN_MEMORY replays from the
+			// post-retry terminal rows instead of re-adopting the pre-retry snapshot.
+			if err := invalidateCheckpointsForRetryTx(tx, runID); err != nil {
 				return err
 			}
-			pendingEvents = append(pendingEvents, evt)
-		}
 
+			// 6. Emit a run_retried event.
+			if s.eventStore != nil {
+				run, loadErr := s.loadRunWithDB(tx, runID)
+				if loadErr != nil {
+					return loadErr
+				}
+				payload, marshalErr := json.Marshal(run)
+				if marshalErr != nil {
+					return marshalErr
+				}
+				evt := event.Event{
+					Type:       event.TypeRunRetried,
+					JobID:      jobRun.JobID,
+					RunID:      runID,
+					Timestamp:  time.Now().UTC(),
+					Payload:    payload,
+					Quarantine: jobRun.Quarantine,
+				}
+				if err := s.eventStore.AppendTx(tx, &evt); err != nil {
+					return err
+				}
+				attemptEvents = append(attemptEvents, evt)
+			}
+
+			return nil
+		})
+		if txErr != nil {
+			return txErr
+		}
+		pendingEvents = attemptEvents
+		jobID = attemptJobID
+		namespace = attemptNamespace
+		quarantine = attemptQuarantine
 		return nil
 	})
 	if err != nil {
