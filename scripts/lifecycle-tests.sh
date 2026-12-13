@@ -291,7 +291,7 @@ print('candidate archive selftest: valid archive/import passed; 9 negative contr
 PY
     exit
   fi
-  for cmd in docker kind kubectl helm python3 just; do
+  for cmd in docker kind kubectl helm python3 just lz4; do
     command -v "$cmd" >/dev/null 2>&1 || cluster_die "missing $cmd"
   done
   : "${CAESIUM_LIFECYCLE_ID:?set a unique DNS-1123 cluster name}"
@@ -2064,10 +2064,27 @@ EOF
         'cd /var/lib/caesium/dqlite && find . -type f -exec ls -ln {} \; | sort' >"$2"
     }
     lc_snapshot_hashes() {
-      lc_ns exec "$1" -c caesium -- sh -c \
+      # libdqlite loads a snapshot into one buffer for transfer, then
+      # recompresses it on the receiver. Frame bytes can depend on how the
+      # original buffers were split. Keep both hashes without storing DB data.
+      local member="$1" raw="$2" payload="${2%.sha256}.payload.sha256"
+      local _digest file
+      lc_ns exec "$member" -c caesium -- sh -ec \
         'cd /var/lib/caesium/dqlite && for f in snapshot-*-*-*; do case "$f" in *.meta) continue;; esac; test -f "$f" && sha256sum "$f"; done' \
-        >"$2" || return 1
-      [[ -s "$2" ]]
+        >"$raw" || return 1
+      [[ -s "$raw" ]] || return 1
+      while read -r _digest file; do
+        [[ "$file" =~ ^snapshot-[0-9]+-[0-9]+-[0-9]+$ ]] || return 1
+        lc_ns exec "$member" -c caesium -- cat "/var/lib/caesium/dqlite/$file" | \
+          lz4 -dc | python3 -c '
+import hashlib, sys
+h = hashlib.sha256()
+for block in iter(lambda: sys.stdin.buffer.read(1024 * 1024), b""):
+    h.update(block)
+if h.digest() == hashlib.sha256().digest():
+    sys.exit("empty snapshot payload")
+print(h.hexdigest(), sys.argv[1])' "$file" || return 1
+      done <"$raw" >"$payload"
     }
     # Preserve the live state at the write failure, before storage-helper
     # cleanup or kind teardown can erase the evidence. The runner records a
@@ -2534,9 +2551,20 @@ def snapshot_hashes(name):
       raise SystemExit(f'invalid snapshot hash row in {name}: {line!r}')
     m=re.fullmatch(r'(?:\./)?snapshot-\d+-(\d+)-\d+',fields[1])
     if not m:raise SystemExit(f'unexpected snapshot path in {name}: {fields[1]}')
-    out.setdefault(int(m.group(1)),set()).add(fields[0])
+    if fields[1] in out:raise SystemExit(f'duplicate snapshot path in {name}')
+    out[fields[1]]=fields[0]
   if not out:raise SystemExit(f'no snapshot bytes hashed in {name}')
   return out
+def paired_hashes(stem):
+  raw=snapshot_hashes(stem+'.sha256')
+  payload=snapshot_hashes(stem+'.payload.sha256')
+  if raw.keys()!=payload.keys():raise SystemExit(f'incomplete payload hashes for {stem}')
+  def by_index(rows):
+    result={}
+    for path,digest in rows.items():
+      result.setdefault(int(path.split('-')[2]),set()).add(digest)
+    return result
+  return by_index(raw),by_index(payload)
 before=snapshots('leader-before-snapshot-files.txt')
 after=snapshots('leader-after-snapshot-files.txt')
 stopped=segments('stopped-member-before-writes-files.txt')
@@ -2546,8 +2574,8 @@ leader_after_segments=segments('leader-after-snapshot-files.txt')
 other_after_segments=segments('other-after-snapshot-files.txt')
 other_after_snapshots=snapshots('other-after-snapshot-files.txt')
 rejoined=snapshots('rejoined-member-files.txt')
-leader_hashes=snapshot_hashes('leader-before-rejoin-snapshots.sha256')
-rejoined_hashes=snapshot_hashes('rejoined-member-snapshots.sha256')
+leader_raw,leader_hashes=paired_hashes('leader-before-rejoin-snapshots')
+rejoined_raw,rejoined_hashes=paired_hashes('rejoined-member-snapshots')
 if not all(p.get('truncation_proved') for p in progress[first_truncated:]):
   raise SystemExit('a soak batch lost the truncation proof')
 obs={'leader_before':json.loads((base/'leader-before.json').read_text()),
@@ -2566,8 +2594,10 @@ obs={'leader_before':json.loads((base/'leader-before.json').read_text()),
      'other_after_segment_ranges':other_after_segments,
      'other_after_snapshot_indexes':other_after_snapshots,
      'rejoined_snapshot_indexes':rejoined,
-     'leader_snapshot_hashes':{str(k):sorted(v) for k,v in leader_hashes.items()},
-     'rejoined_snapshot_hashes':{str(k):sorted(v) for k,v in rejoined_hashes.items()}}
+     'leader_snapshot_hashes':{str(k):sorted(v) for k,v in leader_raw.items()},
+     'leader_snapshot_payload_hashes':{str(k):sorted(v) for k,v in leader_hashes.items()},
+     'rejoined_snapshot_hashes':{str(k):sorted(v) for k,v in rejoined_raw.items()},
+     'rejoined_snapshot_payload_hashes':{str(k):sorted(v) for k,v in rejoined_hashes.items()}}
 (base/'snapshot-threshold.json').write_text(json.dumps(obs,indent=2)+'\n')
 if not after or not stopped or not leader_after_segments or not other_after_segments or not other_after_snapshots or not rejoined:
   raise SystemExit('missing snapshot or segment index')
@@ -2591,10 +2621,14 @@ if max(rejoined)<=stopped_end or max(rejoined)<=max(stopped_snapshots or [0]):
 shared=[{'index':index,'sha256':digest} for index in leader_hashes.keys() & rejoined_hashes.keys()
         for digest in leader_hashes[index] & rejoined_hashes[index]
         if index>stopped_end and index in after and index in rejoined]
-obs['matched_transferred_snapshots']=sorted(shared,key=lambda item:item['index'])
+obs['matched_transferred_payloads']=sorted(shared,key=lambda item:item['index'])
+obs['matched_transferred_snapshots']=[{'index':index,'sha256':digest}
+  for index in sorted(leader_raw.keys() & rejoined_raw.keys())
+  for digest in sorted(leader_raw[index] & rejoined_raw[index])
+  if index>stopped_end and index in after and index in rejoined]
 common_indexes=(leader_hashes.keys() & rejoined_hashes.keys() & set(after) & set(rejoined))
-if any(not leader_hashes[index] & rejoined_hashes[index] for index in common_indexes if index>stopped_end):
-  raise SystemExit('same-index leader and rejoined snapshot bytes differ')
+if any(leader_hashes[index] != rejoined_hashes[index] for index in common_indexes if index>stopped_end):
+  raise SystemExit('same-index leader and rejoined snapshot payloads differ')
 log=(base/'rejoined-member.log').read_text()
 obs['install_snapshot_log_lines']=[line for line in log.splitlines()
   if re.search(r'install.?snapshot|snapshot[^\n]*install',line,re.I)][:20]

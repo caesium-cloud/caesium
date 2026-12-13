@@ -146,6 +146,12 @@ jobs:
           sudo systemctl restart docker
           docker version --format 'docker client {{.Client.Version}} server {{.Server.Version}}'
           docker info --format '{{json .DriverStatus}}'
+      - name: Install snapshot decoder
+        run: |
+          if ! command -v lz4 >/dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q lz4
+          fi
       - name: Cluster lifecycle qualification
         run: just lifecycle-cluster
       - name: Upload lane report

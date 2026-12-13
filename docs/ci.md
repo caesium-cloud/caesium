@@ -2622,6 +2622,16 @@ cleanup. A/A controls aa1/aa2/aa3 on the recorded runner were 0/3 false-fail
 and 0/3 inconclusive. Hosted recalibration of this workload belongs to the
 nightly performance lane.
 
+### Snapshot catch-up evidence
+
+The F2 cluster lane requires the `lz4` CLI on the host. It streams snapshots
+through the decoder and records SHA-256 for both the stored file and its
+decoded payload. dqlite can recompress the transferred payload. At a shared
+index beyond the stopped member's log, the decoded hashes must agree.
+A decoder error or a missing payload hash blocks qualification. The two
+survivor log gaps, new local snapshot and post-rejoin state checks still
+apply when pruning leaves no shared index.
+
 ### Held mixed-version window and leader memory attribution (distributed-testing W9/H3, W9/H4)
 
 W9-δ (#596) replaced the raced mixed-version observation with a held one:
