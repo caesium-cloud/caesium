@@ -1919,6 +1919,7 @@ PY
   # trigger and incident lists as a marketing-confined viewer, so the narrowing
   # branches of the three list services run. Needs no policy file.
   auth_pattern="${auth_pattern%)}|TestAuthListNamespaceNarrow)"
+  auth_pattern="${auth_pattern%)}|TestAuthTaskApprovalDecisions|TestAuthTaskApprovalNotifications|TestAuthTaskApprovalTimeout)"
   # A dataset hold with recorded downstream consumers (data-circuit-breaker F1):
   # TestHoldDatasetCLIReleaseReopensTheGate holds a dataset nothing consumes, so
   # the stored impact cone stays empty. This one reads the incident as a confined
@@ -2011,6 +2012,9 @@ PY
     TestAuthLDAPDisabledEntryRevokesCredentials
     TestAuthStaleGroupsRefusedUntilRelogin
     TestAuthListNamespaceNarrow
+    TestAuthTaskApprovalDecisions
+    TestAuthTaskApprovalNotifications
+    TestAuthTaskApprovalTimeout
     TestHoldIncidentCollapsesForeignImpactForConfinedReader
     TestHoldReleaseActionRunsThroughApproval
     TestIncidentGitProvenancePatchDegradesToEscalate
