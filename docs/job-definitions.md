@@ -152,7 +152,9 @@ A waiting step appears as `awaiting_approval` in run detail and in the
 callback receives an extra best-effort POST with that status, `gate_id`
 and `approval_task_id` when the gate opens. The usual completion callback
 still fires. A rejection fails the task. The required positive `timeout`
-uses Go duration syntax. Expiry fails the task by default. Set
+uses Go duration syntax. Expiry fails the task by default. Under the
+`halt` policy, both rejection and failed expiry also stop unstarted
+independent steps unless their trigger rules tolerate failure. Set
 `on_timeout: skip` to skip it and evaluate downstream trigger rules normally.
 A run deadline or cancellation can close the run sooner.
 

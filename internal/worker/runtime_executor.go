@@ -150,6 +150,9 @@ func (e *runtimeExecutor) Execute(ctx context.Context, taskRun *models.TaskRun) 
 				if persistErr := sink.Failed(ctx, taskRun, err); persistErr != nil && !errors.Is(persistErr, run.ErrTaskClaimMismatch) {
 					log.Error("persist approval outcome", "run_id", taskRun.JobRunID, "task_id", taskRun.TaskID, "error", persistErr)
 				}
+				// The durable status distinguishes rejection and timeout-fail
+				// from timeout-skip, including after an owner handoff.
+				e.haltRunAfterFailure(taskRun)
 			}
 			return
 		}
