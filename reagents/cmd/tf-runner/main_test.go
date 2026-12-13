@@ -2120,3 +2120,77 @@ func TestPartitionArtifactDirRejectsForeignPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStateLockFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name, lock, timeout, wantLock, planTimeout, applyTimeout string
+	}{
+		{"defaults", "", "", "true", "0s", ""},
+		{"wait", "", "2m", "true", "2m", "2m"},
+		{"disabled", "false", "45s", "false", "45s", "45s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stack := newStack(t)
+			dir := t.TempDir()
+			trace := filepath.Join(dir, "args")
+			wrapper := filepath.Join(dir, "terraform")
+			t.Setenv("REAL_TERRAFORM", stack.ExecPath)
+			t.Setenv("LOCK_TRACE", trace)
+			// Record the final argv after terraform-exec has added its defaults.
+			const script = `#!/bin/sh
+case "$1" in
+  plan|apply)
+    printf '%s' "$1" >> "$LOCK_TRACE"
+    for arg do
+      case "$arg" in
+        -lock=*|-lock-timeout=*) printf ' %s' "$arg" >> "$LOCK_TRACE" ;;
+      esac
+    done
+    echo >> "$LOCK_TRACE"
+    ;;
+esac
+exec "$REAL_TERRAFORM" "$@"
+`
+			if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{"STACK_ROOT": stack.Root, "TF_CLI_PATH": wrapper, "TF_LOCK": tc.lock, "TF_LOCK_TIMEOUT": tc.timeout}
+			cfg, err := loadConfig(func(k string) string { return env[k] })
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply, _ := planForApply(t, cfg, "plan", "tf-plan")
+			if _, err := emit(t, runApply, apply); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := emit(t, runDrift, cfg); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := func(command, timeout string) string {
+				if timeout != "" {
+					command += " -lock-timeout=" + timeout
+				}
+				return command + " -lock=" + tc.wantLock + "\n"
+			}
+			plan := want("plan", tc.planTimeout)
+			if string(got) != plan+want("apply", tc.applyTimeout)+plan {
+				t.Fatalf("unexpected state lock arguments:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestInvalidStateLockSettings(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"TF_LOCK", "maybe"}, {"TF_LOCK_TIMEOUT", "-1s"}, {"TF_LOCK_TIMEOUT", "30"},
+	} {
+		env := map[string]string{"STACK_ROOT": t.TempDir(), "TF_CLI_PATH": "terraform", tc.key: tc.value}
+		if _, err := loadConfig(func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), tc.key) {
+			t.Errorf("%s=%q: got %v", tc.key, tc.value, err)
+		}
+	}
+}

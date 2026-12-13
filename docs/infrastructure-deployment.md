@@ -307,6 +307,8 @@ Shared env:
 |---|---|
 | `STACK_ROOT` | the root module to operate on. When absent, taken from `CAESIUM_PARTITION_JSON`'s `root` attribute joined onto `SCAN_ROOT` — the fan-out form, where one step definition serves every stack |
 | `SCAN_ROOT` | base for the partition's relative root (fan-out form only) |
+| `TF_LOCK` | acquire the Terraform state lock during plan, apply and drift (default `true`). Set `false` only when another mechanism guarantees exclusive access to state |
+| `TF_LOCK_TIMEOUT` | maximum wait for the state lock, a non-negative Go duration such as `30s` or `2m` (default `0s`, fail immediately). Has no effect with `TF_LOCK=false` |
 | `TF_WORKSPACE` | workspace to select (default `default`) |
 | `CACHE_DIR` | this runner's cache volume mount (default `/cache`); used with `CACHE_KEY` to derive `TF_CLI_CONFIG_FILE`. If tf-warm used a different `CACHE_DIR` plus `CACHE_MOUNT_PATH`, this must equal the consumer-side `CACHE_MOUNT_PATH` |
 | `CACHE_KEY` | lower-case terraformrc slot matching the warm step. Unset leaves `TF_CLI_CONFIG_FILE` to the manifest. Set exports `<CACHE_DIR>/<key>/terraformrc` unless `TF_CLI_CONFIG_FILE` is already that path |
@@ -317,6 +319,12 @@ Shared env:
 | `PARTITION_STATE_DIR` | optional absolute base for [partition-local state and artifacts](#the-fan-out-form) |
 | `BACKEND_CONFIG` | comma-separated `-backend-config` key=value settings — how a pipeline keeps Terraform state on a volume that survives the source tree being re-materialized on every run |
 | `TF_CLI_PATH` | terraform binary (default: `terraform` on `PATH`) |
+
+Set `TF_LOCK_TIMEOUT: "2m"` on each runner step that should wait for a
+contended lock. The runner passes these settings directly to Terraform
+through terraform-exec. Its explicit flags can override values in
+`TF_CLI_ARGS_plan` and `TF_CLI_ARGS_apply`. These settings leave initialization
+and the read-only provider dependency lock file unchanged.
 
 `tf-plan` (propose) additionally reads:
 

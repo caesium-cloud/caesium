@@ -15,6 +15,21 @@ import (
 	tfjson "github.com/hashicorp/terraform-json"
 )
 
+// StateLock controls state locking for plan, refresh-only plan and saved-plan
+// apply. Its zero value keeps locking enabled and terraform-exec's timeout.
+type StateLock struct {
+	Disabled bool
+	Timeout  string
+}
+
+func (l StateLock) planOptions() []tfexec.PlanOption {
+	opts := []tfexec.PlanOption{tfexec.Lock(!l.Disabled)}
+	if l.Timeout != "" {
+		opts = append(opts, tfexec.LockTimeout(l.Timeout))
+	}
+	return opts
+}
+
 // Runner wraps one root module's terraform-exec handle with the settings every
 // tf-runner phase shares.
 //
@@ -23,9 +38,10 @@ import (
 // the reagents would otherwise hand-track, and what makes "did anything change" a
 // boolean rather than exit-code handling in shell (design §6.7).
 type Runner struct {
-	tf   *tfexec.Terraform
-	root string
-	log  io.Writer
+	StateLock StateLock
+	tf        *tfexec.Terraform
+	root      string
+	log       io.Writer
 }
 
 // NewRunner prepares Terraform for root.
@@ -256,7 +272,8 @@ func (r *Runner) SelectWorkspace(ctx context.Context, workspace string) error {
 // exit 1 arrives as an error, with no exit-code handling of our own to get
 // wrong (design §6.5).
 func (r *Runner) Plan(ctx context.Context, outPath string) (bool, error) {
-	changes, err := r.tf.Plan(ctx, tfexec.Out(outPath))
+	opts := append(r.StateLock.planOptions(), tfexec.Out(outPath))
+	changes, err := r.tf.Plan(ctx, opts...)
 	if err != nil {
 		return false, fmt.Errorf("terraform plan in %s: %w", r.root, err)
 	}
@@ -271,7 +288,7 @@ func (r *Runner) Plan(ctx context.Context, outPath string) (bool, error) {
 // an artifact: a refresh-only plan is not something anyone applies, so the
 // drift role never emits an output reference for it.
 func (r *Runner) RefreshOnlyPlan(ctx context.Context, outPath string) (bool, error) {
-	opts := []tfexec.PlanOption{tfexec.RefreshOnly(true)}
+	opts := append(r.StateLock.planOptions(), tfexec.RefreshOnly(true))
 	if outPath != "" {
 		opts = append(opts, tfexec.Out(outPath))
 	}
@@ -338,7 +355,11 @@ func sanitizeDecodeError(op string, err error) error {
 // apply time. Applying the reviewed artifact is the entire point of the
 // propose/apply split: a re-plan could differ from what was approved.
 func (r *Runner) Apply(ctx context.Context, planPath string) error {
-	if err := r.tf.Apply(ctx, tfexec.DirOrPlan(planPath)); err != nil {
+	opts := []tfexec.ApplyOption{tfexec.DirOrPlan(planPath), tfexec.Lock(!r.StateLock.Disabled)}
+	if r.StateLock.Timeout != "" {
+		opts = append(opts, tfexec.LockTimeout(r.StateLock.Timeout))
+	}
+	if err := r.tf.Apply(ctx, opts...); err != nil {
 		return fmt.Errorf("terraform apply %s: %w", planPath, err)
 	}
 	return nil
