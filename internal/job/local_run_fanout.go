@@ -334,6 +334,8 @@ func (l *localRun) runFannedGroup(
 		activeCache := cacheCfg
 		activeHash := hashArgs
 		activePred := predHashByID
+		activeOutputs := predOutputsByID
+		instanceEnv := outputEnv
 		if taskQuarantined {
 			desc, descErr := retryOnContentionDo(ctx, func() (*models.TaskExecutionDescriptor, error) {
 				return store.TaskExecutionDescriptor(ctx, runID, taskRunID)
@@ -349,6 +351,24 @@ func (l *localRun) runFannedGroup(
 				failIdentity(idErr)
 				return
 			}
+		}
+		if runner.matchFrom != "" {
+			inputs, err := store.InstanceExecutionInputs(ctx, runID, taskID, runner.matchFrom, m.partition.Key)
+			if err != nil {
+				failIdentity(err)
+				return
+			}
+			instanceEnv, err = pkgtask.BuildOutputEnv(inputs.OutputsByName)
+			if err != nil {
+				failIdentity(err)
+				return
+			}
+			activePred = inputs.DescriptorHashes
+			activeOutputs = inputs.DescriptorOutputs
+			activeHash.PredecessorHashes = inputs.Hashes
+			activeHash.PredecessorOutputs = inputs.OutputsByName
+			activeHash.Env = maps.Clone(activeHash.Env)
+			maps.Copy(activeHash.Env, instanceEnv)
 		}
 		// Each instance (and each re-entered attempt) checks the namespace
 		// secret rules right before its own cache lookup: instances wait on
@@ -372,8 +392,8 @@ func (l *localRun) runFannedGroup(
 		if raw, err := m.partition.CanonicalJSON(); err == nil {
 			partEnv[jobdefschema.FanOutPartitionJSONEnv] = string(raw)
 		}
-		extra := make(map[string]string, len(outputEnv)+len(partEnv))
-		maps.Copy(extra, outputEnv)
+		extra := make(map[string]string, len(instanceEnv)+len(partEnv))
+		maps.Copy(extra, instanceEnv)
 		maps.Copy(extra, partEnv)
 
 		// Per-partition identity: the shared args plus this instance's
@@ -412,7 +432,7 @@ func (l *localRun) runFannedGroup(
 			}
 			log.Warn("failed to persist partition hash", "task", taskName, "partition", m.partition.Key, "error", err)
 		}
-		if err := store.UpdateTaskExecutionDescriptorInputs(runID, taskRunID, predOutputsByID, activePred, inputHash, args.ResolvedImageDigest, hashInputBlob); err != nil {
+		if err := store.UpdateTaskExecutionDescriptorInputs(runID, taskRunID, activeOutputs, activePred, inputHash, args.ResolvedImageDigest, hashInputBlob); err != nil {
 			if args.UnresolvedImageIdentity != "" {
 				failIdentity(fmt.Errorf("persist unresolved image execution descriptor: %w", err))
 				return
@@ -982,6 +1002,13 @@ func (l *localRun) runFannedGroup(
 		case run.TaskStatusFailed:
 			failed++
 		}
+	}
+	// If every outgoing edge is matched, no aggregate is consumed.
+	// Avoid failing large plan groups on an unused aggregate's size limit.
+	if len(l.adjacency[taskID]) > 0 && taskName != "" && !slices.ContainsFunc(l.adjacency[taskID], func(id uuid.UUID) bool {
+		return l.runners[id] == nil || l.runners[id].matchFrom != taskName
+	}) {
+		return skippedTaskIDs, firstErr
 	}
 	// An aggregate that does not fit MaxOutputBytes fails the GROUP rather
 	// than publishing a partial contract: silently collapsing to the three

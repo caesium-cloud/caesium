@@ -250,6 +250,7 @@ func normalizeFanOut(in *schema.FanOut) *schema.FanOut {
 	}
 	out := *in
 	out.From = strings.TrimSpace(out.From)
+	out.MatchFrom = strings.TrimSpace(out.MatchFrom)
 	out.Env = strings.TrimSpace(out.Env)
 	if out.Env == "" {
 		out.Env = schema.DefaultFanOutEnv

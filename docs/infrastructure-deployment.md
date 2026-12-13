@@ -42,10 +42,9 @@ re-resolve remote module identities, which can move while the checkout that
 references them does not. Only propose and apply are cached, and the
 fingerprint discover emits is what makes that safe.
 
-The first three are cheap and run once per job. The last two fan out over the
-discovered set — in the Terraform binding shipped here, "fan out" means one
-hand-written `discover-<stack>` / `plan-<stack>` / `apply-<stack>` trio per
-stack — the `fanOut:` form is [not yet supported](#the-fan-out-form-not-yet-supported).
+For independent stacks, the [fan-out form](#the-fan-out-form) runs one
+multi-root discover and one pair of plan and apply groups. Use separate trios
+for stacks that need the outputs of a previous apply before they can plan.
 
 ### Role contracts
 
@@ -272,6 +271,7 @@ Shared env:
 | `TF_CLI_CONFIG_FILE` | the warm step's generated `terraformrc`; point every plan/apply/drift step at it. Optional when `CACHE_KEY` is set |
 | `TF_DATA_DIR` | Terraform's working directory (default `<ARTIFACT_DIR>/tfdata`) |
 | `ARTIFACT_DIR` | where the plan artifact and the apply receipt are written (default `<root>/.caesium`). **Point it at the state volume.** The [apply receipt](#a-successful-apply-is-recoverable) is what makes a failed post-apply step retryable, and a receipt on an ephemeral mount silently loses that property |
+| `PARTITION_STATE_DIR` | optional absolute base for [partition-local state and artifacts](#the-fan-out-form) |
 | `BACKEND_CONFIG` | comma-separated `-backend-config` key=value settings — how a pipeline keeps Terraform state on a volume that survives the source tree being re-materialized on every run |
 | `TF_CLI_PATH` | terraform binary (default: `terraform` on `PATH`) |
 
@@ -504,78 +504,83 @@ So:
 the container no-op form (an app stack imports network's outputs); `app-web`,
 the only leaf, uses the branch form.
 
-## The fan-out form (not yet supported)
+## The fan-out form
 
-The reference manifest's *hand-written* three-step-per-stack shape does not
-scale past a handful of stacks — forty stacks means forty copy-pasted trios.
-The intended shape collapses that to five steps: `discover` emits
-`##caesium::partitions`, `plan` and `apply` each declare `fanOut:`, and one
-`Task` expands to N `TaskRun` rows.
+Use this form when each stack can plan independently. Both groups expand
+from the same `discover` marker. The additional edge from `plan` to `apply`
+waits for the entire plan group. With `matchFrom: plan`, each apply receives
+only its own proposal, artifact path and digest. A missing or unsuccessful
+match fails closed. The instance cache and execution descriptor also use
+only that key's plan. Other consumers still receive the normal aggregate.
 
-**That form does not work today, and this guide deliberately shows no snippet
-for it.** An earlier revision presented one as "syntactically valid against
-the shipped schema". It was not — and the gap it papered over is not
-cosmetic, so a copy-pasteable snippet would have been worse than nothing.
+After the checkout and warm-cache steps, use the following fragment.
+Mount a durable volume named `tfstate` and use matching server and reagent
+builds. Each directory under `/src/stacks` needs a root module declaring
+a local backend. Pin each image to the build you deployed.
 
-Some of the machinery genuinely did ship.
-[Dynamic fan-out](exec-plans/completed/dynamic-fanout.md) landed in #349 with the
-structured-partition amendment this pattern needs (`{key, fingerprint,
-dependsOn}` objects, not bare strings), and each instance's per-partition
-fingerprint really does fold into its cache identity
-(`internal/cache.HashInput.partitionIdentity`). `tf-discover`'s multi-root
-mode already emits exactly that payload, and `tf-runner` already reads
-`CAESIUM_PARTITION_JSON`'s `root` attribute. What is missing is the
-plan → apply handoff, and two things around it.
+```hcl
+terraform {
+  backend "local" {}
+}
+```
 
-**Gap 1 — a fanned predecessor is exposed as one group aggregate, never as the
-matching partition.** `pkg/task.AggregateFanInOutputs` folds a fan-out group's
-instance outputs into a *single* output set in which every key becomes a JSON
-object keyed by partition value, plus synthetic
-`PARTITION_COUNT`/`SUCCEEDED`/`FAILED`. So an `apply` that depends on a fanned
-`plan` sees `CAESIUM_OUTPUT_PLAN_PROPOSAL_SUMMARY` as
-`{"network":"{…}","account":"{…}","app-web":"{…}"}` — every partition at once
-— while `tf-apply` hands that string to `tf.DecodeSummary`, which expects one
-`terraform.plan.v1` summary. Every instance fails. `PROPOSAL_ARTIFACT` and the
-artifact's path/`_DIGEST` pair aggregate the same way, so there would be
-nothing for `verifyArtifact` to open even if the summary decoded.
+```yaml
+  - name: discover
+    image: caesiumcloud/tf-discover:latest
+    dependsOn: [checkout]
+    cache: false
+    env: {SCAN_ROOT: /src/stacks}
+    volumeMounts:
+      - {volume: src, path: /src, readOnly: true}
 
-And decoding would not rescue it: because every apply instance hashes the
-whole aggregate, a change to ANY stack's plan would invalidate EVERY stack's
-apply — precisely the cascade [`chain: values`](#cache-chain-the-sharp-edge)
-exists to stop, reintroduced one level down.
+  - name: plan
+    image: caesiumcloud/tf-runner:latest
+    command: [tf-plan]
+    dependsOn: [discover, warm-cache]
+    fanOut: {from: discover, maxPartitions: 64, onEmpty: fail}
+    cache: {chain: values}
+    env:
+      SCAN_ROOT: /src/stacks
+      PARTITION_STATE_DIR: /state
+      TF_CLI_CONFIG_FILE: /cache/terraformrc
+    volumeMounts:
+      - {volume: src, path: /src, readOnly: true}
+      - {volume: tfcache, path: /cache, readOnly: true}
+      - {volume: tfstate, path: /state}
 
-Closing this needs **partition-correlated fan-in**: an instance of a fanned
-consumer must see the outputs of the *same partition key* from a fanned
-predecessor, projected out of the group rather than aggregated across it.
-Nothing expresses that today — not the schema, not `internal/job`'s expander,
-not the output plumbing.
+  - name: apply
+    image: caesiumcloud/tf-runner:latest
+    command: [tf-apply]
+    dependsOn: [discover, plan]
+    fanOut: {from: discover, matchFrom: plan, maxPartitions: 64, onEmpty: fail}
+    cache: {chain: values}
+    env:
+      PLAN_STEP: plan
+      SCAN_ROOT: /src/stacks
+      PARTITION_STATE_DIR: /state
+      TF_CLI_CONFIG_FILE: /cache/terraformrc
+    volumeMounts:
+      - {volume: src, path: /src, readOnly: true}
+      - {volume: tfcache, path: /cache, readOnly: true}
+      - {volume: tfstate, path: /state}
+```
 
-**Gap 2 — `fanOut.from` must be a direct predecessor, and chained fan-out is
-refused.** `validateFanOut` (`pkg/jobdef/definition.go`) rejects a definition
-whose `fanOut.from` is not a real DAG predecessor of the fanning step, and
-separately rejects a `fanOut.from` naming another `fanOut` step. So `apply`
-cannot fan from `plan` at all: it must fan from `discover` and take an
-ordering edge to `plan` — which is exactly the shape that lands in Gap 1.
+`PARTITION_STATE_DIR` selects the default workspace and an explicit local
+backend. Omit `STACK_ROOT`, `BACKEND_CONFIG`, `ARTIFACT_DIR` and `TF_DATA_DIR`.
+The runner verifies the backend after init. Under the base it creates one
+directory per key, named with the lowercase SHA-256 hex digest of that key.
+Each holds `terraform.tfstate`, `artifacts/tf.plan`, apply receipts and
+`artifacts/tfdata`. Changing a fingerprint keeps state in place. Renaming a
+key, switching from per-stack volumes, or changing the base **requires a
+state migration before deployment**.
 
-**Gap 3 — per-unit state isolation is not expressible.** One step definition
-serves every unit, so the per-stack `tfstate-<stack>` volumes of the
-hand-written form ([Volumes](#volumes)) cannot be written down; a single
-`tfstate` volume could have up to `maxPartitions` concurrent writers, capped
-by a positive `maxParallel` when set. [The multi-writer
-lint](#the-multi-writer-lint-design-8) now flags whenever that bound exceeds
-one — a `fanOut:` step is checked against itself — but the lint warning is not
-a fix. `subPath` cannot stand in: it is fixed per step
-definition, so every fanned-out instance of that one step would resolve to
-the identical value regardless of which engine runs it. And `tf-runner` takes
-`BACKEND_CONFIG` verbatim from its environment with no partition
-substitution, so a per-unit state path cannot be interpolated into the
-manifest either. Isolation has to come from a backend that derives its own
-per-unit key.
-
-Until all three are closed — and proven by a runner end-to-end scenario for a
-fanned `plan` → `apply` handoff, the way `test/infra_deploy_test.go` proves
-the hand-written form — **use one hand-written trio per stack.** It is
-verbose, and it is correct.
+Use a dedicated trusted volume per environment. The multi-writer lint still
+sees a shared mount. These directories prevent accidental collisions between
+keys, but any writer can access the other directories. Serialize runs that
+may touch the same key, including drift checks. For fanned drift, use the
+same base and keys with `tf-drift` and `cache: false`. Partition `dependsOn`
+orders siblings within each phase. A stack that imports another stack's
+apply outputs still needs separate steps.
 
 ## The drift job (mandatory)
 
@@ -1043,7 +1048,6 @@ Ordered by damage:
   cache-chain implementation notes and its relationship to the value-verified
   short-circuit.
 - [`exec-plans/completed/dynamic-fanout.md`](exec-plans/completed/dynamic-fanout.md) —
-  the fan-out mechanism itself, which shipped; the plan → apply handoff this
-  pattern would need on top of it has [not](#the-fan-out-form-not-yet-supported).
+  the underlying expansion and scheduling mechanism.
 - `design/2026-08-25-dag-native-infrastructure-deployment-design.md` —
   the full design this guide implements.

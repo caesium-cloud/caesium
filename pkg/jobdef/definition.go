@@ -334,6 +334,7 @@ var fanOutEnvNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // predecessor's ##caesium::partitions marker. It is scheduling metadata and is
 // excluded from the cache identity hash.
 type FanOut struct {
+	MatchFrom     string `yaml:"matchFrom,omitempty" json:"matchFrom,omitempty"`
 	From          string `yaml:"from" json:"from"`
 	Env           string `yaml:"env,omitempty" json:"env,omitempty"`
 	MaxPartitions int    `yaml:"maxPartitions" json:"maxPartitions"`
@@ -2080,6 +2081,15 @@ func validateFanOut(steps []Step, names map[string]int, adj map[string]map[strin
 		}
 		if _, isPred := predecessors[step.Name][from]; !isPred {
 			return fmt.Errorf("steps[%d] %q: fanOut.from %q is not a predecessor of %q", i, step.Name, from, step.Name)
+		}
+		if fo.MatchFrom != "" {
+			match := strings.TrimSpace(fo.MatchFrom)
+			idx, declared := names[match]
+			_, direct := predecessors[step.Name][match]
+			if !declared || !direct || steps[idx].FanOut == nil || strings.TrimSpace(steps[idx].FanOut.From) != from {
+				return fmt.Errorf("steps[%d] %q: fanOut.matchFrom %q must be a direct fanOut predecessor with the same fanOut.from %q", i, step.Name, match, from)
+			}
+			fo.MatchFrom = match
 		}
 		if fo.MaxPartitions <= 0 {
 			return fmt.Errorf("steps[%d] %q: fanOut.maxPartitions is required and must be > 0", i, step.Name)

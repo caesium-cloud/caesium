@@ -56,9 +56,13 @@ func (l *localRun) runTask(taskID uuid.UUID) ([]uuid.UUID, error) {
 	// Build predecessor output env vars for this task.
 	predOutputs := make(map[string]map[string]string)
 	predOutputsByID := make(map[uuid.UUID]map[string]string)
-	for _, predID := range predecessors[taskID] {
+	// Matched groups take one consistent snapshot of all inputs per instance.
+	predIDs := predecessors[taskID]
+	if runner.matchFrom != "" {
+		predIDs = nil
+	}
+	for _, predID := range predIDs {
 		if outputs, ok := l.taskOutput(predID); ok && len(outputs) > 0 {
-			predOutputsByID[predID] = outputs
 			stepName := ""
 			if pred := runners[predID]; pred != nil && pred.replay != nil && pred.replay.Baseline.TaskName != "" {
 				stepName = pred.replay.Baseline.TaskName
@@ -68,6 +72,7 @@ func (l *localRun) runTask(taskID uuid.UUID) ([]uuid.UUID, error) {
 			if stepName == "" {
 				stepName = predID.String()
 			}
+			predOutputsByID[predID] = outputs
 			predOutputs[stepName] = outputs
 		}
 	}
@@ -89,6 +94,9 @@ func (l *localRun) runTask(taskID uuid.UUID) ([]uuid.UUID, error) {
 		// Each instance runs its own allow-check right before its own cache
 		// lookup (runFannedGroup), since instances wait independently.
 		return l.runFannedGroup(taskID, runner, taskModel, group, outputEnv, predOutputs, predOutputsByID)
+	}
+	if runner.matchFrom != "" {
+		return failIdentity(fmt.Errorf("missing fan-out group for matched edge from %q", runner.matchFrom))
 	}
 	// Namespace secret rules are checked before the cache lookup, so a
 	// reference the namespace no longer allows is never served from cache. A

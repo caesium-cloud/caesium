@@ -1708,3 +1708,36 @@ func testFanOutPartitionRetryInShutdownWindow(t *testing.T, retrySucceeds bool) 
 	time.Sleep(50 * time.Millisecond)
 	require.Equal(t, int32(1), callbackCount.Load())
 }
+
+func TestFanOutMatchedDownstreamReadsOnlyItsPartition(t *testing.T) {
+	f := newFanOutFixture(t, `["left","right"]`, &schema.FanOut{From: "list", MaxPartitions: 8}, 0)
+	f.addDownstream(t)
+	consumer := f.taskSvc.tasks[2]
+	consumer.FanOutConfig = datatypes.JSON(`{"from":"list","matchFrom":"process","maxPartitions":8}`)
+	require.NoError(t, f.db.Model(consumer).Update("fan_out_config", consumer.FanOutConfig).Error)
+	edge := &models.TaskEdge{ID: uuid.New(), JobID: f.jobID, FromTaskID: f.producer, ToTaskID: f.downstream}
+	f.edgeSvc.edges = append(f.edgeSvc.edges, edge)
+	require.NoError(t, f.db.Create(edge).Error)
+	for _, key := range []string{"left", "right"} {
+		f.engine.logsByPartition[key] = fmt.Sprintf("##caesium::output {\"value\":%q}\n", key)
+	}
+	require.NoError(t, f.run(t, defaultFanOutVars()))
+	var rows []models.TaskRun
+	require.NoError(t, f.db.Where("task_id = ?", f.downstream).Find(&rows).Error)
+	require.Len(t, rows, 2)
+	for _, row := range rows {
+		var pred models.TaskRun
+		require.NoError(t, f.db.Where("task_id = ? AND partition_value = ?", f.fanned, row.PartitionValue).First(&pred).Error)
+		var blob struct {
+			PredecessorOutputs map[string]map[string]string
+			PredecessorHashes  []string
+		}
+		require.NoError(t, json.Unmarshal(row.HashInputBlob, &blob))
+		require.Equal(t, map[string]string{"value": row.PartitionValue}, blob.PredecessorOutputs["process"])
+		require.Contains(t, blob.PredecessorHashes, pred.Hash)
+		var desc models.TaskExecutionDescriptor
+		require.NoError(t, json.Unmarshal(row.ExecutionDescriptor, &desc))
+		require.Equal(t, pred.Hash, desc.DAG.PredecessorEffectiveHashes[f.fanned])
+		require.Equal(t, row.PartitionValue, desc.DAG.PredecessorOutputs[f.fanned]["value"])
+	}
+}

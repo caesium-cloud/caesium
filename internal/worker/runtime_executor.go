@@ -296,7 +296,11 @@ func (e *runtimeExecutor) Execute(ctx context.Context, taskRun *models.TaskRun) 
 	// run deadline applies to acquisition; the per-attempt timer starts only
 	// when executeTask begins an actual attempt.
 	acquisitionCtx, acquisitionCancel := runCompletionContext(ctx, timeouts)
-	inputs, inputErr := e.store.PredecessorExecutionInputs(acquisitionCtx, taskRun.JobRunID, taskRun.TaskID)
+	matchFrom := run.PartitionMatchFrom(taskRun.ExecutionDescriptor)
+	if descriptor != nil {
+		matchFrom = descriptor.DAG.MatchFrom
+	}
+	inputs, inputErr := e.store.InstanceExecutionInputs(acquisitionCtx, taskRun.JobRunID, taskRun.TaskID, matchFrom, taskRun.PartitionValue)
 	acquisitionCancel()
 	if inputErr != nil {
 		e.reportInputFailure(ctx, sink, taskRun, fmt.Errorf("acquire predecessor execution inputs: %w", inputErr), timeouts)

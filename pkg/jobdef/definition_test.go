@@ -1425,3 +1425,37 @@ func TestMetadataNamespaceValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestFanOutMatchFromRequiresSharedProducerAndDirectEdge(t *testing.T) {
+	src := `
+apiVersion: v1
+kind: Job
+metadata: {alias: fanout-match}
+trigger: {type: cron, configuration: {cron: "0 * * * *"}}
+steps:
+  - name: list
+    image: alpine:3.23
+  - name: other
+    image: alpine:3.23
+  - name: plan
+    image: alpine:3.23
+    dependsOn: [list, other]
+    fanOut: {from: list, maxPartitions: 8}
+  - name: apply
+    image: alpine:3.23
+    dependsOn: [list, other, plan]
+    fanOut: {from: list, matchFrom: " plan ", maxPartitions: 8}
+`
+	def, err := Parse([]byte(src))
+	require.NoError(t, err)
+	require.Equal(t, "plan", def.Steps[3].FanOut.MatchFrom)
+	for _, invalid := range []string{
+		strings.Replace(src, "[list, other, plan]", "[list, other]", 1),
+		strings.Replace(src, "from: list", "from: other", 1),
+		strings.Replace(src, " plan ", " other ", 1),
+		strings.Replace(src, " plan ", " unknown ", 1),
+	} {
+		_, err := Parse([]byte(invalid))
+		require.ErrorContains(t, err, "fanOut.matchFrom")
+	}
+}

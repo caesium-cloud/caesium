@@ -248,6 +248,8 @@ type TaskRun struct {
 	CacheDigestTTL  time.Duration `json:"-"`
 	CacheChain      string        `json:"-"`
 	CacheTTLNever   bool          `json:"-"`
+	// MatchFrom is the frozen name of the partition-matched predecessor.
+	MatchFrom string `json:"-"`
 
 	// Retain legacy uncertainty when an executor resumes an unpinned run.
 	HasUnresolvedImageIdentity bool `json:"-"`
@@ -2717,6 +2719,14 @@ func (s *Store) initialTaskExecutionDescriptorTx(
 		_ = json.Unmarshal([]byte(trigger.Configuration), &triggerConfig)
 	}
 
+	fan, err := decodeFanOutConfig(task.FanOutConfig)
+	if err != nil {
+		return nil, err
+	}
+	var matchFrom string
+	if fan != nil {
+		matchFrom = fan.MatchFrom
+	}
 	descriptor := models.TaskExecutionDescriptor{
 		SchemaVersion: models.TaskExecutionDescriptorSchemaVersion,
 		CapturedAt:    time.Now().UTC(),
@@ -2735,6 +2745,7 @@ func (s *Store) initialTaskExecutionDescriptorTx(
 			Quarantine:    jobRun.Quarantine,
 		},
 		DAG: models.TaskExecutionDAG{
+			MatchFrom:               matchFrom,
 			Predecessors:            predecessors,
 			Successors:              successors,
 			TriggerRule:             triggerRule,
@@ -7061,6 +7072,7 @@ func convertRunTaskModel(model *models.TaskRun) *TaskRun {
 		LogScrubbed:             model.LogScrubbed,
 		LogGeneration:           model.LogGeneration,
 	}
+	task.MatchFrom = PartitionMatchFrom(model.ExecutionDescriptor)
 	task.HasUnresolvedImageIdentity = bytes.Contains(model.HashInputBlob, []byte(`"unresolvedImageIdentity"`))
 
 	if len(model.Output) > 0 {

@@ -406,6 +406,7 @@ func New(m *models.Job, opts ...JobOption) Job {
 // run was registered with, exactly as the distributed worker does. See
 // buildLocalRunners for the field-by-field correspondence.
 type atomRunner struct {
+	matchFrom   string
 	engineKind  models.AtomEngine
 	image       string
 	command     []string
@@ -987,6 +988,7 @@ func buildLocalRunners(
 		}
 
 		runner := &atomRunner{
+			matchFrom:   taskState.MatchFrom,
 			engineKind:  taskState.Engine,
 			image:       taskState.Image,
 			command:     slices.Clone(taskState.Command),

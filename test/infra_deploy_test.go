@@ -4,6 +4,7 @@ package test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1468,4 +1469,75 @@ output "base_tags" {
 	})
 	s.Contains(second.outputs["apply-account"]["account_tags"], "nested-edit",
 		"the nested module's new value did not reach the applied stack")
+}
+
+// TestInfraDeployMatchedPartitions exercises the actual tf-discover marker,
+// scheduler, scalar proposal and digest handoff, and local backend isolation.
+func (s *IntegrationTestSuite) TestInfraDeployMatchedPartitions() {
+	s.requireInfraLane()
+	f := s.newInfraDeployFixture("matched")
+	alias := fmt.Sprintf("infra-matched-%d", time.Now().UnixNano())
+	var b strings.Builder
+	// These roots are independent. Leave stacks.yaml and app-web (which
+	// requires imports from a completed apply) out of the checkout.
+	s.writePipelinePreamble(&b, f, alias, "stacks/network/** stacks/account/** modules/**")
+	fmt.Fprintf(&b, `
+  - name: discover
+    image: %s
+    dependsOn: [checkout]
+    cache: false
+    env:
+      SCAN_ROOT: "/src/stacks"
+    volumeMounts:
+      - %s
+`, s.reagentImage("tf-discover"), s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true))
+	for _, phase := range []string{"plan", "apply"} {
+		deps, match, extra := "discover, warm-cache", "", ""
+		if phase == "apply" {
+			deps, match, extra = "discover, plan", ", matchFrom: plan", "      PLAN_STEP: plan\n"
+		}
+		fmt.Fprintf(&b, `
+  - name: %s
+    image: %s
+    command: %s
+    dependsOn: [%s]
+    fanOut: {from: discover, maxPartitions: 8, onEmpty: fail%s}
+    cache: {version: 1, chain: values}
+    env:
+      SCAN_ROOT: "/src/stacks"
+      PARTITION_STATE_DIR: "/state"
+      TF_CLI_CONFIG_FILE: "/cache/terraformrc"
+%s`, phase, s.reagentImage("tf-runner"), s.infraRunnerCommand("tf-"+phase), deps, match, extra)
+		s.writeRunnerMounts(&b, f)
+	}
+	dir := s.writeJobManifest(b.String())
+	defer func() { _ = os.RemoveAll(dir) }()
+	s.runCLI("job", "apply", "--path", dir, "--server", s.caesiumURL)
+	job := s.requireJobByAlias(alias)
+	check := func(label, accountStatus string) {
+		r := s.runDeploy(job, label)
+		s.requireGreen(r, label)
+		for _, phase := range []string{"plan", "apply"} {
+			statuses := map[string]string{}
+			for _, part := range s.listPartitions(job.ID, r.run.ID, s.jobTaskIDByName(job.ID, phase)) {
+				statuses[part.Value] = part.Status
+			}
+			s.Equal(map[string]string{"account": accountStatus, "network": "succeeded"}, statuses, "%s %s", label, phase)
+		}
+	}
+	check("baseline", "succeeded")
+	for key, want := range map[string]string{"account": "account_id", "network": "vpc_id"} {
+		unit := filepath.Join(f.state, fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
+		raw, err := os.ReadFile(filepath.Join(unit, "terraform.tfstate"))
+		s.Require().NoError(err)
+		var state struct {
+			Outputs map[string]json.RawMessage `json:"outputs"`
+		}
+		s.Require().NoError(json.Unmarshal(raw, &state))
+		_, ok := state.Outputs[want]
+		s.True(ok, "wrong state for %s, missing %s", key, want)
+		s.FileExists(filepath.Join(unit, "artifacts", "tf.plan"))
+	}
+	f.EditFile("modules/vpc/main.tf", s.editedVPCModule(f))
+	check("network change", "cached")
 }
