@@ -72,6 +72,16 @@ func TestQueryCompletesWithDqliteWriterCheckedOut(t *testing.T) {
 	require.True(t, reply.ReadOnly)
 	require.Equal(t, [][]any{{float64(42)}}, reply.Rows)
 
+	// A native statement failure must identify its stage and result code
+	// without disclosing the table name from the driver error.
+	missing := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/database/query",
+		strings.NewReader(`{"sql":"SELECT * FROM private_missing_table"}`))
+	missing.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	failure := httptest.NewRecorder()
+	e.ServeHTTP(failure, missing)
+	require.Equal(t, http.StatusInternalServerError, failure.Code)
+	require.JSONEq(t, `{"message":"failed to execute query (execute:dqlite_1)"}`, failure.Body.String())
+
 	// Sever the idle read connection's underlying dqlite session without
 	// informing database/sql so the pool serves a stale connection (matching a
 	// post-failover / reset socket). POST /v1/database/query must discard it

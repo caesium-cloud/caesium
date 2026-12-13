@@ -1,10 +1,15 @@
 package database
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
 )
 
 func TestQueryStageVocabulary(t *testing.T) {
@@ -18,6 +23,7 @@ func TestQueryStageVocabulary(t *testing.T) {
 
 	for _, stage := range []string{
 		queryStageConnection,
+		queryStageGuard,
 		queryStageExecute,
 		queryStageColumns,
 		queryStageScan,
@@ -62,6 +68,7 @@ func TestFailedQueryMessageKeepsDriverTextOffTheBody(t *testing.T) {
 
 	for _, stage := range []string{
 		queryStageConnection,
+		queryStageGuard,
 		queryStageExecute,
 		queryStageColumns,
 		queryStageScan,
@@ -79,5 +86,24 @@ func TestFailedQueryMessageKeepsDriverTextOffTheBody(t *testing.T) {
 
 	if got := FailedQueryMessage(withQueryStage("rows", secret)); got != "failed to execute query" {
 		t.Fatalf("unknown stage message = %q", got)
+	}
+}
+
+func TestFailedQueryMessageClassifiesOnlyKnownCauses(t *testing.T) {
+	for _, tc := range []struct {
+		cause  error
+		suffix string
+	}{
+		{context.Canceled, ":canceled"},
+		{context.DeadlineExceeded, ":deadline"},
+		{driver.ErrBadConn, ":bad_connection"},
+		{sql.ErrConnDone, ":closed_connection"},
+		{dqlitedriver.Error{Code: 517, Message: "SELECT secret"}, ":dqlite_517"},
+		{errors.New("database is locked SELECT secret"), ""},
+	} {
+		err := withQueryStage(queryStageGuard, fmt.Errorf("dsn=secret: %w", tc.cause))
+		if got, want := FailedQueryMessage(err), "failed to execute query (guard"+tc.suffix+")"; got != want {
+			t.Errorf("message = %q, want %q", got, want)
+		}
 	}
 }
