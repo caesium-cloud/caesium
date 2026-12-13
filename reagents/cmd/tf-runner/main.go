@@ -13,6 +13,8 @@
 //	                     onto SCAN_ROOT — the fan-out form, where one step
 //	                     definition serves every stack.
 //	SCAN_ROOT            base for the partition's relative root (fan-out form)
+//	TF_LOCK              acquire the Terraform state lock (default true)
+//	TF_LOCK_TIMEOUT      maximum wait for the state lock (e.g. 2m, default 0s)
 //	TF_WORKSPACE         workspace to select (default "default")
 //	CACHE_DIR            the cache volume mount (default /cache); used with
 //	                     CACHE_KEY to derive TF_CLI_CONFIG_FILE
@@ -77,6 +79,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/caesium-cloud/caesium/reagents/internal/protocol"
 	"github.com/caesium-cloud/caesium/reagents/internal/tf"
@@ -132,6 +135,7 @@ type config struct {
 	ExecPath           string
 	CLIConfigFile      string
 	BackendConfig      []string
+	StateLock          tf.StateLock
 	PartitionStatePath string
 	PartitionArtifacts bool
 	ImportOutputsFrom  []string
@@ -161,6 +165,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 		ImportOutputsFrom: splitList(getenv("IMPORT_OUTPUTS_FROM")),
 		ApplyStep:         strings.TrimSpace(getenv("APPLY_STEP")),
 		PlanStep:          strings.TrimSpace(getenv("PLAN_STEP")),
+	}
+	if raw := strings.TrimSpace(getenv("TF_LOCK")); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return config{}, fmt.Errorf("TF_LOCK must be a boolean: %w", err)
+		}
+		cfg.StateLock.Disabled = !enabled
+	}
+	if raw := strings.TrimSpace(getenv("TF_LOCK_TIMEOUT")); raw != "" {
+		if timeout, err := time.ParseDuration(raw); err != nil || timeout < 0 {
+			return config{}, fmt.Errorf("TF_LOCK_TIMEOUT must be a non-negative duration (e.g. 30s or 2m), got %q", raw)
+		}
+		cfg.StateLock.Timeout = raw
 	}
 	if cfg.Workspace == "" {
 		cfg.Workspace = "default"
@@ -401,7 +418,12 @@ func prepare(cfg config, log io.Writer) (*tf.Runner, error) {
 	if err := pinGitIdentity(); err != nil {
 		return nil, err
 	}
-	return tf.NewRunner(cfg.Root, cfg.ExecPath, log)
+	runner, err := tf.NewRunner(cfg.Root, cfg.ExecPath, log)
+	if err != nil {
+		return nil, err
+	}
+	runner.StateLock = cfg.StateLock
+	return runner, nil
 }
 
 // Terraform accepts -backend-config with only a warning when a module
