@@ -25,6 +25,7 @@
 //	                     Optional when CACHE_KEY is set.
 //	TF_DATA_DIR          Terraform's working directory (default <ARTIFACT_DIR>/tfdata)
 //	ARTIFACT_DIR         where the plan artifact is written (default <root>/.caesium)
+//	PARTITION_ARTIFACT_DIR  absolute per-key artifact and TF_DATA_DIR base; backend unchanged
 //	PARTITION_STATE_DIR  opt-in persistent local backend base for fan-out.
 //	                     Derive state, artifacts and TF_DATA_DIR by key.
 //	BACKEND_CONFIG       comma-separated `-backend-config` key=value settings
@@ -132,6 +133,7 @@ type config struct {
 	CLIConfigFile      string
 	BackendConfig      []string
 	PartitionStatePath string
+	PartitionArtifacts bool
 	ImportOutputsFrom  []string
 	ApplyStep          string
 	PlanStep           string
@@ -163,9 +165,18 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if cfg.Workspace == "" {
 		cfg.Workspace = "default"
 	}
-	if base := strings.TrimSpace(getenv("PARTITION_STATE_DIR")); base != "" {
-		if !filepath.IsAbs(base) || cfg.Workspace != "default" || len(cfg.BackendConfig) > 0 || cfg.DataDir != "" || cfg.ArtifactDir != "" || strings.TrimSpace(getenv("STACK_ROOT")) != "" {
-			return config{}, errors.New("PARTITION_STATE_DIR requires an absolute path, a partition root and the default workspace; omit STACK_ROOT, BACKEND_CONFIG, TF_DATA_DIR and ARTIFACT_DIR")
+	stateBase := strings.TrimSpace(getenv("PARTITION_STATE_DIR"))
+	artifactBase := strings.TrimSpace(getenv("PARTITION_ARTIFACT_DIR"))
+	if stateBase != "" || artifactBase != "" {
+		base := artifactBase
+		if stateBase != "" {
+			if artifactBase != "" || cfg.Workspace != "default" || len(cfg.BackendConfig) > 0 {
+				return config{}, errors.New("PARTITION_STATE_DIR requires the default workspace and cannot be combined with PARTITION_ARTIFACT_DIR or BACKEND_CONFIG")
+			}
+			base = stateBase
+		}
+		if !filepath.IsAbs(base) || cfg.DataDir != "" || cfg.ArtifactDir != "" || strings.TrimSpace(getenv("STACK_ROOT")) != "" {
+			return config{}, errors.New("PARTITION_STATE_DIR and PARTITION_ARTIFACT_DIR require an absolute path and a partition root; omit STACK_ROOT, TF_DATA_DIR and ARTIFACT_DIR")
 		}
 		key, _, err := partitionRoot(getenv("CAESIUM_PARTITION_JSON"))
 		if err != nil {
@@ -175,8 +186,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		// bytes must never redirect an apply or create a fresh backend.
 		unit := filepath.Join(base, fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
 		cfg.ArtifactDir = filepath.Join(unit, "artifacts")
-		cfg.PartitionStatePath = filepath.Join(unit, "terraform.tfstate")
-		cfg.BackendConfig = []string{"path=" + cfg.PartitionStatePath}
+		cfg.PartitionArtifacts = true
+		if stateBase != "" {
+			cfg.PartitionStatePath = filepath.Join(unit, "terraform.tfstate")
+			cfg.BackendConfig = []string{"path=" + cfg.PartitionStatePath}
+		}
 	}
 	if cfg.ArtifactDir == "" {
 		cfg.ArtifactDir = filepath.Join(cfg.Root, ".caesium")
@@ -838,7 +852,7 @@ func runApply(ctx context.Context, cfg config, e *protocol.Emitter, log io.Write
 		return err
 	}
 
-	if cfg.PartitionStatePath != "" && proposal.Summary.HasChanges() && proposal.ArtifactPath != filepath.Join(cfg.ArtifactDir, planFileName) {
+	if cfg.PartitionArtifacts && proposal.Summary.HasChanges() && proposal.ArtifactPath != filepath.Join(cfg.ArtifactDir, planFileName) {
 		return errors.New("proposal artifact is outside the selected partition")
 	}
 	runner, err := prepare(cfg, log)

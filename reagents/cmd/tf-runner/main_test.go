@@ -2064,3 +2064,59 @@ func TestPartitionStateRejectsImplicitBackend(t *testing.T) {
 		t.Fatalf("expected refusal before proposal, got %v (%v)", lines, err)
 	}
 }
+
+func TestPartitionArtifactDirPreservesBackend(t *testing.T) {
+	env := map[string]string{
+		"TF_CLI_PATH": "terraform", "SCAN_ROOT": t.TempDir(),
+		"PARTITION_ARTIFACT_DIR": "/work", "CAESIUM_PARTITION_JSON": `{"key":"../plant","root":"plant"}`,
+		"TF_WORKSPACE": "prod", "BACKEND_CONFIG": "bucket=shared,key=plant",
+	}
+	get := func(k string) string { return env[k] }
+	cfg, err := loadConfig(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("../plant"))
+	dir := filepath.Join("/work", hex.EncodeToString(sum[:]), "artifacts")
+	if cfg.ArtifactDir != dir || cfg.DataDir != filepath.Join(dir, "tfdata") || cfg.Workspace != "prod" || cfg.PartitionStatePath != "" || strings.Join(cfg.BackendConfig, ",") != env["BACKEND_CONFIG"] {
+		t.Fatalf("unexpected partition configuration: %+v", cfg)
+	}
+	delete(env, "BACKEND_CONFIG")
+	delete(env, "TF_WORKSPACE")
+	for _, k := range []string{"STACK_ROOT", "ARTIFACT_DIR", "TF_DATA_DIR", "PARTITION_STATE_DIR", "PARTITION_ARTIFACT_DIR"} {
+		env[k] = "/shared"
+		if k == "PARTITION_ARTIFACT_DIR" {
+			env[k] = "relative"
+		}
+		if _, err := loadConfig(get); err == nil {
+			t.Errorf("accepted conflicting %s", k)
+		}
+		delete(env, k)
+	}
+}
+
+func TestPartitionArtifactDirRejectsForeignPlan(t *testing.T) {
+	stack := newStack(t)
+	env := map[string]string{"TF_CLI_PATH": stack.ExecPath, "SCAN_ROOT": filepath.Dir(stack.Root),
+		"PARTITION_ARTIFACT_DIR": t.TempDir(), "BACKEND_CONFIG": "path=" + filepath.Join(t.TempDir(), "custom.tfstate")}
+	unit := func(key string) config {
+		env["CAESIUM_PARTITION_JSON"] = `{"key":"` + key + `","root":"stack"}`
+		cfg, err := loadConfig(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	first, _ := planForApply(t, unit("a"), "plan", "tf-plan")
+	other := unit("b")
+	other.PlanStep = first.PlanStep
+	if lines, err := emit(t, runApply, other); err == nil || !strings.Contains(err.Error(), "outside the selected partition") || len(lines) != 0 {
+		t.Fatalf("foreign apply: %v, %v", lines, err)
+	}
+	if _, err := emit(t, runApply, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(strings.TrimPrefix(env["BACKEND_CONFIG"], "path=")); err != nil {
+		t.Fatal(err)
+	}
+}
