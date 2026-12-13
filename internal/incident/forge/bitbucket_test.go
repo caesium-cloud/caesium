@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/caesium-cloud/caesium/pkg/env"
@@ -49,29 +50,42 @@ func TestBitbucketPatchWorkflow(t *testing.T) {
 				prefix = "/2.0/repositories/acme/jobs/"
 				auth = "Basic " + base64.StdEncoding.EncodeToString([]byte("user@example.com:"+testToken))
 			}
+			var mu sync.Mutex
+			tip := sha
+			const next = "0123456789012345678901234567890123456789"
+			files := map[string]string{sha: "original\n"}
 			ref := func(name string) any {
-				if cloud {
-					return map[string]any{"repository": map[string]string{"full_name": "acme/jobs"}, "branch": map[string]string{"name": name}, "commit": map[string]string{"hash": sha}}
+				commit := sha
+				if name == branch {
+					commit = tip
 				}
-				return map[string]any{"repository": map[string]any{"slug": "jobs", "project": map[string]string{"key": "ACME"}}, "id": "refs/heads/" + name, "latestCommit": sha}
+				if cloud {
+					return map[string]any{"repository": map[string]string{"full_name": "acme/jobs"}, "branch": map[string]string{"name": name}, "commit": map[string]string{"hash": commit}}
+				}
+				return map[string]any{"repository": map[string]any{"slug": "jobs", "project": map[string]string{"key": "ACME"}}, "id": "refs/heads/" + name, "latestCommit": commit}
 			}
-			pull := map[string]any{"id": 12, "state": "OPEN"}
-			if cloud {
-				pull["source"], pull["destination"] = ref(branch), ref("main")
-			} else {
-				pull["fromRef"], pull["toRef"] = ref(branch), ref("main")
+			pull := func() map[string]any {
+				pull := map[string]any{"id": 12, "state": "OPEN"}
+				if cloud {
+					pull["source"], pull["destination"] = ref(branch), ref("main")
+				} else {
+					pull["fromRef"], pull["toRef"] = ref(branch), ref("main")
+				}
+				return pull
 			}
 			srv := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
 				assert.Equal(t, auth, r.Header.Get("Authorization"))
 				assert.Empty(t, r.Header.Get("X-GitHub-Api-Version"))
 				resource := strings.TrimPrefix(r.URL.Path, prefix)
 				q := r.URL.Query()
 				switch r.Method + " " + resource {
 				case "GET refs/branches/" + branch:
-					fmt.Fprintf(w, `{"name":%q,"target":{"hash":%q}}`, branch, sha)
+					fmt.Fprintf(w, `{"name":%q,"target":{"hash":%q}}`, branch, tip)
 				case "GET branches":
 					assert.Equal(t, branch, q.Get("filterText"))
-					fmt.Fprintf(w, `{"isLastPage":true,"values":[{"id":"refs/heads/other"},{"id":"refs/heads/%s","latestCommit":%q}]}`, branch, sha)
+					fmt.Fprintf(w, `{"isLastPage":true,"values":[{"id":"refs/heads/other"},{"id":"refs/heads/%s","latestCommit":%q}]}`, branch, tip)
 				case "POST refs/branches", "POST branches":
 					var payload map[string]any
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
@@ -82,11 +96,17 @@ func TestBitbucketPatchWorkflow(t *testing.T) {
 						assert.Equal(t, sha, payload["startPoint"])
 					}
 					w.WriteHeader(http.StatusCreated)
-				case "GET src/" + sha + "/" + filePath, "GET raw/" + filePath:
-					if !cloud {
-						assert.Equal(t, sha, q.Get("at"))
+				case "GET src/" + sha + "/" + filePath, "GET src/" + next + "/" + filePath, "GET raw/" + filePath:
+					at := q.Get("at")
+					if cloud {
+						at, _, _ = strings.Cut(strings.TrimPrefix(resource, "src/"), "/")
 					}
-					io.WriteString(w, "original\n")
+					data, ok := files[at]
+					if !ok {
+						http.NotFound(w, r)
+						return
+					}
+					io.WriteString(w, data)
 				case "POST src", "PUT browse/" + filePath:
 					field, revision := "content", "sourceCommitId"
 					if cloud {
@@ -104,6 +124,8 @@ func TestBitbucketPatchWorkflow(t *testing.T) {
 					data, err := io.ReadAll(f)
 					assert.NoError(t, err)
 					assert.Equal(t, "updated\n", string(data))
+					files[next] = string(data)
+					tip = next
 				case "GET pullrequests", "GET pull-requests":
 					if cloud {
 						assert.Contains(t, q.Get("q"), branch)
@@ -122,7 +144,7 @@ func TestBitbucketPatchWorkflow(t *testing.T) {
 						}
 						assert.Equal(t, "43", q.Get("start"))
 					}
-					json.NewEncoder(w).Encode(map[string]any{"values": []any{pull}, "isLastPage": true})
+					json.NewEncoder(w).Encode(map[string]any{"values": []any{pull()}, "isLastPage": true})
 				case "POST pullrequests", "POST pull-requests":
 					var payload map[string]any
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
@@ -134,7 +156,7 @@ func TestBitbucketPatchWorkflow(t *testing.T) {
 						assert.Contains(t, payload, "fromRef")
 						assert.Contains(t, payload, "toRef")
 					}
-					json.NewEncoder(w).Encode(pull)
+					json.NewEncoder(w).Encode(pull())
 				default:
 					t.Errorf("unexpected API call %s %s", r.Method, r.URL)
 					w.WriteHeader(http.StatusNotFound)
@@ -171,11 +193,31 @@ func TestBitbucketPatchWorkflow(t *testing.T) {
 			opened, err := c.OpenPullRequest(ctx, NewPullRequest{Title: "Patch", Body: "review", Head: branch, Base: "main"})
 			require.NoError(t, err)
 			require.True(t, opened.Open())
-			require.Equal(t, sha, opened.HeadSHA)
+			require.Equal(t, next, opened.HeadSHA)
+			onHead, err := c.GetFile(ctx, filePath, opened.HeadSHA)
+			require.NoError(t, err)
+			require.Equal(t, put.Content, onHead.Content)
+			require.NotEqual(t, before.SHA, onHead.SHA)
 			require.Contains(t, opened.URL, "pull-requests/12")
 			found, err := c.FindPullRequest(ctx, branch, "main")
 			require.NoError(t, err)
 			require.Equal(t, opened, found)
 		})
+	}
+}
+
+func TestDataCenterPersonalRepo(t *testing.T) {
+	for _, clone := range []string{"https://bb.example.org/scm/~alice/jobs.git", "ssh://git@bb.example.org:7999/~alice/jobs.git", "git@bb.example.org:~alice/jobs.git"} {
+		repo, err := ParseRepoURL(clone)
+		require.NoError(t, err)
+		require.Equal(t, "~alice/jobs", repo.String())
+		_, err = New(Config{Kind: env.GitForgeBitbucketDC, Repo: repo, Token: testToken, APIBaseURL: "https://bb.example.org/rest/api/1.0"})
+		require.NoError(t, err)
+		_, err = New(Config{Kind: env.GitForgeGitHub, Repo: repo, Token: testToken, APIBaseURL: "https://bb.example.org/api/v3"})
+		require.Error(t, err)
+	}
+	for _, raw := range []string{"https://github.com/~alice/jobs", "https://bb.example.org/scm/~/jobs", "git@bb.example.org:~~alice/jobs", "git@bb.example.org:~a..b/jobs", "git@bb.example.org:alice/~jobs", "git@bb.example.org:~/alice/jobs"} {
+		_, err := ParseRepoURL(raw)
+		require.Error(t, err, raw)
 	}
 }
