@@ -271,6 +271,13 @@ jobs:
           echo "$(cat kubectl.sha256)  kubectl" | sha256sum -c -
           chmod +x kubectl
           echo "$RUNNER_TEMP/wrapper-kubectl" >> "$GITHUB_PATH"
+      - name: Install LZ4 for snapshot capture tests
+        run: |
+          if ! command -v lz4 >/dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q lz4
+          fi
+          lz4 --version
       - name: Validate workflow and CI contracts
         run: |
           actionlint .github/workflows/ci.yml .github/workflows/qualification-lanes.yml .github/workflows/testing-qualification.yml

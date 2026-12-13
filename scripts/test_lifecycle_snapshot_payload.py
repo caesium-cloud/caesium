@@ -63,8 +63,8 @@ class SnapshotPayload(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(reason, result.stderr)
 
-    @unittest.skipUnless(shutil.which("lz4"), "F2 host requires lz4")
     def test_streamed_frames_and_corruption(self):
+        self.assertIsNotNone(shutil.which("lz4"), "snapshot capture tests require the lz4 CLI")
         data = b"Raft snapshot" * 100000
         script = """set -euo pipefail
 lc_ns() {
