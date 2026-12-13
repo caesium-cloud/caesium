@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -2158,4 +2159,84 @@ func TestSameRepoIgnoresTheURLForm(t *testing.T) {
 	require.False(t, sameRepo("https://github.com/a/b", "https://github.com/a/c"))
 	require.False(t, sameRepo("https://github.com/a/b", "https://gitlab.com/a/b"))
 	require.False(t, sameRepo("not a url", "not a url"))
+}
+
+func TestVerifyBitbucketPersonalPullRequest(t *testing.T) {
+	const branch = "caesium/patch-example"
+	const path = "/bb/rest/api/1.0/projects/~alice/repos/jobs/"
+	var mu sync.Mutex
+	versions := map[string]string{syncedCommit: "original\n"}
+	tip := syncedCommit
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + path + "branches":
+			fmt.Fprintf(w, `{"values":[{"id":"refs/heads/%s","latestCommit":%q}],"isLastPage":true}`, branch, tip)
+		case "GET " + path + "raw/" + testManifest:
+			content, ok := versions[r.URL.Query().Get("at")]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprint(w, content)
+		case "PUT " + path + "browse/" + testManifest:
+			file, _, err := r.FormFile("content")
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			defer file.Close()
+			data, err := io.ReadAll(file)
+			if err != nil || r.FormValue("sourceCommitId") != tip || r.FormValue("branch") != branch {
+				w.WriteHeader(400)
+				return
+			}
+			versions[headCommit] = string(data)
+			tip = headCommit
+		case "POST " + path + "pull-requests":
+			fmt.Fprintf(w, `{"id":1,"state":"OPEN","fromRef":{"id":"refs/heads/%s","latestCommit":%q,"repository":{"slug":"jobs","project":{"key":"~alice"}}},"toRef":{"id":"refs/heads/main","repository":{"slug":"jobs","project":{"key":"~alice"}}}}`, branch, tip)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	clone := srv.URL + "/bb/scm/~alice/jobs.git"
+	require.True(t, sameRepo(clone, clone))
+	require.False(t, sameRepo(clone, srv.URL+"/bb/scm/alice/jobs.git"))
+	repo, err := forge.ParseRepoURL(clone)
+	require.NoError(t, err)
+	c, err := forge.New(forge.Config{Kind: env.GitForgeBitbucketDC, APIBaseURL: srv.URL + "/bb/rest/api/1.0", Token: forgeTestToken, Repo: repo})
+	require.NoError(t, err)
+	ctx := t.Context()
+	original, err := c.GetFile(ctx, testManifest, syncedCommit)
+	require.NoError(t, err)
+	updated := []byte("replacement\n")
+	require.NoError(t, c.PutFile(ctx, forge.PutFile{Branch: branch, Path: testManifest, Content: updated, SHA: original.SHA, Message: "patch"}))
+	pr, err := c.OpenPullRequest(ctx, forge.NewPullRequest{Head: branch, Base: "main", Title: "Patch"})
+	require.NoError(t, err)
+	require.Equal(t, headCommit, pr.HeadSHA)
+	plan := &patchPlan{base: "main", branch: branch, path: testManifest}
+	fail := func(err error) *patchDegrade { t.Fatal(err); return nil }
+	require.Nil(t, verifyPullRequest(ctx, c, plan, pr, updated, fail))
+	pr.HeadSHA = syncedCommit
+	require.Equal(t, degradePullRequestMismatch, verifyPullRequest(ctx, c, plan, pr, updated, fail).Code)
+}
+
+func TestBitbucketPersonalWriteGrant(t *testing.T) {
+	for _, clone := range []string{"https://bb.example.com/bb/scm/~alice/jobs.git", "ssh://git@bb.example.com:7999/~alice/jobs.git"} {
+		job := &models.Job{ProvenanceRepo: clone, ProvenanceRef: "main", ProvenancePath: testManifest, ProvenanceCommit: syncedCommit, ProvenanceSourceID: "orders-source"}
+		cfg := ProvenanceConfig{GitSyncEnabled: true,
+			Sources:     env.GitSources{{URL: clone, Ref: "main", SourceID: "orders-source", Path: "pipelines", Globs: []string{"*.job.yaml"}}},
+			Credentials: env.GitWriteCredentials{{Repo: clone, Forge: env.GitForgeBitbucketDC, Namespaces: []string{models.DefaultNamespace}}},
+		}
+		plan, problem := NewProvenanceRouter(cfg).plan(job, models.DefaultNamespace, uuid.New())
+		require.Nil(t, problem)
+		require.Equal(t, "~alice/jobs", plan.repo.String())
+		require.Contains(t, jobBaseline(job).Repo, "/~alice/jobs")
+		cfg.Credentials[0].Forge = env.GitForgeGitHub
+		_, problem = NewProvenanceRouter(cfg).plan(job, models.DefaultNamespace, uuid.New())
+		require.Equal(t, degradeInvalidProvenance, problem.Code)
+	}
 }

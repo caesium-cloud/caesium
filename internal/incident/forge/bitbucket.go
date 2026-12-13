@@ -16,6 +16,20 @@ import (
 	"strings"
 )
 
+// projectRepo accepts a single personal-project marker in Data Center clone
+// paths. SSH URLs carry no provider, so apiServes also enforces the provider.
+func projectRepo(host, repoPath string) (Repo, error) {
+	project, personal := strings.CutPrefix(strings.Trim(repoPath, "/"), "~")
+	if personal && strings.HasPrefix(project, "/") {
+		return Repo{}, errors.New("forge: empty personal project")
+	}
+	repo, err := newRepo(host, project)
+	if err == nil && personal {
+		repo.Owner = "~" + repo.Owner
+	}
+	return repo, err
+}
+
 // dataCenterRepo preserves the installation context in HTTP clone URLs.
 // Distinct Data Center installations can serve the same project and slug
 // on one host. Both the grant and the reviewed baseline must distinguish them.
@@ -26,7 +40,7 @@ func dataCenterRepo(host string, parts []string) (Repo, error) {
 			return Repo{}, errors.New("forge: invalid Data Center context")
 		}
 	}
-	repo, err := newRepo(host, strings.Join(parts[n-2:], "/"))
+	repo, err := projectRepo(host, strings.Join(parts[n-2:], "/"))
 	if err != nil {
 		return Repo{}, err
 	}

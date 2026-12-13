@@ -1107,7 +1107,9 @@ A source with `namespaces` may only apply manifests whose `metadata.namespace` (
 For Git sync, use the ordinary clone URL and read-only credentials. Cloud uses
 `https://bitbucket.org/workspace/repo.git` or `git@bitbucket.org:workspace/repo.git`.
 Data Center uses, for example, `https://git.example.com/bitbucket/scm/OPS/jobs.git`
-or `ssh://git@git.example.com:7999/OPS/jobs.git`. Set the source ID to match
+or `ssh://git@git.example.com:7999/OPS/jobs.git`. For Data Center personal
+repositories, replace `OPS` with the personal project key, such as `~alice`,
+in both the clone URL and the grant. Set the source ID to match
 the grant. Use the same clone URL in a repository-scoped grant and the sync
 source. For Data Center over HTTPS, match the host, port and installation path.
 For SSH, use the same hostname as the HTTPS API and the standard HTTPS port.

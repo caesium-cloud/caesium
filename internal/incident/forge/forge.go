@@ -161,6 +161,9 @@ func New(cfg Config) (Client, error) {
 // sending credentials. SSH clone URLs have no HTTP context.
 func apiServes(base *url.URL, cfg Config) bool {
 	repo := cfg.Repo
+	if strings.HasPrefix(repo.Owner, "~") && cfg.Kind != env.GitForgeBitbucketDC {
+		return false
+	}
 	switch cfg.Kind {
 	case env.GitForgeBitbucketDC:
 		context, _, _ := strings.Cut(base.Path, "/rest/api/")
@@ -193,7 +196,7 @@ func ParseRepoURL(raw string) (Repo, error) {
 		if at := strings.LastIndex(host, "@"); at >= 0 {
 			host = host[at+1:]
 		}
-		return newRepo(host, repoPath)
+		return projectRepo(host, repoPath)
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -221,6 +224,9 @@ func ParseRepoURL(raw string) (Repo, error) {
 		if n := len(parts); n >= 3 && parts[n-3] == "scm" {
 			return dataCenterRepo(host, parts)
 		}
+	}
+	if parsed.Scheme == "ssh" || parsed.Scheme == "git+ssh" {
+		return projectRepo(host, parsed.Path)
 	}
 	return newRepo(host, parsed.Path)
 }

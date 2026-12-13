@@ -248,7 +248,7 @@ func (r *ProvenanceRouter) plan(job *models.Job, namespace string, actionID uuid
 			Reason: "the job's provenance does not match a configured git source that admits its namespace"}
 	}
 	repo, err := forge.ParseRepoURL(source.URL)
-	if err != nil {
+	if err != nil || (strings.HasPrefix(repo.Owner, "~") && credential.Forge != env.GitForgeBitbucketDC) {
 		return nil, &patchDegrade{Code: degradeInvalidProvenance, Reason: "the git source's URL does not name a forge repository"}
 	}
 	base, err := syncBranch(source.Ref)
