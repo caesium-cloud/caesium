@@ -5,9 +5,9 @@ import { isTerminalRunStatus } from "./cache-utils";
 /** Preserve the recorded outcome; a terminal parent cannot make a stale task live. */
 export function taskPresentation(task: Pick<TaskRun, "status" | "started_at" | "completed_at" | "updated_at">, runStatus?: string, runCompletedAt?: string) {
   const status = task.status === "completed" ? "succeeded" : task.status;
-  const incomplete = isTerminalRunStatus(runStatus) && ["running", "queued"].includes(statusKeyForDomain(status) ?? "");
+  const incomplete = isTerminalRunStatus(runStatus) && ["running", "queued", "awaiting_approval"].includes(statusKeyForDomain(status) ?? "");
   const uncertain = incomplete && !!task.started_at;
-  const label = incomplete ? uncertain ? "Outcome unknown" : "Did not start" : status;
+  const label = incomplete ? uncertain ? "Outcome unknown" : "Did not start" : status === "awaiting_approval" ? "awaiting approval" : status;
   const observed = Date.parse(task.updated_at ?? "");
   const cutoff = Date.parse(runCompletedAt ?? "");
   const start = Date.parse(task.started_at ?? "");

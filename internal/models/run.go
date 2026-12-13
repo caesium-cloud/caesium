@@ -105,19 +105,28 @@ type DescriptorTombstone struct {
 }
 
 type TaskRun struct {
-	ID             uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
-	JobRunID       uuid.UUID  `gorm:"type:uuid;uniqueIndex:idx_taskrun_jobrun_task;index;index:idx_taskrun_terminal_seq,priority:1;not null" json:"job_run_id"`
-	JobRun         JobRun     `gorm:"constraint:OnDelete:CASCADE" json:"-"`
-	TaskID         uuid.UUID  `gorm:"type:uuid;uniqueIndex:idx_taskrun_jobrun_task;index;not null" json:"task_id"`
-	Task           Task       `gorm:"constraint:OnDelete:CASCADE" json:"-"`
-	AtomID         uuid.UUID  `gorm:"type:uuid;index;not null" json:"atom_id"`
-	Engine         AtomEngine `gorm:"type:text;not null" json:"engine"`
-	Image          string     `gorm:"not null" json:"image"`
-	Command        string     `gorm:"not null" json:"command"`
-	Status         string     `gorm:"type:text;index;index:idx_taskrun_claim_priority,priority:1;not null" json:"status"`
-	ClaimedBy      string     `gorm:"type:text;index;index:idx_taskrun_claim_priority,priority:5;not null;default:''" json:"claimed_by"`
-	ClaimExpiresAt *time.Time `gorm:"index" json:"claim_expires_at,omitempty"`
-	ClaimAttempt   int        `gorm:"not null;default:0" json:"claim_attempt"`
+	ID       uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	JobRunID uuid.UUID  `gorm:"type:uuid;uniqueIndex:idx_taskrun_jobrun_task;index;index:idx_taskrun_terminal_seq,priority:1;not null" json:"job_run_id"`
+	JobRun   JobRun     `gorm:"constraint:OnDelete:CASCADE" json:"-"`
+	TaskID   uuid.UUID  `gorm:"type:uuid;uniqueIndex:idx_taskrun_jobrun_task;index;not null" json:"task_id"`
+	Task     Task       `gorm:"constraint:OnDelete:CASCADE" json:"-"`
+	AtomID   uuid.UUID  `gorm:"type:uuid;index;not null" json:"atom_id"`
+	Engine   AtomEngine `gorm:"type:text;not null" json:"engine"`
+	Image    string     `gorm:"not null" json:"image"`
+	Command  string     `gorm:"not null" json:"command"`
+	Status   string     `gorm:"type:text;index;index:idx_taskrun_claim_priority,priority:1;not null" json:"status"`
+	// GateConfig is frozen at registration. Approval is a substate of pending
+	// (local scheduler) or running (leased worker) so cancellation, failover
+	// and claim renewal retain their existing ownership predicates.
+	GateConfig     datatypes.JSON `gorm:"type:json" json:"-"`
+	GateID         *uuid.UUID     `gorm:"type:uuid;index" json:"gate_id,omitempty"`
+	GateExpiresAt  *time.Time     `gorm:"index" json:"gate_expires_at,omitempty"`
+	GateDecision   string         `gorm:"not null;default:''" json:"gate_decision,omitempty"`
+	GateActor      string         `json:"gate_actor,omitempty"`
+	GateDecidedAt  *time.Time     `json:"gate_decided_at,omitempty"`
+	ClaimedBy      string         `gorm:"type:text;index;index:idx_taskrun_claim_priority,priority:5;not null;default:''" json:"claimed_by"`
+	ClaimExpiresAt *time.Time     `gorm:"index" json:"claim_expires_at,omitempty"`
+	ClaimAttempt   int            `gorm:"not null;default:0" json:"claim_attempt"`
 	// RateLimitRetryAfter keeps over-limit tasks pending without letting worker
 	// claims or owner dispatch pick them back up before the current window rolls.
 	RateLimitRetryAfter *time.Time        `gorm:"index" json:"rate_limit_retry_after,omitempty"`

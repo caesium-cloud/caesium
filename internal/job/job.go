@@ -1894,7 +1894,7 @@ func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID
 				switch taskState.Status {
 				case run.TaskStatusFailed:
 					failed++
-				case run.TaskStatusRunning:
+				case run.TaskStatusRunning, run.TaskStatusAwaitingApproval:
 					running++
 				case run.TaskStatusSucceeded:
 					succeeded++

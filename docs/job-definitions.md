@@ -118,6 +118,52 @@ steps:
       - branch-b
 ```
 
+## Approval gates
+
+Use a gate to hold a step after its dependencies are ready and before cache
+lookup or container creation. For example, a validated deployment can wait
+up to four hours for a member of the data leads group.
+
+```yaml
+steps:
+  - name: validate
+    image: busybox:1.36.1
+    command: ["echo", "validate"]
+  - name: deploy
+    dependsOn: [validate]
+    image: busybox:1.36.1
+    command: ["echo", "deploy"]
+    gate:
+      type: approval
+      approvers: ["@data-leads"]
+      timeout: 4h
+      on_timeout: fail
+```
+
+One listed approver must approve. Each entry matches an exact identity,
+either an IdP group prefixed with `@`, a verified email, `user:<UUID>` or
+`key:<UUID>` for a standalone API key. User-bound keys use their owner's
+identity. Use a user or group selector for a human-only gate. The approver
+also needs operator or admin access to both the job and run namespaces.
+Use an authenticated server. Without authentication no decision can be made.
+
+A waiting step appears as `awaiting_approval` in run detail and in the
+[approval feed](rest-api.md#task-approvals). A configured notification
+callback receives an extra best-effort POST with that status, `gate_id`
+and `approval_task_id` when the gate opens. The usual completion callback
+still fires. A rejection fails the task. The required positive `timeout`
+uses Go duration syntax. Expiry fails the task by default. Set
+`on_timeout: skip` to skip it and evaluate downstream trigger rules normally.
+A run deadline or cancellation can close the run sooner.
+
+The run freezes its gate configuration at task registration. A worker takeover
+preserves the deadline and decision. Automatic retries share the decision.
+Retrying the failed run issues a fresh gate for each reset step. In distributed
+mode the waiting task retains its worker slot and lease. The local scheduler
+defers it without occupying a task slot. Gate an ordinary step, such as a
+single review step after a fanned plan. The gated step itself cannot use
+`fanOut` or be marked replay-safe, including via `metadata.replaySafe`.
+
 ## Dynamic Fan-Out
 
 The DAG shapes above are fixed when the manifest is applied. `fanOut` instead lets a single catalog step materialize N parallel `TaskRun` **instances** at run time, driven by a predecessor's emitted partition list — the DAG shape itself never changes, only the run-scoped instance count is dynamic. It composes with the edges above: `next`/`dependsOn` still wire the one fanned step into the graph, not its instances.

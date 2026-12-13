@@ -131,6 +131,9 @@ var masterEndpointRoles = map[string]models.Role{
 // connector reads master gained after the W3 base (execution-connectors W5,
 // #644, all viewer there).
 var routesAddedAfterMaster = map[string]RoutePolicy{
+	"GET /v1/task-approvals":                            collectionRoute(models.RoleViewer),
+	"POST /v1/jobs/:id/runs/:id/tasks/:id/approve":      namespacedRoute(models.RoleOperator),
+	"POST /v1/jobs/:id/runs/:id/tasks/:id/reject":       namespacedRoute(models.RoleOperator),
 	"DELETE /v1/jobs/:id/runs/:id/tasks/:id/descriptor": {Role: models.RoleOperator, Class: RouteClassNamespaced},
 
 	"GET /v1/auth/policy":         {Role: models.RoleAdmin, Class: RouteClassCluster},
@@ -284,6 +287,7 @@ func TestRoutePolicyClassesPinned(t *testing.T) {
 // namespace (each is also listed, with the test that proves it, in
 // api/auth_rbac_policy_completeness_test.go guardedCollectionRoutes).
 var liveCollectionRoutes = map[string]bool{
+	"GET /v1/task-approvals":  true,
 	"GET /v1/auth/keys":       true, // A5
 	"GET /v1/jobs":            true, // B4
 	"GET /v1/triggers":        true,

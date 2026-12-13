@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/cache"
+	"github.com/caesium-cloud/caesium/internal/callback"
 	"github.com/caesium-cloud/caesium/internal/jobdef/secret"
 	"github.com/caesium-cloud/caesium/internal/models"
 	"github.com/caesium-cloud/caesium/internal/ratelimit"
@@ -281,7 +282,9 @@ func (l *localRun) execute(initialCompletionErr error) (returnErr error, complet
 			retryOwners[pendingRetries[i].TaskID] = struct{}{}
 		}
 	}
+	gated := make(map[uuid.UUID]bool)
 	for _, taskState := range currentRun.Tasks {
+		gated[taskState.ID] = taskState.HasGate
 		if processed[taskState.ID] {
 			continue
 		}
@@ -361,6 +364,43 @@ func (l *localRun) execute(initialCompletionErr error) (returnErr error, complet
 				continue
 			}
 
+			if gated[taskID] {
+				decision, opened, err := store.PollApproval(ctx, runID, taskID, "")
+				callback.NotifyApproval(ctx, store.DB(), runID, taskID, opened)
+				if err == nil {
+					switch decision {
+					case "":
+						deferred[taskID] = time.Now().Add(time.Second)
+						continue
+					case run.GateSkipped:
+						err = store.SkipTask(runID, taskID, run.GateSkipReason)
+						if err == nil {
+							processed[taskID] = true
+							l.terminalTasks++
+							taskOutcomes[taskID] = run.TaskStatusSkipped
+							if err = l.propagateSkipped(taskID); err == nil {
+								continue
+							}
+						}
+					case run.GateApproved:
+						delete(gated, taskID)
+					default:
+						failure := fmt.Errorf("approval gate %s", decision)
+						err = store.FailTask(runID, taskID, failure)
+						if err == nil {
+							l.active++
+							go func() { l.results <- taskResult{id: taskID, err: failure} }()
+							continue
+						}
+					}
+				}
+				if err != nil {
+					runErr = err
+					halt = true
+					l.queue = nil
+					break
+				}
+			}
 			if err := l.dispatchTask(taskID); err != nil {
 				if runErr == nil {
 					runErr = err

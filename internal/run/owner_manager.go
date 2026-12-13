@@ -845,6 +845,18 @@ func (m *OwnerManager) CompleteInstanceForGeneration(runID, taskID, taskRunID uu
 	// stored rather than assuming. See RunState.CompletionIdentity.
 	identity := staged.CompletionIdentity(taskID, taskRunID)
 
+	// Skips are owner decisions. A worker can report a gate timeout, but
+	// cannot authorize the skip without the matching durable decision.
+	if status == TaskStatusFailed && errMsg == GateSkipReason {
+		row, err := loadTaskRunByIDOrUnique(m.store.DB(), runID, identity)
+		if err != nil {
+			or.mu.Unlock()
+			return CompleteResult{Owned: true}, err
+		}
+		if row.GateDecision == GateSkipped {
+			status = TaskStatusSkipped
+		}
+	}
 	var branchSkips []uuid.UUID
 	if len(branchSelections) > 0 {
 		skips, err := m.store.ResolveBranchSkips(runID, taskID, branchSelections)

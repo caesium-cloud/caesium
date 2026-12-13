@@ -1351,6 +1351,7 @@ func (i *Importer) reconcileTasksTx(tx *gorm.DB, jobModel *models.Job, def *sche
 				"replay_safe":         taskModel.ReplaySafe,
 				"rate_limit_resource": taskModel.RateLimitResource,
 				"rate_limit_units":    taskModel.RateLimitUnits,
+				"gate_config":         taskModel.GateConfig,
 				"fan_out_config":      taskModel.FanOutConfig,
 				"cache_config":        taskModel.CacheConfig,
 				"output_schema":       taskModel.OutputSchema,
@@ -1840,6 +1841,14 @@ func populateTaskFromStep(taskModel *models.Task, atomID uuid.UUID, step *schema
 	if step.RateLimit != nil {
 		taskModel.RateLimitResource = strings.TrimSpace(step.RateLimit.Resource)
 		taskModel.RateLimitUnits = step.RateLimit.Units
+	}
+	taskModel.GateConfig = nil
+	if step.Gate != nil {
+		encoded, err := marshalOptionalJSON(step.Gate)
+		if err != nil {
+			return fmt.Errorf("step %s: gate: %w", step.Name, err)
+		}
+		taskModel.GateConfig = encoded
 	}
 	taskModel.FanOutConfig = nil
 	if step.FanOut != nil {

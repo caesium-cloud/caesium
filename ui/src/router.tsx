@@ -133,7 +133,13 @@ const blameRoute = createRoute({
 const runDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "jobs/$jobId/runs/$runId",
-  component: RunDetailPage,
+  validateSearch: (search: Record<string, unknown>): { task?: string } =>
+    typeof search.task === "string" && /^[0-9a-f-]{36}$/i.test(search.task) ? { task: search.task } : {},
+  component: function RunWithSelection() {
+    const { task } = runDetailRoute.useSearch();
+    const { runId } = runDetailRoute.useParams();
+    return <RunDetailPage key={`${runId}/${task ?? ""}`} initialTaskId={task} />;
+  },
 });
 
 const runDiffRoute = createRoute({

@@ -261,8 +261,11 @@ var endpointPolicy = map[string]RoutePolicy{
 	// jobs in that namespace, and for a confined reader the detail also drops
 	// jobs that moved out and withholds what a pre-A8 agent session wrote
 	// (A8).
-	"GET /v1/incidents":     collectionRoute(viewer),
-	"GET /v1/incidents/:id": namespacedRoute(viewer),
+	"GET /v1/task-approvals":                       collectionRoute(viewer),
+	"POST /v1/jobs/:id/runs/:id/tasks/:id/approve": namespacedRoute(operator),
+	"POST /v1/jobs/:id/runs/:id/tasks/:id/reject":  namespacedRoute(operator),
+	"GET /v1/incidents":                            collectionRoute(viewer),
+	"GET /v1/incidents/:id":                        namespacedRoute(viewer),
 
 	// Dataset freshness operator surface (freshness-scheduling E1). A dataset
 	// resolves to the namespaces of its declared producers: any of them for a

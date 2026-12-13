@@ -85,6 +85,24 @@ again (see [group refresh](identity-and-access.md#group-refresh)).
 | `POST /events`, `GET /events/ingested` | Ingest an external event for event triggers; list ingested events. Ingest delivers only to jobs inside the caller's runner scope and reports `delivered`, `skipped` and `skipped_namespaces` ([identity-and-access.md](identity-and-access.md#event-ingest-manual-fire-and-the-shared-secrets)). |
 | `POST /hooks/*` | Webhook receiver for HTTP triggers. |
 
+## Task approvals
+
+`GET /v1/task-approvals` returns an array ordered by expiry. Each item has
+`gate_id`, `job_id`, `run_id`, `task_id`, `task_name`, `namespace`,
+`approvers`, `expires_at` (RFC 3339) and `can_decide`. The authenticated
+viewer must be able to see both the job and the run. A job-scoped key sees
+only matching aliases.
+
+Send `{"gate_id":"<UUID from the feed>"}` as JSON to either
+`POST /v1/jobs/:id/runs/:run_id/tasks/:task_id/approve` or
+`POST /v1/jobs/:id/runs/:run_id/tasks/:task_id/reject`. The task ID is the
+catalog task ID. A successful decision returns `204`. A stale, expired or
+already decided gate returns `409`. An operator outside the
+[approver list](job-definitions.md#approval-gates) receives `403`.
+The executor observes the decision on its next poll. Run detail records
+`gate_expires_at`, `gate_decision`, `gate_decided_at` and, for an explicit
+decision, `gate_actor` (the deciding user or key ID).
+
 ## Run queries and receipts
 
 These back the investigation verbs described in

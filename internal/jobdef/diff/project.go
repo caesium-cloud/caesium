@@ -222,6 +222,7 @@ func projectPreparedSteps(def *schema.Definition, steps []schema.Step) ([]StepSp
 			RetryBackoff: step.RetryBackoff,
 			TriggerRule:  step.TriggerRule,
 			ReplaySafe:   def.EffectiveReplaySafeForStep(step),
+			Gate:         step.Gate,
 			RateLimit:    rateLimitSpec(step.RateLimit),
 			FanOut:       normalizeFanOut(step.FanOut),
 			Cache:        cache,
@@ -565,6 +566,12 @@ func stepFromStored(task *models.Task, atom *models.Atom, produces []ProducedDat
 	if err != nil {
 		return StepSpec{}, fmt.Errorf("task %s cache: %w", task.ID, err)
 	}
+	var gate *schema.ApprovalGate
+	if len(task.GateConfig) > 0 {
+		if err := json.Unmarshal(task.GateConfig, &gate); err != nil {
+			return StepSpec{}, fmt.Errorf("task %s gate: %w", task.ID, err)
+		}
+	}
 	fan, err := decodeFanOut(task.FanOutConfig)
 	if err != nil {
 		return StepSpec{}, fmt.Errorf("task %s fan_out: %w", task.ID, err)
@@ -581,6 +588,7 @@ func stepFromStored(task *models.Task, atom *models.Atom, produces []ProducedDat
 		RetryBackoff: task.RetryBackoff,
 		TriggerRule:  normalizeTriggerRule(task.TriggerRule),
 		ReplaySafe:   task.ReplaySafe,
+		Gate:         gate,
 		RateLimit: RateLimitSpec{
 			Resource: strings.TrimSpace(task.RateLimitResource),
 			Units:    task.RateLimitUnits,

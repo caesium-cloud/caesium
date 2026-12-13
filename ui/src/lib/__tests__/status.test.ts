@@ -13,7 +13,7 @@ describe("statusMeta", () => {
   it("returns a stable shape for every canonical status", () => {
     for (const status of ALL_RUN_STATUSES) {
       const meta = statusMeta(status);
-      expect(meta.label).toBe(status);
+      expect(meta.label).toBe(status.replaceAll("_", " "));
       expect(meta.fg).toMatch(/^hsl\(/);
       expect(meta.bg).toMatch(/^hsl\(/);
       expect(meta.border).toMatch(/^hsl\(/);

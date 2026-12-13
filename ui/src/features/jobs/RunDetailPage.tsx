@@ -70,11 +70,11 @@ const EMPTY_ATOMS: Record<string, Atom> = {};
 const cancelRunExplanation =
   "This cancels only this run. Cancellation is not a task failure. Tasks that have not finished are cancelled with the run, including cleanup steps that would run under a tolerant trigger rule (all_done, always, one_success, or all_failed) after a failure. The failure policy is unchanged. Logs and outcomes already recorded stay on the finished tasks.";
 
-export function RunDetailPage() {
+export function RunDetailPage({ initialTaskId }: { initialTaskId?: string } = {}) {
   const { jobId, runId } = useParams({ strict: false }) as { jobId: string; runId: string };
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialTaskId ?? null);
   const [streamHealthy, setStreamHealthy] = useState(events.isHealthy());
   const [timelineOpen, setTimelineOpen] = useState(true);
   const [reproducibilityOpen, setReproducibilityOpen] = useState(false);

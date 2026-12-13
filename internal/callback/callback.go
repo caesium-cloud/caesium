@@ -70,15 +70,17 @@ var callbackScrubber = incident.NewScrubber(nil)
 
 // Metadata captures the job/run context sent to callbacks.
 type Metadata struct {
-	JobID       uuid.UUID         `json:"job_id"`
-	JobAlias    string            `json:"job_alias"`
-	RunID       uuid.UUID         `json:"run_id"`
-	Params      map[string]string `json:"params,omitempty"`
-	Status      string            `json:"status"`
-	Error       string            `json:"error,omitempty"`
-	StartedAt   time.Time         `json:"started_at"`
-	CompletedAt *time.Time        `json:"completed_at,omitempty"`
-	Tasks       []TaskState       `json:"tasks"`
+	GateID         *uuid.UUID        `json:"gate_id,omitempty"`
+	ApprovalTaskID *uuid.UUID        `json:"approval_task_id,omitempty"`
+	JobID          uuid.UUID         `json:"job_id"`
+	JobAlias       string            `json:"job_alias"`
+	RunID          uuid.UUID         `json:"run_id"`
+	Params         map[string]string `json:"params,omitempty"`
+	Status         string            `json:"status"`
+	Error          string            `json:"error,omitempty"`
+	StartedAt      time.Time         `json:"started_at"`
+	CompletedAt    *time.Time        `json:"completed_at,omitempty"`
+	Tasks          []TaskState       `json:"tasks"`
 }
 
 // TaskState summarises an individual task run.
@@ -594,4 +596,35 @@ func (d *Dispatcher) completeCallbackRun(
 	metrics.DBWritesTotal.WithLabelValues(metrics.DBWriteCategoryCallback).Inc()
 	metrics.DBStatementsTotal.WithLabelValues(metrics.DBWriteCategoryCallback).Inc()
 	return nil
+}
+
+// NotifyApproval delivers an extra notification only for jobs declaring gates.
+// A distinct completion key preserves each callback's final run delivery.
+func NotifyApproval(ctx context.Context, db *gorm.DB, runID, taskID, gateID uuid.UUID) {
+	if gateID == uuid.Nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := NewDispatcher(db).dispatchApproval(ctx, runID, taskID, gateID); err != nil {
+			log.Warn("approval notification failed", "run_id", runID, "task_id", taskID, "error", err)
+		}
+	}()
+}
+
+func (d *Dispatcher) dispatchApproval(ctx context.Context, runID, taskID, gateID uuid.UUID) error {
+	var jr models.JobRun
+	if err := d.db.WithContext(ctx).Select("job_id").First(&jr, "id = ?", runID).Error; err != nil {
+		return err
+	}
+	meta, callbacks, _, err := d.prepare(ctx, jr.JobID, runID, nil)
+	if err != nil {
+		return err
+	}
+	meta.Status = string(run.TaskStatusAwaitingApproval)
+	meta.ApprovalTaskID = &taskID
+	meta.GateID = &gateID
+	key := "approval:" + gateID.String()
+	return d.execute(ctx, meta, slices.DeleteFunc(callbacks, func(cb models.Callback) bool { return cb.Type != models.CallbackTypeNotification }), &key)
 }
