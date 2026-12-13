@@ -414,7 +414,9 @@ def summarise_containers(ps_by_node: dict, inspect_by_id: dict, namespace: str, 
         "owned_running": owned_running[:50],
         "task_running": task_running[:50],
         "unverified_task_containers": unverified[:50],
-        "task_pods": task_pods[:50],
+        # Both the runner and the report judge ownership from this bounded list.
+        # Unrelated pods must never hide a remaining owned pod beyond the cap.
+        "task_pods": sorted(task_pods, key=lambda pod: not pod["owned"])[:50],
         "counts": {
             "owned_task_containers": len(owned_total),
             "owned_running": len(owned_running),
@@ -537,7 +539,9 @@ def cmd_containers_parse(a) -> int:
     if gaps:
         summary["error"] = "; ".join(gaps[:10]) + (f" (+{len(gaps) - 10} more)" if len(gaps) > 10 else "")
     write_json(base / f"{a.label}.json", summary)
-    print(json.dumps({"counts": summary["counts"], "error": summary.get("error", "")}, sort_keys=True))
+    # stdout is the host acknowledgement consumed by parseContainerInventoryEvidence.
+    print(json.dumps({"counts": summary["counts"], "task_pods": summary["task_pods"],
+                      "error": summary.get("error", "")}, sort_keys=True))
     return 0
 
 
