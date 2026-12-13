@@ -923,9 +923,17 @@ What it does not prove: nothing about partitions, clock skew, storage loss,
 quorum-loss rejection bounds, or exactly-once external effects — duplicate task
 attempts are *retained as legal*, not treated as failures. The recovery
 watchdog is a finite regression limit, not a production SLO. Missing recorder
-data is inconclusive, never a pass. `POST /v1/database/query` issues
-`PRAGMA query_only`, which native dqlite may reject; if the lease read 500s,
-treat it as a product-console gap rather than a reason to skip the observation.
+data is inconclusive, never a pass. A 500 from `POST /v1/database/query` fails
+the inspection. For a graceful-shutdown failure, check the observer and run ID
+in the runner log alongside the bounded member log. The response distinguishes
+connection checkout (`connection`), enabling `PRAGMA query_only` or starting
+a read-only transaction (`guard`), the statement (`execute`), column metadata
+(`columns`), reading rows (`scan`) and session cleanup (`cleanup`).
+A suffix identifies a known cause such as `bad_connection`, `closed_connection`,
+`deadline`, `canceled` or a numeric dqlite result code. For example,
+`execute:dqlite_517, cleanup:bad_connection` records an SQLite busy snapshot
+followed by a failed reset. Unknown causes retain only the stage. Keep the
+failure evidence without retrying the HTTP call or recording SQL or row data.
 
 ### Integration SQL-work budget (distributed-testing W2/E5)
 

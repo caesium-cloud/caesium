@@ -214,7 +214,7 @@ func TestQueryRetriesDriverErrBadConnOnly(t *testing.T) {
 			wantAttempts: 3,
 			wantResets:   0,
 			wantErr:      driver.ErrBadConn,
-			wantStage:    queryStageExecute,
+			wantStage:    queryStageGuard,
 		},
 		{
 			name: "does not retry non-ErrBadConn errors",
@@ -266,6 +266,7 @@ func TestQueryRetriesDriverErrBadConnOnly(t *testing.T) {
 				require.ErrorIs(t, err, tc.wantErr)
 				if tc.wantResetErr != nil {
 					require.ErrorIs(t, err, tc.wantResetErr)
+					require.Equal(t, "failed to execute query (execute, cleanup:bad_connection)", FailedQueryMessage(err))
 				}
 				require.Equal(t, tc.wantStage, QueryStage(err))
 				require.Nil(t, resp)

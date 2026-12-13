@@ -16,6 +16,7 @@ import (
 
 	"github.com/caesium-cloud/caesium/pkg/db"
 	"github.com/caesium-cloud/caesium/pkg/dqlite"
+	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
 	"gorm.io/gorm"
 )
 
@@ -169,7 +170,7 @@ func (s *Service) Query(req QueryRequest) (resp *QueryResponse, err error) {
 		// Only the primary error determines whether the query can be retried.
 		retry := errors.Is(err, driver.ErrBadConn)
 		if cleanup != nil {
-			err = errors.Join(err, cleanup())
+			err = errors.Join(withQueryStage(queryStageExecute, err), withQueryStage(queryStageCleanup, cleanup()))
 		}
 		_ = conn.Close()
 		conn = nil
@@ -249,7 +250,7 @@ func (s *Service) queryRows(ctx context.Context, conn *sql.Conn, query string) (
 	if s.db.Name() == "postgres" {
 		tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, withQueryStage(queryStageGuard, err)
 		}
 
 		rows, err := tx.QueryContext(ctx, query)
@@ -276,7 +277,7 @@ func (s *Service) queryRows(ctx context.Context, conn *sql.Conn, query string) (
 	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
 	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
 		discard()
-		return nil, nil, err
+		return nil, nil, withQueryStage(queryStageGuard, err)
 	}
 
 	reset := func() error {
@@ -606,6 +607,7 @@ func scanSQL(query string) (string, []int) {
 // the public message.
 const (
 	queryStageConnection = "connection"
+	queryStageGuard      = "guard"
 	queryStageExecute    = "execute"
 	queryStageColumns    = "columns"
 	queryStageScan       = "scan"
@@ -637,14 +639,44 @@ func withQueryStage(stage string, err error) error {
 	return &queryStageError{stage: stage, err: err}
 }
 
-// FailedQueryMessage keeps the historical substring and appends only a known
-// stage. Driver text, SQL, and row data stay on the wrapped error.
+// FailedQueryMessage keeps driver text, SQL and row data off the response.
+// Classify the primary error separately so a failed reset cannot turn a
+// statement error into an apparent connection failure.
 func FailedQueryMessage(err error) string {
-	message := "failed to execute query"
-	if stage := QueryStage(err); stage != "" {
-		message += " (" + stage + ")"
+	const message = "failed to execute query"
+	stage := QueryStage(err)
+	if stage == "" {
+		return message
 	}
-	return message
+	primary, _ := errors.AsType[*queryStageError](err)
+	detail := queryFailureDetail(stage, primary.err)
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, part := range joined.Unwrap() {
+			if cleanup, ok := errors.AsType[*queryStageError](part); ok && cleanup != nil && cleanup != primary && cleanup.stage == queryStageCleanup {
+				detail += ", " + queryFailureDetail(queryStageCleanup, cleanup.err)
+				break
+			}
+		}
+	}
+	return message + " (" + detail + ")"
+}
+
+func queryFailureDetail(stage string, err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return stage + ":deadline"
+	case errors.Is(err, context.Canceled):
+		return stage + ":canceled"
+	case errors.Is(err, driver.ErrBadConn):
+		return stage + ":bad_connection"
+	case errors.Is(err, sql.ErrConnDone):
+		return stage + ":closed_connection"
+	}
+	if native, ok := errors.AsType[dqlitedriver.Error](err); ok {
+		// Keep the extended SQLite result code. The description can contain SQL.
+		return fmt.Sprintf("%s:dqlite_%d", stage, native.Code)
+	}
+	return stage
 }
 
 // QueryStage reports a known inspection stage. Any other error, including one
@@ -655,7 +687,7 @@ func QueryStage(err error) string {
 		return ""
 	}
 	switch staged.stage {
-	case queryStageConnection, queryStageExecute, queryStageColumns, queryStageScan, queryStageCleanup:
+	case queryStageConnection, queryStageGuard, queryStageExecute, queryStageColumns, queryStageScan, queryStageCleanup:
 		return staged.stage
 	default:
 		return ""
