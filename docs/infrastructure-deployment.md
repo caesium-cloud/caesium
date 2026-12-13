@@ -43,8 +43,9 @@ references them does not. Only propose and apply are cached, and the
 fingerprint discover emits is what makes that safe.
 
 For independent stacks, the [fan-out form](#the-fan-out-form) runs one
-multi-root discover and one pair of plan and apply groups. Use separate trios
-for stacks that need the outputs of a previous apply before they can plan.
+multi-root discover and one pair of plan and apply groups. For stacks that
+must plan after another apply, [split discovery into groups](#ordering-plans-after-upstream-applies)
+on the same checkout.
 
 ### Role contracts
 
@@ -170,6 +171,7 @@ see [Bitbucket write grants](job-definitions.md#bitbucket-write-grants).
 | Env | Meaning |
 |---|---|
 | `SCAN_ROOT` | a stack directory (single-root mode) or a directory of stacks (multi-root/fan-out mode) |
+| `STACKS_FILE` | optional [subset manifest](#ordering-plans-after-upstream-applies), absolute or relative to `SCAN_ROOT`. Forces multi-root discovery even for one selected stack |
 | `TF_WORKSPACE` | workspace name folded into the fingerprint (default `default`) |
 | `ARTIFACT_DIR` | optional; only needed when the plan/apply steps have relocated `ARTIFACT_DIR` *inside* the source tree. Give discover the same value, or the plan artifacts and apply receipts accumulating there become inputs to the very stack that produced them. The default (`<root>/.caesium`) is excluded by name |
 | `TF_CLI_PATH` | terraform binary to use (default: `terraform` on `PATH`) |
@@ -311,6 +313,7 @@ Shared env:
 | `TF_CLI_CONFIG_FILE` | the warm step's generated `terraformrc`; point every plan/apply/drift step at it. Optional when `CACHE_KEY` is set |
 | `TF_DATA_DIR` | Terraform's working directory (default `<ARTIFACT_DIR>/tfdata`) |
 | `ARTIFACT_DIR` | where the plan artifact and the apply receipt are written (default `<root>/.caesium`). **Point it at the state volume.** The [apply receipt](#a-successful-apply-is-recoverable) is what makes a failed post-apply step retryable, and a receipt on an ephemeral mount silently loses that property |
+| `PARTITION_ARTIFACT_DIR` | optional absolute base for per-key plans, receipts and Terraform data. Preserves the declared backend, `BACKEND_CONFIG` and `TF_WORKSPACE` |
 | `PARTITION_STATE_DIR` | optional absolute base for [partition-local state and artifacts](#the-fan-out-form) |
 | `BACKEND_CONFIG` | comma-separated `-backend-config` key=value settings — how a pipeline keeps Terraform state on a volume that survives the source tree being re-materialized on every run |
 | `TF_CLI_PATH` | terraform binary (default: `terraform` on `PATH`) |
@@ -555,8 +558,21 @@ only that key's plan. Other consumers still receive the normal aggregate.
 
 After the checkout and warm-cache steps, use the following fragment.
 Mount a durable volume named `tfstate` and use matching server and reagent
-builds. Each directory under `/src/stacks` needs a root module declaring
-a local backend. Pin each image to the build you deployed.
+builds. Pin each image to the build you deployed.
+
+**To keep each stack’s declared backend**, set
+`PARTITION_ARTIFACT_DIR: /state/work` in place of `PARTITION_STATE_DIR` on
+both runners below. Use the same writable volume and base on plan and apply.
+The runner writes the plan and receipts under
+`/state/work/<sha256-of-key>/artifacts/` and sets `TF_DATA_DIR` to its
+`tfdata/` subdirectory. It adds no backend arguments. Each stack still
+needs its own state location, such as a distinct object key in a remote
+backend. Omit `STACK_ROOT`, `ARTIFACT_DIR` and `TF_DATA_DIR`. Keep keys unique
+across groups sharing the base and use a separate base per environment.
+Set the same workspace on discovery and both runners.
+
+**For runner-managed local paths**, use the example as written. Each
+directory under `/src/stacks` needs a root module declaring a local backend.
 
 ```hcl
 terraform {
@@ -621,6 +637,49 @@ may touch the same key, including drift checks. For fanned drift, use the
 same base and keys with `tf-drift` and `cache: false`. Partition `dependsOn`
 orders siblings within each phase. A stack that imports another stack's
 apply outputs still needs separate steps.
+
+### Ordering plans after upstream applies
+
+For example, store two files under the same `/src/stacks` checkout.
+
+```yaml
+# accounts.yaml
+stacks:
+  - {name: account-east, root: account-east}
+```
+
+```yaml
+# plants.yaml
+stacks:
+  - {name: plant-a, root: plant-a}
+  - {name: plant-b, root: plant-b}
+```
+
+Use the preceding three-step fragment twice with these settings. Both
+discoveries can run immediately after checkout.
+
+| Step | `dependsOn` | Settings |
+|---|---|---|
+| `discover-accounts` | `[checkout]` | `STACKS_FILE: accounts.yaml` |
+| `plan-accounts` | `[discover-accounts, warm-cache]` | `fanOut.from: discover-accounts` |
+| `apply-accounts` | `[discover-accounts, plan-accounts]` | same `from`, set both `matchFrom` and `PLAN_STEP` to `plan-accounts` |
+| `discover-plants` | `[checkout]` | `STACKS_FILE: plants.yaml` |
+| `plan-plants` | `[discover-plants, warm-cache, apply-accounts]` | `fanOut.from: discover-plants` |
+| `apply-plants` | `[discover-plants, plan-plants]` | same `from`, set both `matchFrom` and `PLAN_STEP` to `plan-plants` |
+
+The extra edge gates plant planning on the entire account apply group.
+Use one group per account for independent release. This edge orders work.
+It does not turn aggregate outputs into scalar Terraform inputs. If the
+plant reads external values that discovery cannot fingerprint, disable
+caching on its plan and apply or include those values in the cache inputs.
+
+An explicit `STACKS_FILE` selects only the listed roots. Paths in `root`
+remain immediate children of `SCAN_ROOT`. Missing files, empty lists,
+unknown roots and dependencies outside the selected group fail discovery.
+Use manifest `dependsOn` for siblings and job step edges between groups.
+Keep the group lists complete across the job as discovery validates each
+list independently. With `STACKS_FILE` unset, automatic discovery still
+requires a default `stacks.yaml`, when present, to cover every stack.
 
 ## The drift job (mandatory)
 

@@ -639,3 +639,44 @@ func TestTerraformEnvKeepsTheDataDirAndDropsWhatTfexecOwns(t *testing.T) {
 		t.Fatalf("GIT_AUTHOR_EMAIL = %q, want the operator's value", env["GIT_AUTHOR_EMAIL"])
 	}
 }
+
+func TestStacksFileSelectsOnlyNamedRoots(t *testing.T) {
+	root := filepath.Join(fixtureCopy(t), "stacks")
+	execPath := testConfig(t, root).ExecPath
+	path := filepath.Join(root, "plants.yaml")
+	if err := os.WriteFile(path, []byte("stacks: [{name: plant, root: account}]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, selection := range []string{"plants.yaml", path} {
+		env := map[string]string{"SCAN_ROOT": root, "STACKS_FILE": selection, "TF_CLI_PATH": execPath}
+		cfg, err := loadConfig(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, err := runDiscover(t, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, ok := strings.CutPrefix(stdout, protocol.PartitionsMarker+" ")
+		var parts []struct{ Key, Root, Fingerprint string }
+		if !ok || json.Unmarshal([]byte(payload), &parts) != nil || len(parts) != 1 || parts[0].Key != "plant" || parts[0].Root != "account" || !protocol.ValidDigest(parts[0].Fingerprint) {
+			t.Fatalf("unexpected partitions: %s", stdout)
+		}
+	}
+}
+
+func TestStacksFileNeverFallsBack(t *testing.T) {
+	root := filepath.Join(fixtureCopy(t), "stacks")
+	cfg := testConfig(t, root)
+	cfg.StacksFile = "selected.yaml"
+	for _, contents := range []string{"", "stacks: []", "stacks: [{name: absent}]", "stacks: [{name: account, dependsOn: [network]}]"} {
+		if contents != "" {
+			if err := os.WriteFile(filepath.Join(root, cfg.StacksFile), []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if stdout, err := runDiscover(t, cfg); err == nil || stdout != "" {
+			t.Fatalf("selection %q produced %q, %v", contents, stdout, err)
+		}
+	}
+}

@@ -1541,3 +1541,86 @@ func (s *IntegrationTestSuite) TestInfraDeployMatchedPartitions() {
 	f.EditFile("modules/vpc/main.tf", s.editedVPCModule(f))
 	check("network change", "cached")
 }
+
+// The plant's plan must observe the account's completed apply on a cold run.
+// Each root owns its backend path. Both groups share one read-only checkout.
+func (s *IntegrationTestSuite) TestInfraDeployScopedPartitions() {
+	s.requireInfraLane()
+	f := s.newInfraDeployFixture("scoped")
+	alias := fmt.Sprintf("infra-scoped-%d", time.Now().UnixNano())
+	for _, key := range []string{"network", "account"} {
+		path := "stacks/" + key + "/versions.tf"
+		f.EditFile(path, strings.Replace(f.ReadFile(path), "terraform.tfstate", "/state/"+key+".tfstate", 1))
+	}
+	f.EditFile("stacks/plant/main.tf", `
+terraform {
+  backend "local" {
+    path = "/state/plant.tfstate"
+  }
+}
+output "account" {
+  value = jsondecode(file("/state/account.tfstate")).outputs.account_id.value
+}
+`)
+	f.EditFile("stacks/base.yaml", "stacks: [{name: account}, {name: network}]\n")
+	f.EditFile("stacks/plants.yaml", "stacks: [{name: plant}]\n")
+	var b strings.Builder
+	s.writePipelinePreamble(&b, f, alias, "stacks/** modules/**")
+	for _, group := range []string{"base", "plants"} {
+		discover := "discover-" + group
+		plan := "plan-" + group
+		fmt.Fprintf(&b, `
+  - name: %s
+    image: %s
+    dependsOn: [checkout]
+    cache: false
+    env: {SCAN_ROOT: /src/stacks, STACKS_FILE: %s.yaml}
+    volumeMounts:
+      - %s
+`, discover, s.reagentImage("tf-discover"), group, s.infraVolumeMount("src", "/src", f.subPath("workspace", "src"), true))
+		for _, phase := range []string{"plan", "apply"} {
+			deps, match, extra := discover+", warm-cache", "", ""
+			if phase == "apply" {
+				deps, match, extra = discover+", "+plan, ", matchFrom: "+plan, "      PLAN_STEP: "+plan+"\n"
+			} else if group == "plants" {
+				deps += ", apply-base"
+			}
+			fmt.Fprintf(&b, `
+  - name: %s-%s
+    image: %s
+    command: %s
+    dependsOn: [%s]
+    fanOut: {from: %s, maxPartitions: 8, onEmpty: fail%s}
+    cache: false
+    env:
+      SCAN_ROOT: /src/stacks
+      PARTITION_ARTIFACT_DIR: /state/work
+      TF_CLI_CONFIG_FILE: /cache/terraformrc
+%s`, phase, group, s.reagentImage("tf-runner"), s.infraRunnerCommand("tf-"+phase), deps, discover, match, extra)
+			s.writeRunnerMounts(&b, f)
+		}
+	}
+	dir := s.writeJobManifest(b.String())
+	defer func() { _ = os.RemoveAll(dir) }()
+	s.runCLI("job", "apply", "--path", dir, "--server", s.caesiumURL)
+	job := s.requireJobByAlias(alias)
+	r := s.runDeploy(job, "scoped")
+	s.requireGreen(r, "scoped")
+	for group, keys := range map[string][]string{"base": {"network", "account"}, "plants": {"plant"}} {
+		var got []string
+		for _, part := range s.listPartitions(job.ID, r.run.ID, s.jobTaskIDByName(job.ID, "apply-"+group)) {
+			got = append(got, part.Value)
+			s.Equal("succeeded", part.Status)
+		}
+		s.ElementsMatch(keys, got)
+		for _, key := range keys {
+			dir := filepath.Join(f.state, "work", fmt.Sprintf("%x", sha256.Sum256([]byte(key))), "artifacts")
+			s.FileExists(filepath.Join(dir, "tf.plan"))
+			s.FileExists(filepath.Join(dir, "tfdata", "terraform.tfstate"))
+			s.FileExists(filepath.Join(f.state, key+".tfstate"))
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(f.state, "plant.tfstate"))
+	s.Require().NoError(err)
+	s.Contains(string(raw), "acct-000000000001")
+}

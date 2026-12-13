@@ -11,6 +11,7 @@
 // Environment:
 //
 //	SCAN_ROOT     a stack directory (single-root) or a directory of stacks (multi-root)
+//	STACKS_FILE   explicit multi-root subset manifest (absolute or relative to SCAN_ROOT)
 //	TF_WORKSPACE  workspace name folded into the fingerprint (default "default")
 //	TF_CLI_PATH   terraform binary to use (default: `terraform` on PATH)
 //	ARTIFACT_DIR  optional; excluded from every digest. Set it to the same value
@@ -34,6 +35,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,9 +59,10 @@ func main() {
 }
 
 type config struct {
-	ScanRoot  string
-	Workspace string
-	ExecPath  string
+	ScanRoot   string
+	StacksFile string
+	Workspace  string
+	ExecPath   string
 	// ArtifactDir is excluded from every stack's digest. It is read here even
 	// though discover writes nothing: the fingerprint now covers every file a
 	// module owns, so a plan artifact or apply receipt that tf-runner drops
@@ -71,6 +74,7 @@ type config struct {
 
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
+		StacksFile:  strings.TrimSpace(getenv("STACKS_FILE")),
 		ScanRoot:    strings.TrimSpace(getenv("SCAN_ROOT")),
 		Workspace:   strings.TrimSpace(getenv("TF_WORKSPACE")),
 		ExecPath:    strings.TrimSpace(getenv("TF_CLI_PATH")),
@@ -100,6 +104,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 }
 
 func discover(ctx context.Context, cfg config, e *protocol.Emitter) error {
+	if cfg.StacksFile != "" {
+		return discoverMulti(ctx, cfg, e)
+	}
 	single, err := isRootModule(cfg.ScanRoot)
 	if err != nil {
 		return err
@@ -126,10 +133,9 @@ func discoverSingle(ctx context.Context, cfg config, e *protocol.Emitter) error 
 	return e.Output(values)
 }
 
-// discoverMulti fingerprints every stack under SCAN_ROOT and emits them as
-// structured partitions, carrying the inter-stack order from stacks.yaml.
+// discoverMulti emits a fingerprint and sibling dependencies for each selected stack.
 func discoverMulti(ctx context.Context, cfg config, e *protocol.Emitter) error {
-	stacks, err := enumerateStacks(cfg.ScanRoot)
+	stacks, err := enumerateStacks(cfg.ScanRoot, cfg.StacksFile)
 	if err != nil {
 		return err
 	}
@@ -229,12 +235,15 @@ type stack struct {
 // enumerateStacks lists the root modules directly under scanRoot and applies
 // the ordering declared in stacks.yaml.
 //
-// When stacks.yaml is present it must name exactly the stacks on disk. A stack
+// An implicit stacks.yaml must name exactly the stacks on disk. A stack
 // that exists but is unlisted would be silently dropped from the plan, and a
 // listed stack that does not exist would expand into an instance with nothing
 // to apply — both are the cardinal failure in a different costume, so both are
 // hard errors.
-func enumerateStacks(scanRoot string) ([]stack, error) {
+//
+// An explicit STACKS_FILE opts into a subset, but every selected root and
+// every sibling dependency must still exist in that group.
+func enumerateStacks(scanRoot, selection string) ([]stack, error) {
 	entries, err := os.ReadDir(scanRoot)
 	if err != nil {
 		return nil, fmt.Errorf("read SCAN_ROOT %s: %w", scanRoot, err)
@@ -260,11 +269,21 @@ func enumerateStacks(scanRoot string) ([]stack, error) {
 		return nil, fmt.Errorf("SCAN_ROOT %s is neither a root module nor a directory containing any", scanRoot)
 	}
 
-	declared, err := readStacksFile(filepath.Join(scanRoot, stacksFileName))
+	path := selection
+	if path == "" {
+		path = stacksFileName
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(scanRoot, path)
+	}
+	declared, err := readStacksFile(path)
 	if err != nil {
 		return nil, err
 	}
 	if declared == nil {
+		if selection != "" {
+			return nil, fmt.Errorf("STACKS_FILE %s does not exist", path)
+		}
 		stacks := make([]stack, 0, len(onDisk))
 		for _, name := range onDisk {
 			stacks = append(stacks, stack{Name: name, Root: name})
@@ -272,22 +291,28 @@ func enumerateStacks(scanRoot string) ([]stack, error) {
 		return stacks, nil
 	}
 
-	declaredRoots := make(map[string]struct{}, len(declared))
+	roots := make(map[string]bool, len(declared))
+	names := make(map[string]bool, len(declared))
 	for _, st := range declared {
-		declaredRoots[st.Root] = struct{}{}
-	}
-	for _, name := range onDisk {
-		if _, ok := declaredRoots[name]; !ok {
-			return nil, fmt.Errorf("%s does not list the stack directory %q; every stack under the scan root must be declared", stacksFileName, name)
+		if _, found := slices.BinarySearch(onDisk, st.Root); !found {
+			return nil, fmt.Errorf("%s lists stack %q with root %q, which is not a root module under the scan root", path, st.Name, st.Root)
 		}
+		roots[st.Root] = true
+		names[st.Name] = true
 	}
-	onDiskSet := make(map[string]struct{}, len(onDisk))
-	for _, name := range onDisk {
-		onDiskSet[name] = struct{}{}
-	}
-	for _, st := range declared {
-		if _, ok := onDiskSet[st.Root]; !ok {
-			return nil, fmt.Errorf("%s lists stack %q with root %q, which is not a root module under the scan root", stacksFileName, st.Name, st.Root)
+	if selection == "" {
+		for _, name := range onDisk {
+			if !roots[name] {
+				return nil, fmt.Errorf("%s does not list the stack directory %q; every stack under the scan root must be declared", path, name)
+			}
+		}
+	} else {
+		for _, st := range declared {
+			for _, dep := range st.DependsOn {
+				if !names[dep] {
+					return nil, fmt.Errorf("%s: stack %q depends on %q outside this group; use a job step dependency between groups", path, st.Name, dep)
+				}
+			}
 		}
 	}
 	return declared, nil
