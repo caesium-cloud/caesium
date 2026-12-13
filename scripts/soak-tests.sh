@@ -43,6 +43,7 @@
 #                           supplied image, or a build from a dirty tree, which
 #                           is tagged <sha>-dirty). Without it such a run is
 #                           BLOCKED before any cluster is created.
+#   CAESIUM_SOAK_CRASH_PAIR=1  add a two-voter crash loop before background load.
 #   CAESIUM_SOAK_KEEP_CLUSTER=1  leave the owned cluster for debugging.
 #
 # Candidate provenance follows the lifecycle controller: candidate_sha is this
@@ -212,6 +213,8 @@ trap 'exit 143' TERM
 # ---------------------------------------------------------------------------
 # Inputs.
 # ---------------------------------------------------------------------------
+CRASH_PAIR="${CAESIUM_SOAK_CRASH_PAIR:-0}"
+[[ "$CRASH_PAIR" == 0 || "$CRASH_PAIR" == 1 ]] || blocked inputs "CAESIUM_SOAK_CRASH_PAIR must be 0 or 1"
 [[ "$SOAK_ID" =~ ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ ]] || blocked inputs "invalid CAESIUM_SOAK_ID $SOAK_ID"
 [[ "$PROFILE" == short || "$PROFILE" == nightly ]] || blocked inputs "CAESIUM_SOAK_PROFILE must be short or nightly"
 [[ -z "$SEED_ERROR" ]] || blocked inputs "$SEED_ERROR"
@@ -237,7 +240,7 @@ PY
 RUNNER_TIMEOUT_S=$((BUDGET_S + 2400))
 CONTROLLER_BUDGET_S=$((RUNNER_TIMEOUT_S + 300))
 phase inputs 0
-record_set "kind_image=$KIND_IMAGE" "task_image=$TASK_IMAGE_SRC" "queue_max_depth=$QUEUE_DEPTH" \
+record_set "crash_pair=$CRASH_PAIR" "kind_image=$KIND_IMAGE" "task_image=$TASK_IMAGE_SRC" "queue_max_depth=$QUEUE_DEPTH" \
   "schedule_budget_seconds=$BUDGET_S" "runner_timeout_seconds=$RUNNER_TIMEOUT_S"
 log "soak_id=$SOAK_ID profile=$PROFILE seed=$SEED budget=${BUDGET_S}s candidate=$CANDIDATE_SHA artifacts=$ART"
 
@@ -491,6 +494,7 @@ spec:
         - {name: CAESIUM_ROBUSTNESS_SERVER_IMAGE, value: "${SERVER_IMAGE}"}
         - {name: CAESIUM_ROBUSTNESS_CANDIDATE_DIGEST, value: "${RUNNING_ID}"}
         - {name: CAESIUM_MANUAL_TRIGGER_API_KEY, value: caesium-robustness-manual-key}
+        - {name: CAESIUM_SOAK_CRASH_PAIR, value: "${CRASH_PAIR}"}
         - {name: CAESIUM_SOAK_SEED, value: "${SEED}"}
         - {name: CAESIUM_SOAK_PROFILE, value: "${PROFILE}"}
         - {name: CAESIUM_SOAK_DURATION, value: "${DURATION}"}

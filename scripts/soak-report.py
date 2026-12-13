@@ -709,6 +709,23 @@ def load_phases(art: Path) -> dict:
     return phases
 
 
+def paired_crashes_observed(episodes, schedule) -> bool:
+    """An older runner, a single outage or sequential kills cannot qualify."""
+    pairs = [e for e in episodes if e.get("family") == "repeated_failover"
+             and e.get("kinds") == ["two_voter_crash_loop"] and e.get("mandatory")]
+    if len(pairs) != 1 or pairs[0].get("status") != "pass":
+        return False
+    actions = [a for a in schedule if a.get("episode") == pairs[0]["key"]]
+    if [a.get("action") for a in actions] != ["kill", "kill", "restart", "restart"] * 2:
+        return False
+    victims = {a.get("pod") for a in actions[:2]}
+    if len(victims) != 2 or not all(victims) or any(a.get("status") != "ok" for a in actions):
+        return False
+    deaths = {a.get("container_id") for a in actions if a["action"] == "kill"}
+    return (len(deaths) == 4 and all(deaths)
+            and all({a.get("pod") for a in actions[i:i+2]} == victims for i in (2, 4, 6)))
+
+
 def fold(art: Path) -> dict:
     record = read_json(art / "soak.json", {}) or {}
     records_dir = art / "records"
@@ -786,6 +803,9 @@ def fold(art: Path) -> dict:
                     schedule.append(json.loads(line))
                 except ValueError:
                     schedule.append({"unparseable": line[:200]})
+    if record.get("crash_pair") and not paired_crashes_observed(all_eps, schedule):
+        if scenarios["repeated_failover"]["status"] == "pass":
+            scenarios["repeated_failover"].update(status="blocked", detail="missing paired crash-loop evidence")
     record["fault_schedule"] = schedule
     record["fault_schedule_file"] = "fault-schedule.jsonl"
     record["executed_episodes"] = [

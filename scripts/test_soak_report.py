@@ -163,6 +163,26 @@ class SoakReportTest(unittest.TestCase):
         self.assertEqual(doc["failed_gates"], [])
         self.assertIn("not power-loss", doc["fault_class"])
 
+    def test_crash_pair_requires_two_overlapping_outages_on_fresh_containers(self):
+        self.fx.passing()
+        soak.main(["set", "--artifacts", str(self.fx.art), "crash_pair=1"])
+        self.assertEqual(self.fx.finalize()[1]["result"], "blocked")
+        self.fx.episode(5, "repeated_failover", kinds=["two_voter_crash_loop"])
+        actions = [{"episode": "episode-05-repeated_failover", "status": "ok", "action": action,
+                    "pod": f"caesium-{i % 2}", "container_id": str(i) if action == "kill" else ""}
+                   for i, action in enumerate(["kill", "kill", "restart", "restart"] * 2)]
+
+        def verdict(schedule):
+            (self.fx.art / "fault-schedule.jsonl").write_text("".join(json.dumps(a) + "\n" for a in schedule))
+            return self.fx.finalize()[1]["result"]
+
+        self.assertEqual(verdict(actions), "pass")
+        self.assertEqual(verdict(actions[:4]), "blocked")
+        self.assertEqual(verdict(actions[:4] * 2), "blocked")
+        self.assertEqual(verdict([actions[0], actions[2], actions[1], *actions[3:]]), "blocked")
+        actions[4]["pod"] = "caesium-2"
+        self.assertEqual(verdict(actions), "blocked")
+
     def test_failed_episode_fails_the_run(self):
         self.fx.passing()
         self.fx.episode(1, soak.FAMILIES[1], status="fail", detail="dequeue order wrong")

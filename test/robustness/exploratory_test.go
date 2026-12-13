@@ -231,6 +231,14 @@ func TestExploratory(t *testing.T) {
 		trickleDone: make(chan struct{}),
 	}
 	sr.plan = PlanSoakSchedule(seed, w)
+	crashPair := os.Getenv("CAESIUM_SOAK_CRASH_PAIR") == "1"
+	mandatory := len(SoakFamilies)
+	if crashPair {
+		// Keep the normal episode IDs, draws and idempotency keys stable.
+		pair := SoakEpisode{Index: len(sr.plan), Family: FamilyRepeatedFailover, Mandatory: true, Kinds: []string{crashPairKind}}
+		sr.plan = append([]SoakEpisode{pair}, sr.plan...)
+		mandatory++
+	}
 	sr.haveRemove = removalCLIAvailable()
 
 	if _, err := sr.waitHealthy(ctx, 3*time.Minute); err != nil {
@@ -255,7 +263,7 @@ func TestExploratory(t *testing.T) {
 		"schedule_budget":     budget.String(),
 		"workload":            w,
 		"plan":                sr.plan,
-		"mandatory_episodes":  len(SoakFamilies),
+		"mandatory_episodes":  mandatory,
 		"families":            SoakFamilies,
 		"queue_max_depth":     sr.depth,
 		"member_removal_path": sr.haveRemove,
@@ -299,6 +307,14 @@ func TestExploratory(t *testing.T) {
 	sr.hostSample(t, "baseline")
 	sr.hostContainers(t, "baseline")
 
+	// Avoid admitting background writes while a majority is deliberately down.
+	if crashPair {
+		ep := sr.plan[0]
+		if !t.Run(ep.Key(), func(t *testing.T) { sr.runEpisode(t, ep, warm.RunID) }) {
+			t.FailNow()
+		}
+		sr.plan = sr.plan[1:]
+	}
 	go sr.trickle()
 	sr.started = time.Now()
 
@@ -415,7 +431,7 @@ func (sr *soakRunner) runEpisode(t *testing.T, ep SoakEpisode, witnessID string)
 			t.Error(rec.Detail)
 		}
 	}()
-	t.Logf("episode %s params=%v kinds=%v draws=%v", ep.Key(), ep.Params, ep.Kinds, ep.Draws[:4])
+	t.Logf("episode %s params=%v kinds=%v draws=%v", ep.Key(), ep.Params, ep.Kinds, ep.Draws[:min(4, len(ep.Draws))])
 	switch ep.Family {
 	case FamilySlowConsumers:
 		sr.episodeSlowConsumers(t, ep, rec)
@@ -424,7 +440,11 @@ func (sr *soakRunner) runEpisode(t *testing.T, ep SoakEpisode, witnessID string)
 	case FamilyRetention:
 		sr.episodeRetention(t, ep, rec)
 	case FamilyRepeatedFailover:
-		sr.episodeFailover(t, ep, rec)
+		if len(ep.Kinds) == 1 && ep.Kinds[0] == crashPairKind {
+			sr.crashPair(t, ep, rec, witnessID)
+		} else {
+			sr.episodeFailover(t, ep, rec)
+		}
 	case FamilyNodeReplacement:
 		sr.episodeReplacement(t, ep, rec)
 	default:
