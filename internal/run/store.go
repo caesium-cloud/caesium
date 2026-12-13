@@ -81,13 +81,14 @@ const (
 )
 
 const (
-	TaskStatusPending   TaskStatus = "pending"
-	TaskStatusRunning   TaskStatus = "running"
-	TaskStatusSucceeded TaskStatus = "succeeded"
-	TaskStatusFailed    TaskStatus = "failed"
-	TaskStatusSkipped   TaskStatus = "skipped"
-	TaskStatusCached    TaskStatus = "cached"
-	TaskStatusCancelled TaskStatus = TaskStatus(models.TaskRunStatusCancelled)
+	TaskStatusAwaitingApproval TaskStatus = "awaiting_approval"
+	TaskStatusPending          TaskStatus = "pending"
+	TaskStatusRunning          TaskStatus = "running"
+	TaskStatusSucceeded        TaskStatus = "succeeded"
+	TaskStatusFailed           TaskStatus = "failed"
+	TaskStatusSkipped          TaskStatus = "skipped"
+	TaskStatusCached           TaskStatus = "cached"
+	TaskStatusCancelled        TaskStatus = TaskStatus(models.TaskRunStatusCancelled)
 )
 
 // terminalRunStatuses is the single definition of "this run will not transition
@@ -188,6 +189,12 @@ type CallbackRun struct {
 }
 
 type TaskRun struct {
+	HasGate       bool       `json:"-"`
+	GateDecision  string     `json:"gate_decision,omitempty"`
+	GateActor     string     `json:"gate_actor,omitempty"`
+	GateDecidedAt *time.Time `json:"gate_decided_at,omitempty"`
+	GateExpiresAt *time.Time `json:"gate_expires_at,omitempty"`
+
 	ID               uuid.UUID                 `json:"id"`
 	JobRunID         uuid.UUID                 `json:"job_run_id"`
 	TaskID           uuid.UUID                 `json:"task_id"`
@@ -2564,6 +2571,7 @@ func (s *Store) registerTasksTx(
 				CacheDigestTTL:          resolvedCache.DigestTTL,
 				CacheChain:              resolvedCache.Chain,
 				CacheTTLNever:           resolvedCache.TTLNever,
+				GateConfig:              append(datatypes.JSON(nil), task.GateConfig...),
 				OutputSchema:            append(datatypes.JSON(nil), task.OutputSchema...),
 				SchemaValidation:        schemaValidation,
 				Quarantine:              jobRun.Quarantine,
@@ -5070,7 +5078,7 @@ func (s *Store) CompleteTaskOwner(
 				return encodeErr
 			}
 			maps.Copy(updates, fields)
-			if status == TaskStatusFailed {
+			if status == TaskStatusFailed || status == TaskStatusSkipped {
 				if errMsg != "" {
 					updates["error"] = errMsg
 				} else {
@@ -5092,8 +5100,11 @@ func (s *Store) CompleteTaskOwner(
 
 			if s.eventStore != nil {
 				evtType := event.TypeTaskSucceeded
-				if status == TaskStatusFailed {
+				switch status {
+				case TaskStatusFailed:
 					evtType = event.TypeTaskFailed
+				case TaskStatusSkipped:
+					evtType = event.TypeTaskSkipped
 				}
 				evt, err := s.recordTaskEventTx(tx, evtType, runID, taskRun.ID, &counts)
 				if err != nil {
@@ -5487,6 +5498,19 @@ func (s *Store) failTask(runID, taskRef uuid.UUID, failure error, claimedBy stri
 			}
 			catalogTaskID := row.TaskID
 
+			if enforceClaim && errMsg == GateSkipReason && row.GateDecision == GateSkipped {
+				ok, err := s.markInstanceSkippedWhereTx(tx, runID, row, GateSkipReason,
+					"status = ? AND claimed_by = ? AND EXISTS (SELECT 1 FROM job_runs WHERE job_runs.id = ? AND job_runs.status = ?)",
+					[]any{TaskStatusRunning, claimedBy, runID, StatusRunning}, nil, &attemptEvents, &counts)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return ErrTaskClaimMismatch
+				}
+				var skipped []uuid.UUID
+				return s.advanceCrossStepSuccessorsTx(tx, runID, catalogTaskID, &attemptEvents, &skipped, &counts)
+			}
 			updateQuery := tx.Model(&models.TaskRun{}).
 				Where("id = ? AND status NOT IN ?", row.ID, terminalTaskStatuses()).
 				Where("EXISTS (SELECT 1 FROM job_runs WHERE job_runs.id = ? AND job_runs.status = ?)", runID, string(StatusRunning))
@@ -7023,6 +7047,10 @@ func convertRunTaskModel(model *models.TaskRun) *TaskRun {
 		}
 	}
 
+	status := TaskStatus(model.Status)
+	if model.GateID != nil && model.GateDecision == "" && !IsTerminal(status) {
+		status = TaskStatusAwaitingApproval
+	}
 	task := &TaskRun{
 		ID:                      model.ID,
 		JobRunID:                model.JobRunID,
@@ -7032,7 +7060,12 @@ func convertRunTaskModel(model *models.TaskRun) *TaskRun {
 		Image:                   model.Image,
 		Command:                 command,
 		RuntimeID:               model.RuntimeID,
-		Status:                  TaskStatus(model.Status),
+		HasGate:                 len(model.GateConfig) > 0,
+		GateDecision:            model.GateDecision,
+		GateActor:               model.GateActor,
+		GateDecidedAt:           model.GateDecidedAt,
+		GateExpiresAt:           model.GateExpiresAt,
+		Status:                  status,
 		Priority:                model.Priority,
 		NodeSelector:            jsonmap.ToStringMap(model.NodeSelector),
 		ClaimedBy:               model.ClaimedBy,
@@ -8606,7 +8639,11 @@ func (s *Store) retryFromFailure(runID uuid.UUID, admit bool) (*JobRun, error) {
 				tr := &taskRuns[i]
 				status := TaskStatus(tr.Status)
 				if status == TaskStatusFailed || status == TaskStatusSkipped {
-					if err := tx.Model(tr).Where("id = ?", tr.ID).Updates(retryResetColumns()).Error; err != nil {
+					reset := retryResetColumns()
+					if len(tr.GateConfig) > 0 {
+						maps.Copy(reset, map[string]any{"gate_id": nil, "gate_expires_at": nil, "gate_decision": "", "gate_actor": "", "gate_decided_at": nil})
+					}
+					if err := tx.Model(tr).Where("id = ?", tr.ID).Updates(reset).Error; err != nil {
 						return err
 					}
 					if err := stampIsolationOnResetTx(tx, tr.ID); err != nil {

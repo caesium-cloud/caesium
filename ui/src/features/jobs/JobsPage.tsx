@@ -1,3 +1,4 @@
+import { PendingTaskApprovals } from "./TaskApprovals";
 import { ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterChip } from "@/components/ui/filter-chip";
@@ -101,6 +102,7 @@ function JobsPageInner() {
         </div>
       } />
 
+      <PendingTaskApprovals />
       <FilterBar
         counts={counts}
         statusFilter={statusFilter}

@@ -311,6 +311,9 @@ func namespaceMatrixRows() map[string]matrixRow {
 		}},
 
 		// --- collections ---
+		"GET /v1/task-approvals": {auth.RouteClassCollection, rV, surfaceCore, func(_ *namespaceMatrixFixture) []matrixProbe {
+			return []matrixProbe{probe("pending approvals", "/v1/task-approvals", http.StatusOK)}
+		}},
 		"GET /v1/jobs": {auth.RouteClassCollection, rV, surfaceCore, func(fx *namespaceMatrixFixture) []matrixProbe {
 			d, m, f := fx.n(nsDefault), fx.n(nsMarketing), fx.n(nsFinance)
 			jobMark := func(n *matrixNamespace) matrixMarker {
@@ -532,6 +535,16 @@ func namespaceMatrixRows() map[string]matrixRow {
 			return append(probes, fx.movedRunProbe(rR, "/retry", http.StatusConflict).idem().withCheck(func(_ matrixPrincipal, body string) {
 				fx.s.Contains(body, "namespace_moved")
 			}))
+		}},
+		"POST /v1/jobs/:id/runs/:id/tasks/:id/approve": {auth.RouteClassNamespaced, rO, surfaceCore, func(fx *namespaceMatrixFixture) []matrixProbe {
+			return each(runRoute(fx, rO, "/tasks/"+missingID+"/approve", http.StatusConflict), func(p matrixProbe) matrixProbe {
+				return p.idem().body(fmt.Sprintf(`{"gate_id":%q}`, missingID))
+			})
+		}},
+		"POST /v1/jobs/:id/runs/:id/tasks/:id/reject": {auth.RouteClassNamespaced, rO, surfaceCore, func(fx *namespaceMatrixFixture) []matrixProbe {
+			return each(runRoute(fx, rO, "/tasks/"+missingID+"/reject", http.StatusConflict), func(p matrixProbe) matrixProbe {
+				return p.idem().body(fmt.Sprintf(`{"gate_id":%q}`, missingID))
+			})
 		}},
 		"POST /v1/jobs/:id/runs/:id/tasks/:id/partitions/:id/retry": {auth.RouteClassNamespaced, rR, surfaceCore, func(fx *namespaceMatrixFixture) []matrixProbe {
 			return each(runRoute(fx, rR, "/tasks/ok/partitions/0/retry", http.StatusConflict), matrixProbe.idem)

@@ -154,31 +154,11 @@ These features open Caesium to new use cases and larger organizations.
 
 ### 3.2 Approval Gates & Human-in-the-Loop
 
-**Current state**: All tasks execute automatically once dependencies are satisfied. No mechanism for human approval before execution.
-
-**Target state**: Steps can declare approval gates that pause execution until a human approves (or the gate times out). This supports production deployment pipelines, sensitive data processing, and compliance workflows.
-
-**YAML example**:
-```yaml
-steps:
-  - name: deploy-to-prod
-    gate:
-      type: approval
-      approvers: ["@data-leads"]
-      timeout: 4h
-      on_timeout: fail  # or skip
-    dependsOn: [validate]
-    image: deploy:latest
-    command: ["deploy.sh"]
-```
-
-**Implementation plan**:
-1. New task status: `awaiting_approval`
-2. Gate definition in step schema with `type`, `approvers`, `timeout`, `on_timeout`
-3. API endpoints: `POST /v1/jobs/:id/runs/:run_id/tasks/:task_id/approve`, `POST .../reject`
-4. Notification callbacks when a gate is reached (reuse existing callback infrastructure)
-5. UI: approval button on task detail, pending approvals list on dashboard
-6. Timeout enforcement in the executor (background goroutine checks pending gates)
+**Status** — Implemented for ordinary steps. [Approval gates](job-definitions.md#approval-gates)
+pause before cache lookup or execution. The console and [REST API](rest-api.md#task-approvals)
+expose pending decisions, with operator and approver checks, notification
+callbacks, rejection and timeout handling. Per-partition approvals and
+quarantined replay of gated steps remain unsupported.
 
 ### 3.3 Pipeline-as-a-Service / Self-Serve Triggers
 
@@ -278,7 +258,7 @@ Plan 4 runs only if the arc still has momentum after Plan 3 and is explicitly no
 | **P2** | 2.4 UI refresh | Visual identity + primitive consolidation. Phased so foundations land first and propagate automatically. |
 | **P2** | 2.5 Cost tracking | FinOps for pipelines. Large scope but high value. |
 | **P3** | 3.1 Multi-tenancy | Required for larger orgs. Large scope, touches every layer. **Shipped** — exec plan `exec-plans/completed/identity-and-access.md`. |
-| **P3** | 3.2 Approval gates | Niche but important for compliance-heavy teams. |
+| **Implemented** | 3.2 Approval gates | [Step approval and timeout policies](job-definitions.md#approval-gates). |
 | **P3** | 3.3 Self-serve triggers | Expands the user base beyond engineers. |
 | **P3** | 3.4 Live DAG debugging | High wow-factor. Mostly UI work. |
 | **P3** | 3.5 Agent-in-the-loop remediation | Runtime shipped. Converts the data-plane-memory substrate into autonomous ops; the `metadata.remediation` policy + agent runtime land, Phase 0 (diagnosed pages) first. |

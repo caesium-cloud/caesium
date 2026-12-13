@@ -66,7 +66,7 @@ func Markdown() string {
 	b.WriteString("| `kind` | string | required | Must be `Job`. |\n")
 	b.WriteString("| `metadata` | object | required | Includes alias, labels, annotations. |\n")
 	b.WriteString("| `trigger` | object | required | Defines how the job is invoked. |\n")
-	b.WriteString("| `callbacks` | array | optional | Notification hooks executed after runs. |\n")
+	b.WriteString("| `callbacks` | array | optional | Notification hooks executed when approval opens and after runs. |\n")
 	b.WriteString("| `volumes` | array | optional | Named BYO storage sources mounted by steps. |\n")
 	b.WriteString("| `steps` | array | required | Ordered list of atoms/tasks forming the DAG. |\n\n")
 
@@ -160,6 +160,7 @@ func Markdown() string {
 	b.WriteString("| `podAnnotations` | map[string]string | optional | Kubernetes pod annotations for this step. |\n")
 	b.WriteString("| `automountServiceAccountToken` | boolean | optional | Kubernetes pod service-account token setting for this step. |\n")
 	b.WriteString("| `kueue` | object | optional | Delegate this step's admission to a Kueue LocalQueue (kubernetes engine only). See [Kueue](#kueue) below. Excluded from the cache identity hash — it is scheduling metadata, not an execution input. |\n")
+	b.WriteString("| `gate` | object | optional | Wait before execution for one authorized approval. Requires `type: approval`, a nonempty `approvers` list and a positive `timeout`. Optional `on_timeout` is `fail` (default) or `skip`. See [Approval gates](job-definitions.md#approval-gates). |\n")
 	b.WriteString("| `rateLimit` | object | optional | Consume units from a job-level `metadata.rateLimits` resource: `{resource, units}`. Scheduling metadata excluded from the cache identity hash. |\n")
 	b.WriteString("| `fanOut` | object | optional | Materialize N parallel task instances from a predecessor's `##caesium::partitions` marker. See [Fan-Out](#fan-out) below. Scheduling metadata excluded from the cache identity hash. |\n")
 	b.WriteString("| `replaySafe` | boolean | optional | Marks this step as eligible for quarantined what-if replay. The effective value (`metadata.replaySafe` or this field) is recorded on the baseline task run and excluded from the cache identity hash. |\n")

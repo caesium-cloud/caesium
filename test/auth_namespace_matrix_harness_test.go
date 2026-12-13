@@ -404,7 +404,7 @@ func scopeAdmits(p matrixPrincipal, key string, probe matrixProbe) bool {
 		return false
 	case route == "/auth/whoami":
 		return true
-	case route == "/v1/jobs" && method == http.MethodGet:
+	case (route == "/v1/jobs" || route == "/v1/task-approvals") && method == http.MethodGet:
 		return true
 	case route == "/v1/jobs" && method == http.MethodPost:
 		return len(probe.Aliases) == 1 && inScope(probe.Aliases)

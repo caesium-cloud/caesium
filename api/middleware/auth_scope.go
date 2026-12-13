@@ -154,6 +154,9 @@ func authorizeScope(c *echo.Context, svc *auth.Service, scopeJSON []byte, routeP
 		// first, keeping an agent token confined to /v1/agent/* so it can never
 		// complete a UI login.
 		return state, nil
+	case "/v1/task-approvals":
+		// The pending feed intersects job aliases and both namespaces in SQL.
+		return state, nil
 	case "/v1/jobs":
 		switch c.Request().Method {
 		case http.MethodGet:

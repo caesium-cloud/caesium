@@ -595,6 +595,9 @@ func buildSteps(records *JobRecords, specs []container.Spec, volumeNames map[str
 		if resource := strings.TrimSpace(task.RateLimitResource); resource != "" {
 			step.RateLimit = &schema.StepRateLimit{Resource: resource, Units: task.RateLimitUnits}
 		}
+		if err := unmarshalOptional(task.GateConfig, &step.Gate, fmt.Sprintf("steps[%d].gate", i)); err != nil {
+			return nil, err
+		}
 		if err := unmarshalOptional(task.FanOutConfig, &step.FanOut, fmt.Sprintf("steps[%d].fanOut", i)); err != nil {
 			return nil, err
 		}

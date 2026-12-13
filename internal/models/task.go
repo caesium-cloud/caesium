@@ -30,8 +30,9 @@ type Task struct {
 	ReplaySafe   bool              `gorm:"not null;default:false" json:"replay_safe"`
 	// RateLimitResource and RateLimitUnits carry step scheduling metadata from
 	// the job definition into the durable task catalog.
-	RateLimitResource string `gorm:"type:text;not null;default:''" json:"rate_limit_resource,omitempty"`
-	RateLimitUnits    int    `gorm:"not null;default:0" json:"rate_limit_units,omitempty"`
+	RateLimitResource string         `gorm:"type:text;not null;default:''" json:"rate_limit_resource,omitempty"`
+	RateLimitUnits    int            `gorm:"not null;default:0" json:"rate_limit_units,omitempty"`
+	GateConfig        datatypes.JSON `gorm:"type:json" json:"gate,omitempty"`
 	// FanOutConfig carries step scheduling metadata from the job definition
 	// into the durable task catalog. It is JSON of pkg/jobdef.FanOut and is
 	// deliberately excluded from the cache identity hash.

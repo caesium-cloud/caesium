@@ -955,7 +955,8 @@ type Step struct {
 	AutomountServiceAccountToken *bool             `yaml:"automountServiceAccountToken,omitempty" json:"automountServiceAccountToken,omitempty"`
 	// Kueue delegates this step's admission to a Kueue LocalQueue (kubernetes
 	// engine only). It is scheduling metadata and does not affect the cache hash.
-	Kueue *Kueue `yaml:"kueue,omitempty" json:"kueue,omitempty"`
+	Kueue *Kueue        `yaml:"kueue,omitempty" json:"kueue,omitempty"`
+	Gate  *ApprovalGate `yaml:"gate,omitempty" json:"gate,omitempty"`
 	// RateLimit references a job-level shared resource budget for this step.
 	// It is scheduling metadata and does not affect the cache hash.
 	RateLimit *StepRateLimit `yaml:"rateLimit,omitempty" json:"rateLimit,omitempty"`
@@ -995,6 +996,7 @@ func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 		PodAnnotations               map[string]string         `yaml:"podAnnotations"`
 		AutomountServiceAccountToken *bool                     `yaml:"automountServiceAccountToken"`
 		Kueue                        *Kueue                    `yaml:"kueue"`
+		Gate                         *ApprovalGate             `yaml:"gate"`
 		RateLimit                    *StepRateLimit            `yaml:"rateLimit"`
 		FanOut                       *FanOut                   `yaml:"fanOut"`
 		OutputSchema                 map[string]any            `yaml:"outputSchema"`
@@ -1043,6 +1045,7 @@ func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 	s.PodAnnotations = rs.PodAnnotations
 	s.AutomountServiceAccountToken = rs.AutomountServiceAccountToken
 	s.Kueue = rs.Kueue
+	s.Gate = rs.Gate
 	s.RateLimit = rs.RateLimit
 	s.FanOut = rs.FanOut
 	s.OutputSchema = rs.OutputSchema
@@ -1078,6 +1081,7 @@ func (s *Step) UnmarshalJSON(data []byte) error {
 		PodAnnotations               map[string]string         `json:"podAnnotations"`
 		AutomountServiceAccountToken *bool                     `json:"automountServiceAccountToken"`
 		Kueue                        *Kueue                    `json:"kueue"`
+		Gate                         *ApprovalGate             `json:"gate"`
 		RateLimit                    *StepRateLimit            `json:"rateLimit"`
 		FanOut                       *FanOut                   `json:"fanOut"`
 		OutputSchema                 map[string]any            `json:"outputSchema"`
@@ -1129,6 +1133,7 @@ func (s *Step) UnmarshalJSON(data []byte) error {
 	s.PodAnnotations = rs.PodAnnotations
 	s.AutomountServiceAccountToken = rs.AutomountServiceAccountToken
 	s.Kueue = rs.Kueue
+	s.Gate = rs.Gate
 	s.RateLimit = rs.RateLimit
 	s.FanOut = rs.FanOut
 	s.OutputSchema = rs.OutputSchema
@@ -1212,6 +1217,18 @@ func (d *Definition) Validate() error {
 	}
 	if len(d.Steps) == 0 {
 		return fmt.Errorf("steps must contain at least one entry")
+	}
+	for i := range d.Steps {
+		step := &d.Steps[i]
+		if step.Gate == nil {
+			continue
+		}
+		if err := step.Gate.Validate(); err != nil {
+			return fmt.Errorf("steps[%d].gate: %w", i, err)
+		}
+		if step.FanOut != nil || d.EffectiveReplaySafeForStep(step) {
+			return fmt.Errorf("steps[%d].gate: approval requires an unfanned step with replaySafe disabled", i)
+		}
 	}
 	if err := validateSteps(d.Steps, volumes, rateLimitResources); err != nil {
 		return err

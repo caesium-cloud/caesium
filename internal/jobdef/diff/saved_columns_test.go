@@ -81,6 +81,7 @@ func savedColumnDecisions() map[string]map[string]columnDecision {
 			"replay_safe":         comparedColumn("effective replaySafe (job flag or step flag)"),
 			"rate_limit_resource": comparedColumn("step rateLimit.resource"),
 			"rate_limit_units":    comparedColumn("step rateLimit.units"),
+			"gate_config":         comparedColumn("step gate approvers, timeout and disposition"),
 			"fan_out_config":      comparedColumn("step fanOut, with apply's default env, onEmpty, and failurePolicy filled"),
 			"cache_config":        comparedColumn("step cache, the authored document"),
 			"output_schema":       comparedColumn("step outputSchema"),

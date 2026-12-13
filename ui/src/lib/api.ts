@@ -104,7 +104,22 @@ export interface CreateBackfillRequest {
   reprocess?: "none" | "failed" | "all";
 }
 
+export interface TaskApproval {
+  gate_id: string;
+  job_id: string;
+  run_id: string;
+  task_id: string;
+  namespace: string;
+  task_name: string;
+  approvers: string[];
+  expires_at: string;
+  can_decide: boolean;
+}
+
 export interface TaskRun {
+  gate_decision?: string;
+  gate_actor?: string;
+  gate_decided_at?: string;
   id: string;
   job_run_id: string;
   task_id: string;
@@ -1769,6 +1784,12 @@ export const api = {
       `/jobs/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" },
       runCancelErrorKind,
+    ),
+  getTaskApprovals: () => request<TaskApproval[]>("/task-approvals"),
+  decideTaskApproval: (gate: TaskApproval, decision: "approve" | "reject") =>
+    request<void>(
+      `/jobs/${encodeURIComponent(gate.job_id)}/runs/${encodeURIComponent(gate.run_id)}/tasks/${encodeURIComponent(gate.task_id)}/${decision}`,
+      { method: "POST", body: JSON.stringify({ gate_id: gate.gate_id }) },
     ),
   getJobRun: (jobId: string, runId: string) => request<JobRun>(`/jobs/${jobId}/runs/${runId}`),
   getRunDiff: (jobId: string, left: string, right: string) =>

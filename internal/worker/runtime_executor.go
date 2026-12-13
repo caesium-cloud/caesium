@@ -17,6 +17,7 @@ import (
 	"github.com/caesium-cloud/caesium/internal/atom/kubernetes"
 	"github.com/caesium-cloud/caesium/internal/atom/podman"
 	"github.com/caesium-cloud/caesium/internal/cache"
+	"github.com/caesium-cloud/caesium/internal/callback"
 	"github.com/caesium-cloud/caesium/internal/dispatch"
 	"github.com/caesium-cloud/caesium/internal/imagecheck"
 	"github.com/caesium-cloud/caesium/internal/incident"
@@ -143,6 +144,16 @@ func (e *runtimeExecutor) Execute(ctx context.Context, taskRun *models.TaskRun) 
 		}
 	}
 
+	if len(taskRun.GateConfig) > 0 {
+		if err := e.awaitApproval(ctx, taskRun, timeouts); err != nil {
+			if ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
+				if persistErr := sink.Failed(ctx, taskRun, err); persistErr != nil && !errors.Is(persistErr, run.ErrTaskClaimMismatch) {
+					log.Error("persist approval outcome", "run_id", taskRun.JobRunID, "task_id", taskRun.TaskID, "error", persistErr)
+				}
+			}
+			return
+		}
+	}
 	jobAlias := ""
 	resolveJobAlias := func() string {
 		if jobAlias != "" {
@@ -1741,4 +1752,35 @@ func workerImageIdentityChecksRequired(taskRun *models.TaskRun, descriptor *mode
 		descriptor = &frozen
 	}
 	return descriptor.SchemaVersion != models.TaskExecutionDescriptorSchemaVersion || descriptor.Run.ImageIdentityChecksRequired == nil || *descriptor.Run.ImageIdentityChecksRequired
+}
+
+// Keep the worker lease while the gate is open. The regular claim renewal
+// and cancellation machinery owns the execution context throughout the wait.
+func (e *runtimeExecutor) awaitApproval(ctx context.Context, task *models.TaskRun, timeouts executionTimeouts) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		if e.deferRunDeadline(task, timeouts, "approval", time.Now()) {
+			return context.DeadlineExceeded
+		}
+		decision, opened, err := e.store.PollApproval(ctx, task.JobRunID, task.TaskID, task.ClaimedBy)
+		if err != nil {
+			return err
+		}
+		callback.NotifyApproval(ctx, e.store.DB(), task.JobRunID, task.TaskID, opened)
+		switch decision {
+		case run.GateApproved:
+			return nil
+		case run.GateSkipped:
+			return errors.New(run.GateSkipReason)
+		case "":
+		default:
+			return fmt.Errorf("approval gate %s", decision)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }

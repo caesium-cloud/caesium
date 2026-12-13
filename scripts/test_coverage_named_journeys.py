@@ -315,7 +315,7 @@ fi
                      "TestAuthCLILoginManualCodeFlow", "TestAuthCLILoginLoopbackFlow", "TestAuthLegacySecretAudited",
                      "TestAuthLDAPLoginNoBindingBody", "TestAuthLDAPGroupRefreshFollowsDirectory",
                      "TestAuthLDAPDisabledEntryRevokesCredentials", "TestAuthStaleGroupsRefusedUntilRelogin",
-                     "TestAuthListNamespaceNarrow",
+                     "TestAuthListNamespaceNarrow", "TestAuthTaskApprovalDecisions", "TestAuthTaskApprovalNotifications", "TestAuthTaskApprovalTimeout",
                      "TestHoldIncidentCollapsesForeignImpactForConfinedReader",
                      "TestHoldReleaseActionRunsThroughApproval",
                      "TestIncidentGitProvenancePatchDegradesToEscalate", "TestIncidentBitbucketDataCenterPatchWithoutGrant"},
@@ -352,7 +352,7 @@ fi
                         "TestAuthCLILoginManualCodeFlow", "TestAuthCLILoginLoopbackFlow", "TestAuthLegacySecretAudited",
                         "TestAuthLDAPLoginNoBindingBody", "TestAuthLDAPGroupRefreshFollowsDirectory",
                         "TestAuthLDAPDisabledEntryRevokesCredentials", "TestAuthStaleGroupsRefusedUntilRelogin",
-                        "TestAuthListNamespaceNarrow",
+                        "TestAuthListNamespaceNarrow", "TestAuthTaskApprovalDecisions", "TestAuthTaskApprovalNotifications", "TestAuthTaskApprovalTimeout",
                         "TestHoldIncidentCollapsesForeignImpactForConfinedReader",
                         "TestHoldReleaseActionRunsThroughApproval",
                         "TestIncidentGitProvenancePatchDegradesToEscalate", "TestIncidentBitbucketDataCenterPatchWithoutGrant"]}

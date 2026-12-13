@@ -134,6 +134,7 @@ var guardedCollectionRoutes = map[string]string{
 	"GET /v1/jobs":            "api/rest/controller/job.TestJobListCollectionGuard",
 	"GET /v1/triggers":        "api/rest/controller/trigger.TestTriggerListCollectionGuard",
 	"GET /v1/incidents":       "api/rest/controller/incident.TestIncidentListCollectionGuard",
+	"GET /v1/task-approvals":  "api/rest/controller/job/run.TestTaskApprovalCollectionGuard",
 	"GET /v1/stats":           "api/rest/controller/stats.TestStatsCollectionGuard",
 	"GET /v1/stats/summary":   "api/rest/controller/stats.TestStatsCollectionGuard",
 	"GET /v1/events":          "api/rest/controller/event.TestEventStreamCollectionGuard",

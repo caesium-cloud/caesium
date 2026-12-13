@@ -19,6 +19,7 @@ export type RunStatus =
   | "succeeded"
   | "failed"
   | "queued"
+  | "awaiting_approval"
   | "paused"
   | "cached"
   | "skipped";
@@ -76,6 +77,14 @@ const META: Record<RunStatus, StatusMeta> = {
     fg: "hsl(var(--gold))",
     bg: "hsl(var(--gold) / 0.12)",
     border: "hsl(var(--gold) / 0.32)",
+    dotClass: "",
+  },
+  awaiting_approval: {
+    label: "awaiting approval",
+    shape: "paused",
+    fg: "hsl(var(--gold))",
+    bg: "hsl(var(--gold) / 0.12)",
+    border: "hsl(var(--gold) / 0.35)",
     dotClass: "",
   },
   paused: {
@@ -360,6 +369,7 @@ export const ALL_RUN_STATUSES = [
   "failed",
   "queued",
   "paused",
+  "awaiting_approval",
   "cached",
   "skipped",
 ] as const satisfies readonly RunStatus[];

@@ -9,7 +9,7 @@ describe("<StatusBadge />", () => {
       const { container, unmount } = render(<StatusBadge status={status} />);
       const badge = container.querySelector(`[data-status="${status}"]`);
       expect(badge).not.toBeNull();
-      expect(badge?.textContent).toContain(status);
+      expect(badge?.textContent).toContain(status.replaceAll("_", " "));
       unmount();
     }
   });

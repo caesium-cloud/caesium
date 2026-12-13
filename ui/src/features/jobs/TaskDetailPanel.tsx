@@ -1,3 +1,4 @@
+import { TaskApprovalActions } from "./TaskApprovals";
 import { taskPresentation } from "./task-presentation";
 import { MetadataValue } from "@/components/ui/metadata-value";
 import { IdChip } from "@/components/ui/id-chip";
@@ -378,6 +379,9 @@ export function TaskDetailPanel({
         </div>
       ) : null}
 
+      {status === "awaiting_approval" && (
+        <TaskApprovalActions jobId={jobId} runId={runId} taskId={catalogTaskId} />
+      )}
       {/* Tab bar */}
       <div className="flex border-b border-border/60 px-2">
         <TabButton
@@ -405,6 +409,13 @@ export function TaskDetailPanel({
                   live={runStatus === "running"}
                 />
               ) : null}
+              {runTask?.gate_decision && (
+                <p className="break-words text-sm">
+                  Approval gate {runTask.gate_decision.replaceAll("_", " ")}
+                  {runTask.gate_actor && ` by ${runTask.gate_actor}`}
+                  {runTask.gate_decided_at && ` · ${formatUTCTimestamp(runTask.gate_decided_at)}`}
+                </p>
+              )}
               <HoldSkipReason reason={runTask?.error} />
               {/* Error banner */}
               {runTask?.error && status === "skipped" ? (

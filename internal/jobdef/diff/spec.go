@@ -74,20 +74,21 @@ type CallbackSpec struct {
 }
 
 type StepSpec struct {
-	Name         string            `json:"name"`
-	Type         string            `json:"type,omitempty"`
-	Engine       string            `json:"engine"`
-	Image        string            `json:"image"`
-	Command      []string          `json:"command"`
-	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
-	Retries      int               `json:"retries,omitempty"`
-	RetryDelay   time.Duration     `json:"retryDelay,omitempty"`
-	RetryBackoff bool              `json:"retryBackoff,omitempty"`
-	TriggerRule  string            `json:"triggerRule,omitempty"`
-	ReplaySafe   bool              `json:"replaySafe,omitempty"`
-	RateLimit    RateLimitSpec     `json:"rateLimit,omitempty"`
-	FanOut       *schema.FanOut    `json:"fanOut,omitempty"`
-	Cache        any               `json:"cache,omitempty"`
+	Name         string               `json:"name"`
+	Type         string               `json:"type,omitempty"`
+	Engine       string               `json:"engine"`
+	Image        string               `json:"image"`
+	Command      []string             `json:"command"`
+	NodeSelector map[string]string    `json:"nodeSelector,omitempty"`
+	Retries      int                  `json:"retries,omitempty"`
+	RetryDelay   time.Duration        `json:"retryDelay,omitempty"`
+	RetryBackoff bool                 `json:"retryBackoff,omitempty"`
+	TriggerRule  string               `json:"triggerRule,omitempty"`
+	ReplaySafe   bool                 `json:"replaySafe,omitempty"`
+	Gate         *schema.ApprovalGate `json:"gate,omitempty"`
+	RateLimit    RateLimitSpec        `json:"rateLimit,omitempty"`
+	FanOut       *schema.FanOut       `json:"fanOut,omitempty"`
+	Cache        any                  `json:"cache,omitempty"`
 	// OutputSchema keeps this Go name so a schema-only diff still says OutputSchema.
 	OutputSchema any         `json:"outputSchema"`
 	InputSchema  any         `json:"inputSchema,omitempty"`
