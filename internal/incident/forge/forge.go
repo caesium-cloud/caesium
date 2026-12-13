@@ -219,17 +219,7 @@ func ParseRepoURL(raw string) (Repo, error) {
 	if parsed.Scheme == "https" || parsed.Scheme == "http" {
 		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 		if n := len(parts); n >= 3 && parts[n-3] == "scm" {
-			for _, part := range parts[:n-3] {
-				if !repoSegment.MatchString(part) || strings.Contains(part, "..") {
-					return Repo{}, errors.New("forge: invalid Data Center context")
-				}
-			}
-			repo, err := newRepo(host, strings.Join(parts[n-2:], "/"))
-			if err != nil {
-				return Repo{}, err
-			}
-			repo.ClonePrefix = "/" + strings.Join(parts[:n-2], "/")
-			return repo, nil
+			return dataCenterRepo(host, parts)
 		}
 	}
 	return newRepo(host, parsed.Path)

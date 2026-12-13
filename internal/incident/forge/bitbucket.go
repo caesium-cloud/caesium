@@ -16,6 +16,24 @@ import (
 	"strings"
 )
 
+// dataCenterRepo preserves the installation context in HTTP clone URLs.
+// Distinct Data Center installations can serve the same project and slug
+// on one host. Both the grant and the reviewed baseline must distinguish them.
+func dataCenterRepo(host string, parts []string) (Repo, error) {
+	n := len(parts)
+	for _, part := range parts[:n-3] {
+		if !repoSegment.MatchString(part) || strings.Contains(part, "..") {
+			return Repo{}, errors.New("forge: invalid Data Center context")
+		}
+	}
+	repo, err := newRepo(host, strings.Join(parts[n-2:], "/"))
+	if err != nil {
+		return Repo{}, err
+	}
+	repo.ClonePrefix = "/" + strings.Join(parts[:n-2], "/")
+	return repo, nil
+}
+
 // Bitbucket Cloud v2 and Data Center v1 share the patch workflow, but use
 // different resource names, revision selectors, and pagination contracts.
 type bitbucket struct {

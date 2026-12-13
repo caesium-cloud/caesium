@@ -28,6 +28,17 @@ import (
 // (internal/incident/provenance_test.go); an integration test cannot open a real
 // one (plan Open Question 5).
 func (s *IntegrationTestSuite) TestIncidentGitProvenancePatchDegradesToEscalate() {
+	s.checkGitPatchWithoutGrant("https://github.com/acme/jobs.git", "github.com/acme/jobs")
+}
+
+// A Data Center preview must retain the context path and port so approval
+// cannot silently apply to the same project on a different installation.
+func (s *IntegrationTestSuite) TestIncidentBitbucketDataCenterPatchWithoutGrant() {
+	s.checkGitPatchWithoutGrant("https://git.example.com:8443/bitbucket/scm/OPS/jobs.git", "git.example.com:8443/bitbucket/scm/OPS/jobs")
+}
+
+func (s *IntegrationTestSuite) checkGitPatchWithoutGrant(repo, expectedIdentity string) {
+	s.T().Helper()
 	s.requireAuthLane()
 
 	alias := fmt.Sprintf("git-pr-degrade-%d", time.Now().UnixNano())
@@ -39,7 +50,7 @@ func (s *IntegrationTestSuite) TestIncidentGitProvenancePatchDegradesToEscalate(
 		"definitions": []schema.Definition{def},
 		"provenance": map[string]string{
 			"source_id": "orders-source",
-			"repo":      "https://github.com/acme/jobs.git",
+			"repo":      repo,
 			"ref":       "main",
 			"commit":    strings.Repeat("a", 40),
 			"path":      "pipelines/orders.job.yaml",
@@ -84,6 +95,9 @@ func (s *IntegrationTestSuite) TestIncidentGitProvenancePatchDegradesToEscalate(
 	// The approver reads the outcome before deciding, from the same row.
 	detail := s.awaitIncidentStatus(incident.ID, "awaiting_approval", 30*time.Second)
 	var preview struct {
+		Baseline struct {
+			Repo string `json:"repo"`
+		} `json:"baseline"`
 		Preview bool   `json:"preview"`
 		Route   string `json:"route"`
 		Degrade string `json:"degrade"`
@@ -91,6 +105,7 @@ func (s *IntegrationTestSuite) TestIncidentGitProvenancePatchDegradesToEscalate(
 	}
 	s.Require().NoError(json.Unmarshal(requireActionByID(s, detail, proposal.Action.ID).Result, &preview))
 	s.Require().True(preview.Preview)
+	s.Require().Equal(expectedIdentity, preview.Baseline.Repo)
 	s.Require().Equal("escalate", preview.Route)
 	s.Require().Equal("no_write_credential", preview.Degrade)
 	s.Require().Contains(preview.Diff, "git-pr-degrade-patched", "the approval surface shows the change")
