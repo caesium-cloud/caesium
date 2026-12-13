@@ -2725,7 +2725,20 @@ reproduction, through the host lane lock:
 CAESIUM_SOAK_SEED=314159 CAESIUM_SOAK_PROFILE=short bash scripts/soak-tests.sh
 ```
 
-**Every run so far fails on product findings, so F3 is not checked.** The
+For the two-member crash-loop check (#603), hold the host lane lock and run
+`CAESIUM_SOAK_CRASH_PAIR=1 CAESIUM_SOAK_SEED=314159 just soak-tests short enforcing`.
+Before background admissions, this adds a mandatory repeated-failover episode.
+The controller stops the leader and the lowest-numbered other voter on their
+original volumes, confirms both deaths before restarting either, and repeats
+on fresh processes without waiting for readiness. The ordinary seeded
+episodes retain their IDs and draws. Check `fault-schedule.jsonl` for both
+outages and the `two_voter_crash_loop` episode under `records/` for reads
+during quorum loss, voter agreement, and ordered warm-up event identities
+before and after recovery. Compare `samples/baseline.json` with
+`samples/pair-rejoined.json` and the pre-kill logs. SQL reads can route
+to the leader, so matching events establish observable history only.
+
+**The original qualification runs failed on product findings, so F3 is not checked.** The
 short profile (seeds 314159 and 271828, 762–1,098 s) and two 30-minute nightly
 runs (1,378 and 1,423 s) exited 1 on: orphaned task pods after a worker kill
 (#598), `checkpoint in progress` persisted as a terminal task error (#599), a
