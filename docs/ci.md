@@ -2447,6 +2447,13 @@ the matching/skew/transition/repoint configuration scenario. The config proof
 uses three persistent Caesium replicas on one kind node; it does not claim a
 multi-host deployment. Default/auth Playwright projects remain separate.
 
+The authenticated action scenario holds the first delegated Caesium job at
+a task approval gate while a viewer makes three explicit publication status
+Queries against the pinned Temporal execution. Each must reach the provider
+once and return `starting`. After task approval the workflow must report the
+same run and wait for a separate publication Update. The browser journey
+still exercises an ungated job with its original Query budget and deadline.
+
 Browser preparation performs one locked npm install and Chromium installation,
 including its operating-system dependencies on the actual CI consumer runner.
 One foreground supervisor owns preparation, the producer handoff, and the

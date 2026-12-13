@@ -174,6 +174,67 @@ func connectorActionPath(ref messageFixtureRef) string {
 	return "/v1/connectors/fixture/executions/" + url.PathEscape(connector.ReferenceID(execution))
 }
 
+// Keep the first delegated run admitted but unable to finish. Otherwise a
+// fast machine can skip the third setup Query entirely (issue #678).
+func (s *IntegrationTestSuite) queryBeforePublication(proof *connectorActionProof, operator, jobID string, ref messageFixtureRef, body map[string]any) string {
+	s.T().Helper()
+	var runID string
+	deadline := time.Now().Add(30 * time.Second)
+	for runID == "" && time.Now().Before(deadline) {
+		for _, event := range s.fixtureEvidence() {
+			if event["kind"] != "http_start" || event["workflow_id"] != ref.WorkflowID {
+				continue
+			}
+			hint, ok := event["hint"].(map[string]any)
+			s.Require().True(ok)
+			s.Require().Equal(jobID, hint["job_id"])
+			s.Require().Equal(ref.RunID+"/"+fmt.Sprint(event["activity_id"]), hint["idempotency_key"])
+			if hint["outcome"] == "created" {
+				runID, _ = hint["run_id"].(string)
+				break
+			}
+		}
+		if runID == "" {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	s.Require().NotEmpty(runID, "fixture never admitted the first delegated run")
+	gate := s.pendingGateForRun(operator, runID)
+	s.Require().Equal(jobID, gate.JobID)
+	s.Require().True(gate.CanDecide)
+	viewer := s.createAPIKeyCLI("--role", "viewer", "--description", "connector HTTP setup Query viewer")
+	proof.addCredential(viewer.Plaintext)
+	path := connectorActionPath(ref) + "/queries/publication_status"
+	// Mirror the browser's first three sample times. The gate, not the
+	// timers, guarantees that each sample precedes container startup.
+	for i, delay := range []time.Duration{0, 1500 * time.Millisecond, 3 * time.Second} {
+		time.Sleep(delay)
+		var state struct {
+			Result fixtureState `json:"result"`
+		}
+		s.connectorActionHTTP(proof, viewer.Plaintext, http.MethodPost, path, "", body, &state, http.StatusOK)
+		s.Require().Equal("starting", state.Result.Stage)
+		s.Require().Nil(state.Result.First)
+		s.Require().False(state.Result.Approved)
+		count := 0
+		for _, event := range s.fixtureEvidence() {
+			if event["kind"] == "read_rpc" && event["method"] == "/temporal.api.workflowservice.v1.WorkflowService/QueryWorkflow" &&
+				event["request_workflow_id"] == ref.WorkflowID && event["request_run_id"] == ref.RunID {
+				s.Require().Equal("OK", event["rpc_code"])
+				s.Require().Equal(false, event["query_rejected"])
+				count++
+			}
+		}
+		s.Require().Equal(i+1, count, "one terminal provider record per pinned setup Query")
+	}
+
+	// Release only the Caesium task. The external publication must still
+	// require the distinct Temporal Update exercised later in this journey.
+	approve := fmt.Sprintf("/v1/jobs/%s/runs/%s/tasks/%s/approve", jobID, gate.RunID, gate.TaskID)
+	s.requireNSStatus(http.StatusNoContent, http.MethodPost, approve, operator, fmt.Sprintf(`{"gate_id":%q}`, gate.GateID))
+	return gate.RunID
+}
+
 func (s *IntegrationTestSuite) requireQueryRecoversAfterWorkerOutage(proof *connectorActionProof, viewer string, ref messageFixtureRef, body map[string]any) {
 	s.T().Helper()
 	type readEvent struct {
@@ -392,7 +453,24 @@ func (s *IntegrationTestSuite) TestConnectorsActions() {
 		s.Require().Equal(principal.Meta.ID, identity.StableID)
 	}
 	for _, alias := range []string{"connector-fixture-publish", "connector-fixture-notify"} {
-		manifest := fmt.Sprintf("apiVersion: v1\nkind: Job\nmetadata:\n  alias: %s\ntrigger:\n  type: cron\n  configuration:\n    cron: '0 0 1 1 *'\nsteps:\n  - name: work\n    image: alpine:3.23\n    command: [sh, -c, 'echo connector-http-approval']\n", alias)
+		gate := ""
+		if alias == "connector-fixture-publish" {
+			gate = fmt.Sprintf("    gate: {type: approval, approvers: ['key:%s'], timeout: 2m, on_timeout: fail}\n", operator.Meta.ID)
+		}
+		manifest := fmt.Sprintf(`apiVersion: v1
+kind: Job
+metadata:
+  alias: %s
+  cache: false
+trigger:
+  type: cron
+  configuration:
+    cron: '0 0 1 1 *'
+steps:
+  - name: work
+    image: alpine:3.23
+%s    command: [sh, -c, 'echo connector-http-approval']
+`, alias, gate)
 		dir := s.writeJobManifest(manifest)
 		defer os.RemoveAll(dir)
 		s.runCLI("job", "apply", "--path", dir, "--server", s.caesiumURL)
@@ -401,13 +479,14 @@ func (s *IntegrationTestSuite) TestConnectorsActions() {
 	s.messageFixtureControl(http.MethodPost, "/configure", map[string]any{"runner_key": runner.Plaintext}, nil)
 	full := s.fixtureStart("http-action-publication", "publication", publish.ID, notify.ID, true, false, false, false)
 	ref := messageFixtureRef(full)
+	queryBody := map[string]any{"binding_name": "publication", "binding_version": "1"}
+	firstRun := s.queryBeforePublication(proof, operator.Plaintext, publish.ID, ref, queryBody)
 	initial := s.fixtureAwait(c, full, "awaiting_approval")
 	s.Require().NotNil(initial.First)
-	s.Require().NotEmpty(initial.First.RunID)
+	s.Require().Equal(firstRun, initial.First.RunID)
 	path := connectorActionPath(ref)
 	var detail connectorReadExecution
 	s.connectorActionHTTP(proof, viewer.Plaintext, http.MethodGet, path, "", nil, &detail, http.StatusOK)
-	queryBody := map[string]any{"binding_name": "publication", "binding_version": "1"}
 	var queried struct {
 		Result fixtureState `json:"result"`
 	}
