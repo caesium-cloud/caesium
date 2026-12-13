@@ -381,3 +381,35 @@ func TestReplayFannedGroupInstanceMustBeReplaySafeToReexecute(t *testing.T) {
 	})
 	require.ErrorIs(t, err, ErrReplayUnsafe)
 }
+
+func TestReplayMatchedFanInUsesOnePlanPerInstance(t *testing.T) {
+	f := newReplayFixture(t)
+	parts := threePartitions()
+	seed := f.seedFanOutGroup(t, fanOutSeedConfig{partitions: parts, replaySafe: true, group: "plan"})
+	c := New(f.store, &recordingDispatcher{})
+	_, groups, err := c.loadBaseline(t.Context(), f.runID)
+	require.NoError(t, err)
+	params := map[string]string{"mode": "baseline"}
+	// Add a consumer to the planner input. Reverse instance traversal to catch
+	// positional matching and calculate expected hashes only from that key.
+	apply := &baselineGroup{taskName: "apply", taskID: uuid.New(), fanned: true, order: []int{2, 1, 0}}
+	for i, part := range parts {
+		task := *groups[1].tasks[i]
+		task.taskName = apply.taskName
+		task.descriptor.Baseline.TaskName = apply.taskName
+		task.descriptor.Cache.Enabled = false
+		task.descriptor.DAG.MatchFrom = "plan"
+		task.descriptor.DAG.Predecessors = []models.TaskExecutionEdgeRef{{TaskID: seed.producerTaskID, TaskName: "discover"}, {TaskID: seed.groupTaskID, TaskName: "plan"}}
+		outputs := map[string]map[string]string{"discover": {"COUNT": "3"}, "plan": {"ROWS": part.Key}}
+		hashes := []string{groups[0].tasks[0].computedHash, seed.instanceHashes[i]}
+		hash, err := computeDescriptorInstanceHash(task.descriptor, params, outputs, hashes, part)
+		require.NoError(t, err)
+		task.computedHash, task.effective = hash, hash
+		apply.tasks = append(apply.tasks, &task)
+	}
+	plans, err := c.planTasks(t.Context(), append(groups, apply), params, false, "")
+	require.NoError(t, err)
+	for _, plan := range plans {
+		require.True(t, plan.cacheHit, plan.base.taskName+" "+plan.base.partition.Key)
+	}
+}

@@ -415,6 +415,7 @@ type TaskExecutionBaseline struct {
 }
 
 type TaskExecutionDAG struct {
+	MatchFrom                  string                          `json:"matchFrom,omitempty"`
 	Predecessors               []TaskExecutionEdgeRef          `json:"predecessors,omitempty"`
 	Successors                 []TaskExecutionEdgeRef          `json:"successors,omitempty"`
 	TriggerRule                string                          `json:"triggerRule,omitempty"`

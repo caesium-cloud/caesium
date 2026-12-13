@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -161,9 +162,8 @@ type baselineTask struct {
 // ordinary task, N (ordered by partition index) for a fan-out group.
 //
 // The planner works in groups rather than rows because that is the unit the DAG
-// is wired in: a fanned predecessor presents ONE aggregate output and ONE
-// aggregate identity downstream, and contributes exactly one outstanding
-// predecessor — never N. Only within a group does planning descend to rows.
+// is wired in. A fanned predecessor contributes one outstanding dependency
+// even when a matched edge projects the data of a single instance.
 type baselineGroup struct {
 	taskID   uuid.UUID
 	taskName string
@@ -716,10 +716,8 @@ func sortBaselineReady(groups []*baselineGroup) {
 
 func (c *Constructor) planTasks(ctx context.Context, groups []*baselineGroup, params map[string]string, forceReexecute bool, namespace string) ([]plannedTask, error) {
 	// One entry per catalog task, listing every plan for it in partition-index
-	// order. A fanned predecessor is resolved from the whole slice, never from
-	// one sibling: the DAG wires the GROUP, so it presents one aggregate output
-	// and one aggregate identity downstream, and contributes exactly one
-	// outstanding predecessor.
+	// order. Matched edges select one sibling for data and identity, but
+	// still wait on the whole group like ordinary aggregate edges.
 	plannedByID := make(map[uuid.UUID][]int, len(groups))
 
 	plans := make([]plannedTask, 0, len(groups))
@@ -727,6 +725,7 @@ func (c *Constructor) planTasks(ctx context.Context, groups []*baselineGroup, pa
 		predOutputsByName := make(map[string]map[string]string)
 		desc := group.descriptor()
 		predHashes := make([]string, 0, len(desc.DAG.Predecessors))
+		var matches map[string]plannedTask
 		pendingPredecessors := 0
 		for _, pred := range desc.DAG.Predecessors {
 			plannedIdxs, ok := plannedByID[pred.TaskID]
@@ -753,6 +752,17 @@ func (c *Constructor) planTasks(ctx context.Context, groups []*baselineGroup, pa
 				continue
 			}
 			predName := firstNonEmpty(pred.TaskName, predPlans[0].base.taskName, pred.TaskID.String())
+			if predName == desc.DAG.MatchFrom {
+				matches = make(map[string]plannedTask, len(predPlans))
+				for _, plan := range predPlans {
+					key := plan.base.partition.Key
+					if _, exists := matches[key]; exists || key == "" {
+						return nil, fmt.Errorf("%w: invalid partition %q for %q", ErrUnsupportedDescriptor, key, predName)
+					}
+					matches[key] = plan
+				}
+				continue
+			}
 			output, err := plannedGroupOutput(predName, predPlans)
 			if err != nil {
 				return nil, err
@@ -775,7 +785,21 @@ func (c *Constructor) planTasks(ctx context.Context, groups []*baselineGroup, pa
 		for _, i := range group.order {
 			task := group.tasks[i]
 			pending := pendingPredecessors + pendingSiblings[task.partition.Key]
-			replayHash, hashErr := computeDescriptorInstanceHash(task.descriptor, params, predOutputsByName, predHashes, task.partition, namespace)
+			outputs, hashes := predOutputsByName, predHashes
+			if name := desc.DAG.MatchFrom; name != "" && pendingPredecessors == 0 {
+				match, ok := matches[task.partition.Key]
+				if !ok {
+					return nil, fmt.Errorf("%w: missing %q partition %q", ErrUnsupportedDescriptor, name, task.partition.Key)
+				}
+				if len(match.source.output) > 0 {
+					outputs = maps.Clone(outputs)
+					outputs[name] = match.source.output
+				}
+				if match.effectiveHash != "" {
+					hashes = append(slices.Clone(hashes), match.effectiveHash)
+				}
+			}
+			replayHash, hashErr := computeDescriptorInstanceHash(task.descriptor, params, outputs, hashes, task.partition, namespace)
 			if hashErr != nil {
 				return nil, fmt.Errorf("replay: interpolate env for step %q: %w", firstNonEmpty(task.taskName, group.taskName), hashErr)
 			}

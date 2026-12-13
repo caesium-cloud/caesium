@@ -229,3 +229,25 @@ func TestPredecessorExecutionInputsCommitFailureReturnsZero(t *testing.T) {
 	require.ErrorIs(t, err, commitErr)
 	require.Equal(t, PredecessorInputs{}, got)
 }
+
+func TestInstanceExecutionInputsMatchByKey(t *testing.T) {
+	f := newFanOutFixture(t, nil)
+	row := f.producerRow(t)
+	require.NoError(t, f.db.Model(row).Updates(map[string]any{"output": datatypes.JSON(`{"v":"one"}`), "status": string(TaskStatusSucceeded), "hash": "first", "partition_count": 2, "partition_value": "a"}).Error)
+	sibling := &models.TaskRun{ID: uuid.New(), JobRunID: f.runID, TaskID: f.producer.ID, AtomID: f.producer.AtomID, Status: string(TaskStatusCached), Hash: "second", EffectiveHash: "old", PartitionValue: "b", PartitionCount: 2, PartitionIndex: 1, Output: datatypes.JSON(`{"v":"two"}`)}
+	require.NoError(t, f.db.Create(sibling).Error)
+	fetch := func(key string) (PredecessorInputs, error) {
+		return f.store.InstanceExecutionInputs(t.Context(), f.runID, f.consumer.ID, "discover", key)
+	}
+	got, err := fetch("b")
+	require.NoError(t, err)
+	require.Equal(t, []string{"old"}, got.Hashes)
+	require.Equal(t, "old", got.DescriptorHashes[f.producer.ID])
+	require.Equal(t, map[string]string{"v": "two"}, got.OutputsByName["discover"])
+	require.Equal(t, got.OutputsByName["discover"], got.DescriptorOutputs[f.producer.ID])
+	_, err = fetch("missing")
+	require.Error(t, err)
+	require.NoError(t, f.db.Model(sibling).Update("status", string(TaskStatusFailed)).Error)
+	_, err = fetch("b")
+	require.Error(t, err)
+}

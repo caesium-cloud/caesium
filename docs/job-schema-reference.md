@@ -180,6 +180,7 @@ The queue is **scheduling metadata, not an execution input**, so it is excluded 
 |-------|------|----------|-------|
 | `from` | string | required | Predecessor step whose `##caesium::partitions` / `##caesium::partition` markers drive expansion. |
 | `env` | string | optional | Injected env-var name for the partition key. Defaults to `CAESIUM_PARTITION`. May not be `CAESIUM_PARTITION_JSON` or live in the `CAESIUM_PARAM_*` / `CAESIUM_OUTPUT_*` namespaces. |
+| `matchFrom` | string | optional | Read scalar outputs and cache identity from the matching partition key of one direct fan-out predecessor sharing the same `from`. The whole group must finish first. Other edges still aggregate. |
 | `maxPartitions` | integer | required | Cap on emitted partitions (`> 0`, `<=` `CAESIUM_FANOUT_MAX_PARTITIONS`, default 1024). Overflow fails the producer; the list is never truncated. |
 | `maxParallel` | integer | optional | In-flight cap for this group. Orthogonal to job-level `maxParallelTasks`. |
 | `onEmpty` | string | optional | `skip` (default) or `fail` when the producer emits no partitions. |

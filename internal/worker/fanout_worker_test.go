@@ -769,3 +769,22 @@ func TestWorkerPersistsHashOnTheInstanceRow(t *testing.T) {
 func (e *partitionEmittingEngine) Stats(*atom.EngineStatsRequest) (atom.ResourceStats, error) {
 	return atom.ResourceStats{}, atom.ErrStatsUnavailable
 }
+
+func TestWorkerMatchedPartitionUsesFrozenEdge(t *testing.T) {
+	f := seedFanOutTaskRun(t, "matched-worker", `{"from":"discover"}`, pkgtask.Partition{Key: "west"}, 1, false)
+	descriptor, err := json.Marshal(models.TaskExecutionDescriptor{SchemaVersion: models.TaskExecutionDescriptorSchemaVersion, DAG: models.TaskExecutionDAG{MatchFrom: "plan"}})
+	require.NoError(t, err)
+	f.taskRun.ExecutionDescriptor = descriptor
+	require.NoError(t, f.db.Model(f.taskRun).Update("execution_descriptor", f.taskRun.ExecutionDescriptor).Error)
+	pred := &models.Task{ID: uuid.New(), JobID: f.jobRun.JobID, AtomID: f.task.AtomID, Name: "plan"}
+	require.NoError(t, f.db.Create(pred).Error)
+	require.NoError(t, f.db.Create(&models.TaskEdge{ID: uuid.New(), JobID: pred.JobID, FromTaskID: pred.ID, ToTaskID: f.task.ID}).Error)
+	for i, k := range []string{"east", "west"} {
+		output, err := json.Marshal(map[string]string{"artifact": k})
+		require.NoError(t, err)
+		require.NoError(t, f.db.Create(&models.TaskRun{ID: uuid.New(), JobRunID: f.jobRun.ID, TaskID: pred.ID, AtomID: pred.AtomID, PartitionValue: k, PartitionCount: 2, PartitionIndex: i, Status: string(run.TaskStatusSucceeded), Output: output, Hash: k}).Error)
+	}
+	env := executeCapturingEnv(t, f)
+	require.Equal(t, "west", env["CAESIUM_OUTPUT_PLAN_ARTIFACT"])
+	require.NotContains(t, env, "CAESIUM_OUTPUT_PLAN_PARTITION_COUNT")
+}

@@ -209,6 +209,7 @@ func Markdown() string {
 	b.WriteString("|-------|------|----------|-------|\n")
 	b.WriteString("| `from` | string | required | Predecessor step whose `##caesium::partitions` / `##caesium::partition` markers drive expansion. |\n")
 	b.WriteString("| `env` | string | optional | Injected env-var name for the partition key. Defaults to `CAESIUM_PARTITION`. May not be `CAESIUM_PARTITION_JSON` or live in the `CAESIUM_PARAM_*` / `CAESIUM_OUTPUT_*` namespaces. |\n")
+	b.WriteString("| `matchFrom` | string | optional | Read scalar outputs and cache identity from the matching partition key of one direct fan-out predecessor sharing the same `from`. The whole group must finish first. Other edges still aggregate. |\n")
 	b.WriteString("| `maxPartitions` | integer | required | Cap on emitted partitions (`> 0`, `<=` `CAESIUM_FANOUT_MAX_PARTITIONS`, default 1024). Overflow fails the producer; the list is never truncated. |\n")
 	b.WriteString("| `maxParallel` | integer | optional | In-flight cap for this group. Orthogonal to job-level `maxParallelTasks`. |\n")
 	b.WriteString("| `onEmpty` | string | optional | `skip` (default) or `fail` when the producer emits no partitions. |\n")

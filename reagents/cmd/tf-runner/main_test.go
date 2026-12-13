@@ -1997,3 +1997,70 @@ func TestDiscoverStepPrefixesRecoversStepsFromTheSentinel(t *testing.T) {
 		t.Fatalf("longestOwner = %q, %v; the longer step must win", owner, ok)
 	}
 }
+
+func TestPartitionStateDir(t *testing.T) {
+	env := map[string]string{"TF_CLI_PATH": "terraform", "PARTITION_STATE_DIR": "/state", "SCAN_ROOT": t.TempDir(), "CAESIUM_PARTITION_JSON": `{"key":"../a,b","root":"stack"}`}
+	get := func(k string) string { return env[k] }
+	first, err := loadConfig(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("../a,b"))
+	unit := filepath.Join("/state", hex.EncodeToString(sum[:]))
+	if first.ArtifactDir != filepath.Join(unit, "artifacts") || first.DataDir != filepath.Join(unit, "artifacts", "tfdata") || len(first.BackendConfig) != 1 || first.BackendConfig[0] != "path="+filepath.Join(unit, "terraform.tfstate") {
+		t.Fatalf("unexpected layout: %+v", first)
+	}
+	env["CAESIUM_PARTITION_JSON"] = `{"key":"../a,b","root":"stack","fingerprint":"changed"}`
+	second, err := loadConfig(get)
+	if err != nil || first.ArtifactDir != second.ArtifactDir {
+		t.Fatalf("backend changed on edit: %+v %v", second, err)
+	}
+	env["CAESIUM_PARTITION_JSON"] = `{"key":"b","root":"stack"}`
+	other, err := loadConfig(get)
+	if err != nil || first.ArtifactDir == other.ArtifactDir || first.DataDir == other.DataDir || first.BackendConfig[0] == other.BackendConfig[0] {
+		t.Fatalf("shared paths: %+v %v", other, err)
+	}
+	for _, k := range []string{"STACK_ROOT", "TF_WORKSPACE", "BACKEND_CONFIG", "TF_DATA_DIR", "ARTIFACT_DIR", "PARTITION_STATE_DIR"} {
+		env[k] = "shared"
+		if _, err := loadConfig(get); err == nil {
+			t.Errorf("accepted conflicting %s", k)
+		}
+		delete(env, k)
+	}
+}
+
+func TestVerifyPartitionBackend(t *testing.T) {
+	cfg := config{DataDir: t.TempDir(), PartitionStatePath: "/state/unit/terraform.tfstate"}
+	if verifyPartitionBackend(cfg) == nil {
+		t.Fatal("missing backend accepted")
+	}
+	for _, tc := range []struct {
+		input string
+		valid bool
+	}{
+		{`{}`, false},
+		{`{"backend":{"type":"local","config":{"path":"shared.tfstate"}}}`, false},
+		{`{"backend":{"type":"remote","config":{"path":"/state/unit/terraform.tfstate"}}}`, false},
+		{`{"backend":{"type":"local","config":{"path":"/state/unit/terraform.tfstate"}}}`, true},
+	} {
+		if err := os.WriteFile(filepath.Join(cfg.DataDir, "terraform.tfstate"), []byte(tc.input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyPartitionBackend(cfg); (err == nil) != tc.valid {
+			t.Errorf("metadata %s: %v", tc.input, err)
+		}
+	}
+}
+
+func TestPartitionStateRejectsImplicitBackend(t *testing.T) {
+	cfg := newStack(t)
+	cfg.PartitionStatePath = filepath.Join(t.TempDir(), "terraform.tfstate")
+	cfg.BackendConfig = []string{"path=" + cfg.PartitionStatePath}
+	if err := os.WriteFile(filepath.Join(cfg.Root, "main.tf"), []byte("resource \"terraform_data\" \"example\" {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := emit(t, runPlan, cfg)
+	if err == nil || len(lines) != 0 {
+		t.Fatalf("expected refusal before proposal, got %v (%v)", lines, err)
+	}
+}

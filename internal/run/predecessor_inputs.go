@@ -1,8 +1,10 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/caesium-cloud/caesium/internal/models"
@@ -23,6 +25,28 @@ type PredecessorInputs struct {
 // An empty graph or absent output is valid; acquisition or decoding failures
 // return no partial inputs. Legacy status/trigger readers remain best-effort.
 func (s *Store) PredecessorExecutionInputs(ctx context.Context, runID, taskID uuid.UUID) (PredecessorInputs, error) {
+	return s.InstanceExecutionInputs(ctx, runID, taskID, "", "")
+}
+
+// PartitionMatchFrom reads the frozen edge semantics, including on retry and
+// replay. Descriptors predating matched fan-in retain aggregate semantics.
+func PartitionMatchFrom(raw []byte) string {
+	// Run detail and event conversion also walk these rows. Avoid decoding
+	// the runtime recipe or allocating for ordinary tasks.
+	if !bytes.Contains(raw, []byte(`"matchFrom"`)) {
+		return ""
+	}
+	var d struct{ DAG struct{ MatchFrom string } }
+	if json.Unmarshal(raw, &d) != nil {
+		return ""
+	}
+	return d.DAG.MatchFrom
+}
+
+// InstanceExecutionInputs projects one direct predecessor onto this instance.
+// The group barrier still determines readiness. Restrict the read itself so a
+// wide group never has to fit in the fan-in output budget for a matched edge.
+func (s *Store) InstanceExecutionInputs(ctx context.Context, runID, taskID uuid.UUID, matchFrom, partition string) (PredecessorInputs, error) {
 	var result PredecessorInputs
 	options := []*sql.TxOptions{{ReadOnly: true}}
 	if s.db.Name() == "postgres" {
@@ -39,6 +63,18 @@ func (s *Store) PredecessorExecutionInputs(ctx context.Context, runID, taskID uu
 			if err != nil {
 				return err
 			}
+			var matched uuid.UUID
+			if matchFrom != "" {
+				for _, ref := range refs {
+					if ref.Name == matchFrom {
+						matched = ref.TaskID
+					}
+				}
+				if matched == uuid.Nil || partition == "" {
+					return fmt.Errorf("cannot match predecessor %q for partition %q", matchFrom, partition)
+				}
+				tx = tx.Where("(task_id <> ? OR partition_value = ?)", matched, partition)
+			}
 			if len(refs) == 0 {
 				return nil
 			}
@@ -47,6 +83,26 @@ func (s *Store) PredecessorExecutionInputs(ctx context.Context, runID, taskID uu
 				"partition_value", "partition_index", "partition_count")
 			if err != nil {
 				return fmt.Errorf("load predecessor execution rows: %w", err)
+			}
+			// Present exactly one successful row as a scalar predecessor
+			// to every projection, including the independent cache hash list.
+			if matched != uuid.Nil {
+				found := false
+				for i := range rows {
+					row := &rows[i]
+					if row.TaskID != matched {
+						continue
+					}
+					if found || !isFanOutInstance(row) || !IsTerminalSuccess(TaskStatus(row.Status)) {
+						return fmt.Errorf("expected one successful %q partition %q", matchFrom, partition)
+					}
+					found = true
+					row.PartitionCount = 0
+					row.PartitionValue = ""
+				}
+				if !found {
+					return fmt.Errorf("missing %q partition %q", matchFrom, partition)
+				}
 			}
 			byTask := groupTaskRunsByTaskID(rows)
 			result.OutputsByName = make(map[string]map[string]string, len(refs))

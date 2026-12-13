@@ -25,6 +25,8 @@
 //	                     Optional when CACHE_KEY is set.
 //	TF_DATA_DIR          Terraform's working directory (default <ARTIFACT_DIR>/tfdata)
 //	ARTIFACT_DIR         where the plan artifact is written (default <root>/.caesium)
+//	PARTITION_STATE_DIR  opt-in persistent local backend base for fan-out.
+//	                     Derive state, artifacts and TF_DATA_DIR by key.
 //	BACKEND_CONFIG       comma-separated `-backend-config` key=value settings
 //	TF_CLI_PATH          terraform binary (default: `terraform` on PATH)
 //
@@ -122,16 +124,17 @@ func subcommandNames() []string {
 // ---------------------------------------------------------------------------
 
 type config struct {
-	Root              string
-	Workspace         string
-	DataDir           string
-	ArtifactDir       string
-	ExecPath          string
-	CLIConfigFile     string
-	BackendConfig     []string
-	ImportOutputsFrom []string
-	ApplyStep         string
-	PlanStep          string
+	Root               string
+	Workspace          string
+	DataDir            string
+	ArtifactDir        string
+	ExecPath           string
+	CLIConfigFile      string
+	BackendConfig      []string
+	PartitionStatePath string
+	ImportOutputsFrom  []string
+	ApplyStep          string
+	PlanStep           string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -159,6 +162,21 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if cfg.Workspace == "" {
 		cfg.Workspace = "default"
+	}
+	if base := strings.TrimSpace(getenv("PARTITION_STATE_DIR")); base != "" {
+		if !filepath.IsAbs(base) || cfg.Workspace != "default" || len(cfg.BackendConfig) > 0 || cfg.DataDir != "" || cfg.ArtifactDir != "" || strings.TrimSpace(getenv("STACK_ROOT")) != "" {
+			return config{}, errors.New("PARTITION_STATE_DIR requires an absolute path, a partition root and the default workspace; omit STACK_ROOT, BACKEND_CONFIG, TF_DATA_DIR and ARTIFACT_DIR")
+		}
+		key, _, err := partitionRoot(getenv("CAESIUM_PARTITION_JSON"))
+		if err != nil {
+			return config{}, err
+		}
+		// Use only the stable key. Fingerprints, ordering and path-like key
+		// bytes must never redirect an apply or create a fresh backend.
+		unit := filepath.Join(base, fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
+		cfg.ArtifactDir = filepath.Join(unit, "artifacts")
+		cfg.PartitionStatePath = filepath.Join(unit, "terraform.tfstate")
+		cfg.BackendConfig = []string{"path=" + cfg.PartitionStatePath}
 	}
 	if cfg.ArtifactDir == "" {
 		cfg.ArtifactDir = filepath.Join(cfg.Root, ".caesium")
@@ -372,6 +390,36 @@ func prepare(cfg config, log io.Writer) (*tf.Runner, error) {
 	return tf.NewRunner(cfg.Root, cfg.ExecPath, log)
 }
 
+// Terraform accepts -backend-config with only a warning when a module
+// omits its backend block. Verify the initialized backend before any plan,
+// output or apply so the implicit workspace cannot silently receive state.
+func initBackend(ctx context.Context, runner *tf.Runner, cfg config) error {
+	if err := runner.Init(ctx, cfg.BackendConfig); err != nil {
+		return err
+	}
+	if cfg.PartitionStatePath == "" {
+		return nil
+	}
+	return verifyPartitionBackend(cfg)
+}
+
+func verifyPartitionBackend(cfg config) error {
+	metadata, err := os.ReadFile(filepath.Join(cfg.DataDir, "terraform.tfstate"))
+	if err != nil {
+		return fmt.Errorf("PARTITION_STATE_DIR requires an explicit local backend: %w", err)
+	}
+	var initialized struct {
+		Backend struct {
+			Type   string
+			Config struct{ Path string }
+		}
+	}
+	if json.Unmarshal(metadata, &initialized) != nil || initialized.Backend.Type != "local" || initialized.Backend.Config.Path != cfg.PartitionStatePath {
+		return errors.New("terraform did not initialize the expected partition-local backend")
+	}
+	return nil
+}
+
 // pinCLIConfig validates and exports TF_CLI_CONFIG_FILE when CACHE_KEY selected
 // a slot. terraform-exec copies os.Environ() at each invocation (see
 // tf.NewRunner), so the process environment is how every phase actually selects
@@ -470,7 +518,7 @@ func runPlan(ctx context.Context, cfg config, e *protocol.Emitter, log io.Writer
 		_, _ = fmt.Fprintf(log, "tf-plan: imported %d upstream outputs as TF_VAR_* from %v\n", len(imported), cfg.ImportOutputsFrom)
 	}
 
-	if err := runner.Init(ctx, cfg.BackendConfig); err != nil {
+	if err := initBackend(ctx, runner, cfg); err != nil {
 		return err
 	}
 	if err := runner.SelectWorkspace(ctx, cfg.Workspace); err != nil {
@@ -790,13 +838,16 @@ func runApply(ctx context.Context, cfg config, e *protocol.Emitter, log io.Write
 		return err
 	}
 
+	if cfg.PartitionStatePath != "" && proposal.Summary.HasChanges() && proposal.ArtifactPath != filepath.Join(cfg.ArtifactDir, planFileName) {
+		return errors.New("proposal artifact is outside the selected partition")
+	}
 	runner, err := prepare(cfg, log)
 	if err != nil {
 		return err
 	}
 	// init runs in both branches. `terraform output` needs an initialized
 	// working directory, and the empty-plan branch must still publish outputs.
-	if err := runner.Init(ctx, cfg.BackendConfig); err != nil {
+	if err := initBackend(ctx, runner, cfg); err != nil {
 		return err
 	}
 	if err := runner.SelectWorkspace(ctx, cfg.Workspace); err != nil {
@@ -1423,7 +1474,7 @@ func runDrift(ctx context.Context, cfg config, e *protocol.Emitter, log io.Write
 	if _, err := exportImportedOutputs(cfg.ImportOutputsFrom, os.Environ(), log); err != nil {
 		return err
 	}
-	if err := runner.Init(ctx, cfg.BackendConfig); err != nil {
+	if err := initBackend(ctx, runner, cfg); err != nil {
 		return err
 	}
 	if err := runner.SelectWorkspace(ctx, cfg.Workspace); err != nil {
