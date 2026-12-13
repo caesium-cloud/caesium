@@ -162,23 +162,24 @@ func TestMaskedDigestsAreKeyedPerRender(t *testing.T) {
 }
 
 func TestMaskedDocumentMasksByKey(t *testing.T) {
+	// Hidden values must not occur in the random eight-digit hex fingerprint.
 	for name, tc := range map[string]struct {
 		document string
 		kept     string
 		hidden   string
 	}{
-		"password":       {document: "PASSWORD: abc", hidden: "abc"},
-		"lower passwd":   {document: "db_passwd: abc", hidden: "abc"},
-		"aws secret":     {document: "AWS_SECRET_ACCESS_KEY: abc", hidden: "abc"},
-		"webhook secret": {document: "secret: abc", hidden: "abc"},
-		"authorization":  {document: "Authorization: Bearer abc", hidden: "Bearer abc"},
-		"api key":        {document: "api-key: abc", hidden: "abc"},
-		"number":         {document: "PASSWORD: 123456", hidden: "123456"},
+		"password":       {document: "PASSWORD: fixture-value", hidden: "fixture-value"},
+		"lower passwd":   {document: "db_passwd: fixture-value", hidden: "fixture-value"},
+		"aws secret":     {document: "AWS_SECRET_ACCESS_KEY: fixture-value", hidden: "fixture-value"},
+		"webhook secret": {document: "secret: fixture-value", hidden: "fixture-value"},
+		"authorization":  {document: "Authorization: Bearer fixture-value", hidden: "Bearer fixture-value"},
+		"api key":        {document: "api-key: fixture-value", hidden: "fixture-value"},
+		"number":         {document: "PASSWORD: 123456789", hidden: "123456789"},
 		"multi-line":     {document: "PRIVATE_KEY: |\n  line-one\n  line-two\n", hidden: "line-"},
 		"folded":         {document: "TOKEN: >-\n  line-one\n  line-two\n", hidden: "line-"},
-		"nested":         {document: "credentials:\n  user: abc\n", hidden: "abc"},
-		"list":           {document: "tokens: [abc, def]", hidden: "abc"},
-		"in a step list": {document: "steps:\n  - env:\n      PASSWORD: abc\n", hidden: "abc"},
+		"nested":         {document: "credentials:\n  user: fixture-value\n", hidden: "fixture-value"},
+		"list":           {document: "tokens: [fixture-value, def]", hidden: "fixture-value"},
+		"in a step list": {document: "steps:\n  - env:\n      PASSWORD: fixture-value\n", hidden: "fixture-value"},
 		"reference":      {document: "TOKEN: secret://env/TOKEN", kept: "secret://env/TOKEN"},
 		"quoted ref":     {document: `TOKEN: "secret://env/TOKEN"`, kept: "secret://env/TOKEN"},
 		"boolean":        {document: "automountServiceAccountToken: true", kept: "automountServiceAccountToken: true"},
