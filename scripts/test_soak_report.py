@@ -4,7 +4,9 @@ No docker, kind or cluster: records, samples and inventories are fixtures.
 A missing record or sample is blocked, never a pass.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -254,6 +256,31 @@ class SoakReportTest(unittest.TestCase):
         self.fx.passing()
         self.fx.sample("baseline", **{"caesium-0": {"cmd": "/bin/sh -ec"}})
         self.assertEqual(self.fx.finalize()[1]["scenarios"]["post_drain_resources"]["status"], "blocked")
+
+    def test_container_ack_includes_task_pods_for_drain(self):
+        # The runner parses stdout from containers-parse, not the saved report.
+        def ack():
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.fx.reparse()
+            return json.loads(out.getvalue())
+
+        self.fx.inventory("post-drain")
+        empty = ack()
+        self.assertEqual(empty["task_pods"], [])
+        self.assertEqual(empty["counts"]["task_pods"], 0)
+        self.assertEqual(empty["error"], "")
+
+        owned = {"metadata": {"name": "leftover"}, "status": {"phase": "Succeeded"},
+                 "spec": {"containers": [{"env": [{"name": "CAESIUM_SOAK_OWNER", "value": "tok"}]}]}}
+        self.fx.inventory("post-drain", pods=[{"metadata": {"name": f"other-{i}"}} for i in range(50)] + [owned])
+        reply = ack()
+        self.assertEqual(reply["counts"]["task_pods"], 51)
+        self.assertEqual(len(reply["task_pods"]), 50)
+        self.assertEqual([p["pod"] for p in reply["task_pods"] if p["owned"]], ["leftover"])
+        self.assertNotIn("CAESIUM_SOAK_OWNER", json.dumps(reply))
+
+        (self.fx.art / "containers" / "post-drain--pods.json").write_text("")
+        self.assertIn("task pod list unobservable", ack()["error"])
 
     def test_container_leaks_fail(self):
         self.fx.passing()
