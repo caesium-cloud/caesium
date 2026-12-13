@@ -1154,6 +1154,33 @@ def _kib(value) -> int | None:
     return None if value is None else int(value) * 1024
 
 
+def _before_truncation_proof(logs: Path, series: list[dict]) -> dict | None:
+    """Compare a contiguous prefix of paired observations for one survivor.
+
+    The controller validates leader identity and the stopped voter's open
+    tail. Use its per-survivor decision, since one log can roll over first.
+    A missing decision or an in-write RSS reading cannot extend this window.
+    """
+    values = []
+    for batch, row in enumerate(series):
+        if row["batch"] != batch or row["sample"]["reason"] != "post-batch" or not row["files"]["closed_segments"]:
+            break
+        try:
+            progress = json.loads((logs / f"snapshot-batch-{batch:02d}.json").read_text())
+        except (OSError, ValueError):
+            break
+        if not isinstance(progress, dict) or progress.get("batch") != batch or progress.get("measurement_error"):
+            break
+        role = "leader" if row["role"] == "leader" else "other"
+        if progress.get(f"{role}_truncation_proved") is not False:
+            break
+        values.append(row["sample"]["rss_minus_retained_log_bytes"])
+    if len(values) < 2:
+        return None
+    return {"last_batch": len(values) - 1, "delta_bytes": values[-1] - values[0],
+            "peak_growth_bytes": max(values) - values[0]}
+
+
 def attribute(art: Path, lifecycle_id: str, http_target: str) -> dict:
     logs = art / "cluster-logs"
     samples = load_samples(logs / "snapshot-memory-samples.jsonl", lifecycle_id)
@@ -1216,6 +1243,7 @@ def attribute(art: Path, lifecycle_id: str, http_target: str) -> dict:
                 region_delta[name] = (after - before) * 1024
         summary[member] = {
             "measured_batches": len(series),
+            "before_truncation_proof": _before_truncation_proof(logs, series),
             "first_batch": series[0]["batch"], "last_batch": series[-1]["batch"],
             "roles": sorted({row["role"] for row in series}),
             "http_target": member == http_target,
@@ -1254,7 +1282,7 @@ def attribute(art: Path, lifecycle_id: str, http_target: str) -> dict:
         }
     return {"kind": "caesium-snapshot-memory-residual", "lifecycle_id": lifecycle_id,
             "http_target": http_target, "memory_limit": MEMORY_LIMIT,
-            "method": "per member and batch, the last in-write cadence sample's RSS minus that member's "
+            "method": "per member and batch, post-batch RSS (in-write cadence fallback) minus that member's "
                       "retained closed Raft segment bytes from the listing taken after the batch",
             "batches": batches, "rows": rows, "summary": summary, "post_rejoin": post_rejoin}
 
@@ -1279,6 +1307,12 @@ def cmd_attribute(argv: list[str]) -> int:
             f"RSS - retained log {mib(item['rss_minus_retained_log_first_bytes'])} -> "
             f"{mib(item['rss_minus_retained_log_last_bytes'])} MiB over batches "
             f"{item['first_batch']}..{item['last_batch']}\n")
+        early = item["before_truncation_proof"]
+        if early:
+            sys.stdout.write(
+                f"{member} before truncation proof, paired batches 0..{early['last_batch']}: "
+                f"residual change {mib(early['delta_bytes'])} MiB, "
+                f"peak growth {mib(early['peak_growth_bytes'])} MiB\n")
     for member, item in document["post_rejoin"].items():
         sys.stdout.write(f"{member} after rejoin: RSS - retained log {mib(item['rss_minus_retained_log_bytes'])} MiB "
                          f"({mib(item['change_from_last_batch_bytes'])} MiB from the last batch)\n")

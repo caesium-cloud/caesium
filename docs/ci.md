@@ -2644,16 +2644,28 @@ succeeds without its raw completion, and a recorded failure outranks any later
 success. The W8 block (`lifecycle-w8b-r1-fbbe76d2`) was not a race: the
 retained logs show a 65 s write stall on the v0.1.0 leader (137 `database is
 locked`, 17 `cannot start a transaction within a transaction`) that cleared
-only when that leader was replaced (#600). For #583, the sampler now records
-`smaps_rollup`/`maps` region sizes, post-batch and post-rejoin samples and a
-leader-pin knob: the residual follows Raft leadership, not the HTTP target; it
-is native memory in anonymous mappings of 64 MiB or more held while one voter
-is stopped, starting at the first log truncation past that voter's index,
-levelling off about 450 MiB above the retained log and released (−348 to −354
-MiB) when the voter rejoins. It is recorded as a limit in
-`docs/distributed-execution.md`; #583 stays open for the residual in
-its original run, which began before any truncation and did not recur in five
-soaks. Three consecutive qualifications on `dd407e2f` passed
+only when that leader was replaced (#600).
+
+The W9 runs for #583 tracked extra leader memory after truncation in
+anonymous mappings of at least 64 MiB. The sampler records `smaps_rollup`,
+region sizes and post-rejoin RSS. Set `CAESIUM_LIFECYCLE_SNAPSHOT_LEADER`
+to `caesium-0` or `caesium-1` to compare leaders with the HTTP target fixed
+on `caesium-0`. Growth before truncation also reproduced with 8,192 trailing
+entries. [The transport fix](https://github.com/caesium-cloud/caesium/pull/774)
+applies backpressure to stalled peers. See
+[Raft log retention](distributed-execution.md#raft-log-retention) for sizing.
+
+In F2, inspect `cluster-logs/snapshot-memory-residual.{json,txt}` for each
+survivor's RSS minus retained closed Raft segment bytes. The JSON summary's
+`before_truncation_proof` reports change and peak growth from batch zero
+through the last consecutive paired sample before **that survivor** proves
+truncation past the stopped voter's index bound. A missing decision or
+post-batch sample ends the interval early. Fewer than two paired batches
+yield no estimate. Compare the reported last batch with `snapshot-batch-*.json`
+before comparing runs. The residual includes other allocations and open
+segments. Use it for diagnosis only. The qualification gate is unchanged.
+
+Three consecutive qualifications on `dd407e2f` passed
 (`lifecycle-w9d-f1-c0a1` 1,405 s, `f2r-c1d4` 1,404 s, `f3r-e3f5` 1,400 s),
 plus `lifecycle-rv596-044d` (1,411 s) on the review-fixed tree.
 

@@ -740,6 +740,32 @@ Swap:                  0 kB
                             "net": {"dqlite_inbound": 11}, "fd_count": 40, "threads": 17},
         }
 
+    def test_early_residual_stops_at_each_survivors_own_proof_or_first_gap(self):
+        logs = self.root
+        series = []
+        for batch, value in enumerate([100, 150, 130, 300]):
+            (logs / f"snapshot-batch-{batch:02d}.json").write_text(json.dumps({
+                "batch": batch, "leader_truncation_proved": batch >= 2,
+                "other_truncation_proved": batch >= 3,
+            }))
+            series.append({"batch": batch, "role": "leader", "files": {"closed_segments": 2}, "sample": {
+                "reason": "post-batch", "rss_minus_retained_log_bytes": value}})
+        measure = self.module._before_truncation_proof
+        self.assertEqual(measure(logs, series), {"last_batch": 1, "delta_bytes": 50, "peak_growth_bytes": 50})
+        follower = [dict(row, role="follower") for row in series]
+        self.assertEqual(measure(logs, follower), {"last_batch": 2, "delta_bytes": 30, "peak_growth_bytes": 50})
+        self.assertIsNone(measure(logs, follower[1:]))
+        self.assertIsNone(measure(logs, [follower[0], follower[2]]))
+        series[1]["sample"]["reason"] = "cadence"
+        self.assertIsNone(measure(logs, series))
+        series[1]["sample"]["reason"] = "post-batch"
+        series[1]["files"]["closed_segments"] = 0
+        self.assertIsNone(measure(logs, series))
+        series[1]["files"]["closed_segments"] = 2
+        for invalid in ("{", "null", '{"batch":1}', '{"batch":2,"leader_truncation_proved":false}'):
+            (logs / "snapshot-batch-01.json").write_text(invalid)
+            self.assertIsNone(measure(logs, series))
+
     def test_attribute_pairs_post_batch_samples_with_the_batch_listings(self):
         art = self.root / "art"
         logs = art / "cluster-logs"
@@ -759,6 +785,9 @@ Swap:                  0 kB
         ]
         (logs / "snapshot-memory-samples.jsonl").write_text("".join(json.dumps(s) + "\n" for s in samples))
         for batch, leader_first, other_first in ((0, 150, 140), (1, 150, 145)):
+            (logs / f"snapshot-batch-{batch:02d}.json").write_text(json.dumps({
+                "batch": batch, "leader_truncation_proved": False, "other_truncation_proved": False,
+            }))
             (logs / f"leader-after-batch-{batch:02d}.json").write_text(json.dumps({"name": "caesium-0"}))
             (logs / f"leader-after-batch-{batch:02d}-snapshot-files.txt").write_text(
                 self.LISTING.format(first=leader_first * mib, second=50 * mib))
@@ -790,6 +819,9 @@ Swap:                  0 kB
         summary = document["summary"]
         self.assertEqual(summary["caesium-0"]["rss_minus_retained_log_delta_bytes"], 80 * mib)
         self.assertEqual(summary["caesium-0"]["roles"], ["leader"])
+        self.assertEqual(summary["caesium-0"]["before_truncation_proof"]["delta_bytes"], 80 * mib)
+        self.assertIn("caesium-0 before truncation proof, paired batches 0..1: residual change 80 MiB", result.stdout)
+        self.assertIsNone(summary["caesium-1"]["before_truncation_proof"])
         self.assertEqual(summary["caesium-0"]["smaps_region_rss_delta_bytes"]["go_arena"], 400 * 1024)
         self.assertEqual(summary["caesium-1"]["rss_minus_retained_log_delta_bytes"], 0)
         self.assertEqual(summary["caesium-1"]["increments_bytes"], [0])
