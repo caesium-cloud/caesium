@@ -43,6 +43,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -288,8 +289,12 @@ func TestExploratory(t *testing.T) {
 	if warm.RunID == "" {
 		t.Fatalf("warm-up start was not admitted: %+v", warm)
 	}
-	if _, err := sr.waitTerminal(ctx, trickle.ID, warm.RunID, w.RunBound.Duration); err != nil {
+	final, err := sr.waitTerminal(ctx, trickle.ID, warm.RunID, w.RunBound.Duration)
+	if err != nil {
 		t.Fatalf("warm-up run: %v", err)
+	}
+	if final.ID != warm.RunID || final.JobID != trickle.ID || final.Status != "succeeded" {
+		t.Fatalf("warm-up witness mismatch: job=%s run=%s status=%s", final.JobID, final.ID, final.Status)
 	}
 	sr.hostSample(t, "baseline")
 	sr.hostContainers(t, "baseline")
@@ -320,7 +325,7 @@ func TestExploratory(t *testing.T) {
 			continue
 		}
 		ep := ep
-		t.Run(ep.Key(), func(t *testing.T) { sr.runEpisode(t, ep) })
+		t.Run(ep.Key(), func(t *testing.T) { sr.runEpisode(t, ep, warm.RunID) })
 	}
 
 	t.Run("drain", func(t *testing.T) { sr.drain(t) })
@@ -349,7 +354,7 @@ func blockedEpisode(sr *soakRunner, ep SoakEpisode, reason string) episodeRecord
 // Episode dispatch and record hand-off.
 // ---------------------------------------------------------------------------
 
-func (sr *soakRunner) runEpisode(t *testing.T, ep SoakEpisode) {
+func (sr *soakRunner) runEpisode(t *testing.T, ep SoakEpisode, witnessID string) {
 	rec := &episodeRecord{
 		Key: ep.Key(), Family: ep.Family, Index: ep.Index, Mandatory: ep.Mandatory,
 		SoakID: sr.soakID, Seed: sr.seed, StartedAt: time.Now().UTC(),
@@ -367,6 +372,48 @@ func (sr *soakRunner) runEpisode(t *testing.T, ep SoakEpisode) {
 			}
 		}
 		sr.sendEpisode(t, *rec)
+	}()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan map[string]*witnessReads, 1)
+	go func() {
+		reads := make(map[string]*witnessReads)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			sr.sampleWitness(ctx, witnessID, reads)
+			select {
+			case <-ctx.Done():
+				done <- reads
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() {
+		stop()
+		reads := <-done
+		rec.Observations["warmup_run_id"] = witnessID
+		rec.Observations["warmup_reads"] = reads
+		var missing []string
+		for _, m := range sr.members() {
+			r := reads[m.Name]
+			switch {
+			case r == nil:
+				missing = append(missing, m.Name)
+			case r.FirstRegression != "":
+				rec.Status = soakStatusFail
+				msg := fmt.Sprintf("warm-up run %s via %s: %s", witnessID, m.Name, r.FirstRegression)
+				rec.Detail = strings.TrimSpace(rec.Detail + " " + msg)
+				t.Error(msg)
+			case r.Succeeded == 0:
+				missing = append(missing, m.Name)
+			}
+		}
+		if len(missing) > 0 && rec.Status == "" && !t.Failed() {
+			rec.Status = soakStatusBlocked
+			rec.Detail = fmt.Sprintf("no successful warm-up read during episode through %v", missing)
+			t.Error(rec.Detail)
+		}
 	}()
 	t.Logf("episode %s params=%v kinds=%v draws=%v", ep.Key(), ep.Params, ep.Kinds, ep.Draws[:4])
 	switch ep.Family {
@@ -889,6 +936,9 @@ func (sr *soakRunner) waitTerminal(ctx context.Context, jobID, runID string, bou
 		rctx, rcancel := context.WithTimeout(pollCtx, 10*time.Second)
 		got, err := sr.fe.httpAPI.GetRun(rctx, m.HTTPBase(), jobID, runID)
 		rcancel()
+		if errors.Is(err, cluster.ErrRunNotFound) {
+			return false, fmt.Errorf("acknowledged run %s for job %s missing via %s (%s, last known pod %s container %s) at %s: %w", runID, jobID, m.Name, m.IP, m.UID, m.ContainerID, time.Now().UTC().Format(time.RFC3339Nano), err)
+		}
 		if err != nil {
 			last = err
 			return false, nil
@@ -901,6 +951,9 @@ func (sr *soakRunner) waitTerminal(ctx context.Context, jobID, runID string, bou
 		final = got
 		return false, nil
 	})
+	if errors.Is(err, cluster.ErrRunNotFound) {
+		return final, err
+	}
 	if err != nil {
 		return final, fmt.Errorf("run %s not terminal within %s (last status %q, last error %v)", runID, bound, final.Status, last)
 	}
@@ -1987,6 +2040,49 @@ func (sr *soakRunner) killMember(t *testing.T, ep *SoakEpisode, rec *episodeReco
 		sr.blockf(t, rec, "kill evidence did not show %s stopped:\n%s", live.ContainerID, truncate([]byte(ack.Evidence), 800))
 	}
 	return live, time.Now().UTC()
+}
+
+// Sample history independently of progress polling. A later successful GET
+// must never erase a complete 404 or a regression to an earlier state.
+type witnessReads struct {
+	Succeeded       int    `json:"succeeded"`
+	Unavailable     int    `json:"unavailable"`
+	Regressions     int    `json:"regressions"`
+	FirstRegression string `json:"first_regression,omitempty"`
+}
+
+func (sr *soakRunner) sampleWitness(ctx context.Context, id string, reads map[string]*witnessReads) {
+	for _, m := range sr.liveMembers() {
+		started := time.Now().UTC()
+		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+		run, err := sr.fe.httpAPI.GetRun(probe, m.HTTPBase(), sr.trickleID, id)
+		cancel()
+		r := reads[m.Name]
+		if r == nil {
+			r = &witnessReads{}
+			reads[m.Name] = r
+		}
+		var problem string
+		switch {
+		case errors.Is(err, cluster.ErrRunNotFound):
+			problem = "HTTP 404"
+		case err != nil:
+			if ctx.Err() != nil {
+				return
+			}
+			r.Unavailable++
+			continue
+		case run.ID != id || run.JobID != sr.trickleID || run.Status != "succeeded":
+			problem = fmt.Sprintf("returned job=%q run=%q status=%q", run.JobID, run.ID, run.Status)
+		default:
+			r.Succeeded++
+			continue
+		}
+		r.Regressions++
+		if r.FirstRegression == "" {
+			r.FirstRegression = fmt.Sprintf("%s at %s via %s (last known pod %s container %s)", problem, started.Format(time.RFC3339Nano), m.IP, m.UID, m.ContainerID)
+		}
+	}
 }
 
 // recordFailoverRunReads preserves one direct observation per available member.

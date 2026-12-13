@@ -222,6 +222,9 @@ func (h *HTTP) ListJobTasks(ctx context.Context, base, jobID string) ([]CatalogT
 	return tasks, nil
 }
 
+// ErrRunNotFound identifies a complete HTTP 404, separate from transport errors.
+var ErrRunNotFound = errors.New("get run status 404")
+
 func (h *HTTP) GetRun(ctx context.Context, base, jobID, runID string) (Run, error) {
 	jid, err := uuid.Parse(jobID)
 	if err != nil {
@@ -236,6 +239,9 @@ func (h *HTTP) GetRun(ctx context.Context, base, jobID, runID string) (Run, erro
 		return Run{}, err
 	}
 	if status != http.StatusOK {
+		if status == http.StatusNotFound {
+			return Run{}, fmt.Errorf("%w: %s", ErrRunNotFound, truncate(raw, 1024))
+		}
 		return Run{}, fmt.Errorf("get run status %d: %s", status, truncate(raw, 1024))
 	}
 	var run Run

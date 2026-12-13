@@ -2667,7 +2667,17 @@ the schedule, and is folded by `scripts/soak-report.py`. The plan is a pure
 function of `CAESIUM_SOAK_SEED` and the workload file
 (`test/robustness/workloads/{short,nightly}.json`; `CAESIUM_SOAK_PROFILE`,
 `CAESIUM_SOAK_DURATION`): slow consumers, queue overload, retention, repeated
-failover and node replacement, each with a short and a nightly form. Post-drain
+failover and node replacement, each with a short and a nightly form.
+During each episode the runner samples the successful warm-up run directly
+through each member outside the deliberate outage. The episode records
+`warmup_reads` by member. A complete 404, wrong identity or changed state
+fails the episode even if the next read succeeds. Unavailable reads are
+counted separately. Each member must return the warm-up run successfully
+at least once per episode or the episode is blocked. Terminal polling also stops on the first complete 404
+for an acknowledged run. Pod and container IDs are the last known topology at
+request time, so correlate them with retained logs during restarts.
+
+Post-drain
 checks bound native RSS (≤ 1.5× baseline + 64 MiB and stable), FDs
 (≤ baseline + max(16, 25 %)) and owned task containers/pods, require an
 unchanged pod identity and restart count across the post-drain series, and a

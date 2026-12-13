@@ -21,6 +21,7 @@ TESTS = {'./test/connectors/fixture': ['TestFixtureConfigMatchesPublicationState
                        'TestNoKeyHealReadErrorPreservesPossibleIdentityAndStatus',
                        'TestHealThroughInterposerIncompleteResponseNeverBlindRetries',
                        'TestSoakQueueDepthRejectsIncompleteEvidence',
+                       'TestSoakWitnessKeepsRegressionAcrossRecovery',
                        'TestSoakWaitTerminalRetriesIncompleteEvidence',
                        'TestSoakWaitTerminalUnreadableReasonSurvivesCancellation',
                        'TestDurableSnapshotCannotCertifyUnavailableSQL',
