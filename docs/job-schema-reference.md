@@ -63,6 +63,7 @@ Supported trigger types: `cron`, `http`, `event`, `freshness`. Each type accepts
 | `secret` | string | optional | Shared secret used to validate incoming webhook requests. |
 | `signatureScheme` | string | optional | One of `hmac-sha256`, `hmac-sha1`, `bearer`, `basic`. Defaults to `hmac-sha256` when `secret` is set. |
 | `signatureHeader` | string | optional | Header containing the signature or token. Default varies by scheme. |
+| `bitbucketPush` | object | optional | Require a signed Bitbucket push for one `edition` (`cloud` or `data-center`), `repository` and `branch`. Requires `secret`. Sets `SHA`, `BRANCH` and `REPOSITORY`. |
 | `paramMapping` | map[string]string | optional | Extracts JSON request-body fields into run params using simple JSONPath expressions such as `$.ref`. |
 
 ### Event Trigger

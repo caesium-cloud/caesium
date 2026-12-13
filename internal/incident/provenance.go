@@ -184,7 +184,7 @@ func repoIdentity(raw string) string {
 	if err != nil {
 		return ""
 	}
-	return repo.Host + "/" + repo.String()
+	return repo.Host + repo.ClonePrefix + "/" + repo.String()
 }
 
 // proposalBaseline reads the baseline the proposal recorded. Only the server
@@ -420,6 +420,7 @@ func (r *ProvenanceRouter) open(ctx context.Context, plan *patchPlan, change *pa
 	}
 	client, err := r.newClient(forge.Config{
 		Kind:       plan.credential.Forge,
+		Username:   plan.credential.Username,
 		APIBaseURL: plan.credential.APIBaseURL,
 		Token:      token,
 		Repo:       plan.repo,

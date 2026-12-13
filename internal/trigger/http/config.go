@@ -6,17 +6,19 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/models"
+	"github.com/caesium-cloud/caesium/pkg/jobdef"
 )
 
 type Config struct {
-	Path            string            `json:"path,omitempty"`
-	Secret          string            `json:"secret,omitempty"`
-	SignatureScheme string            `json:"signatureScheme,omitempty"`
-	SignatureHeader string            `json:"signatureHeader,omitempty"`
-	TimestampHeader string            `json:"timestampHeader,omitempty"`
-	MaxTimestampAge string            `json:"maxTimestampAge,omitempty"`
-	ParamMapping    map[string]string `json:"paramMapping,omitempty"`
-	DefaultParams   map[string]string `json:"defaultParams,omitempty"`
+	BitbucketPush   *jobdef.BitbucketPush `json:"bitbucketPush,omitempty"`
+	Path            string                `json:"path,omitempty"`
+	Secret          string                `json:"secret,omitempty"`
+	SignatureScheme string                `json:"signatureScheme,omitempty"`
+	SignatureHeader string                `json:"signatureHeader,omitempty"`
+	TimestampHeader string                `json:"timestampHeader,omitempty"`
+	MaxTimestampAge string                `json:"maxTimestampAge,omitempty"`
+	ParamMapping    map[string]string     `json:"paramMapping,omitempty"`
+	DefaultParams   map[string]string     `json:"defaultParams,omitempty"`
 }
 
 const defaultMaxTimestampAge = 5 * time.Minute

@@ -12,8 +12,12 @@ import (
 	"strings"
 )
 
-// GitForgeGitHub is the forge kind of a GitHub or GitHub Enterprise API.
-const GitForgeGitHub = "github"
+// Supported Git write API dialects.
+const (
+	GitForgeGitHub         = "github"
+	GitForgeBitbucketCloud = "bitbucket-cloud"
+	GitForgeBitbucketDC    = "bitbucket-data-center"
+)
 
 // gitWriteNamespace is pkg/jobdef's namespace syntax: a DNS label. pkg/jobdef's
 // tests reach this package, so it cannot be imported here.
@@ -35,6 +39,7 @@ type GitWriteCredential struct {
 	SourceID   string `json:"source_id,omitempty"`
 	Repo       string `json:"repo,omitempty"`
 	Forge      string `json:"forge"`
+	Username   string `json:"username,omitempty"`
 	APIBaseURL string `json:"api_base_url"`
 	// Token is the literal token; TokenRef is a secret:// reference resolved each
 	// time the token is used. Exactly one is set.
@@ -75,10 +80,7 @@ func (c GitWriteCredential) validate() error {
 	if strings.TrimSpace(c.SourceID) == "" && strings.TrimSpace(c.Repo) == "" {
 		return errors.New("source_id or repo is required")
 	}
-	if c.Forge != GitForgeGitHub {
-		return fmt.Errorf("forge %q must be %q", c.Forge, GitForgeGitHub)
-	}
-	if err := ValidateForgeAPIBaseURL(c.APIBaseURL); err != nil {
+	if err := ValidateForge(c.Forge, c.APIBaseURL, c.Username); err != nil {
 		return err
 	}
 	if (c.Token == "") == (strings.TrimSpace(c.TokenRef) == "") {
@@ -92,6 +94,34 @@ func (c GitWriteCredential) validate() error {
 	}
 	if slices.ContainsFunc(c.Namespaces, func(ns string) bool { return !gitWriteNamespace.MatchString(ns) }) {
 		return errors.New("namespaces entries must be DNS labels; a wildcard is not accepted")
+	}
+	return nil
+}
+
+// ValidateForge validates the API dialect and authentication options at
+// startup and again for clients constructed without envconfig.
+func ValidateForge(kind, raw, username string) error {
+	switch kind {
+	case GitForgeGitHub, GitForgeBitbucketCloud, GitForgeBitbucketDC:
+	default:
+		return fmt.Errorf("unsupported kind %q for git forge", kind)
+	}
+	if err := ValidateForgeAPIBaseURL(raw); err != nil {
+		return err
+	}
+	base, _ := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	if username != "" && (kind != GitForgeBitbucketCloud || strings.ContainsAny(username, ": \t\r\n")) {
+		return errors.New("username is only supported for Bitbucket Cloud API tokens and must not contain whitespace or colons")
+	}
+	switch kind {
+	case GitForgeBitbucketCloud:
+		if base.String() != "https://api.bitbucket.org/2.0" {
+			return errors.New("forge: Bitbucket Cloud requires https://api.bitbucket.org/2.0")
+		}
+	case GitForgeBitbucketDC:
+		if !strings.HasSuffix(base.Path, "/rest/api/1.0") && !strings.HasSuffix(base.Path, "/rest/api/latest") {
+			return errors.New("forge: Bitbucket Data Center API root must end in /rest/api/1.0 or /rest/api/latest")
+		}
 	}
 	return nil
 }

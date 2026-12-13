@@ -125,6 +125,46 @@ specific commit. A referenced param that is not set fails the task rather than
 passing the token through. Only the braced `${CAESIUM_PARAM_*}` form is
 expanded; see [job-definitions.md](job-definitions.md).
 
+#### Bitbucket Cloud and Data Center
+
+Use a dedicated webhook path and secret for each repository. Configure a
+push webhook to POST to `https://caesium.example.com/v1/hooks/infra/main`.
+Set the same secret in Bitbucket and in the configured secret provider.
+Replace the example job's trigger with this block.
+
+```yaml
+trigger:
+  type: http
+  configuration:
+    path: infra/main
+    secret: "secret://env/INFRA_PUSH_SECRET"
+    bitbucketPush:
+      edition: cloud
+      repository: acme/infra
+      branch: main
+```
+
+| Edition | Push event | Repository setting | Example `GIT_URL` |
+| --- | --- | --- | --- |
+| [Cloud](https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/) | `repo:push` | `acme/infra` (workspace/slug) | `git@bitbucket.org:acme/infra.git` |
+| [Data Center](https://confluence.atlassian.com/bitbucketserver/event-payload-938025882.html) | `repo:refs_changed` | `OPS/infra` (project key/slug) | `ssh://git@git.example.com:7999/OPS/infra.git` |
+
+For Data Center set `edition: data-center`. Match the spelling and case in
+the webhook payload. Keep `GIT_URL` fixed in the job, use a read-only SSH
+key and pinned known hosts, and set `GIT_REF: "${CAESIUM_PARAM_SHA}"`.
+No write grant is needed for a checkout or webhook.
+
+Caesium verifies HMAC-SHA256 over the body using `X-Hub-Signature` before
+checking `X-Event-Key` and scanning every changed ref for the selected branch.
+One matching new tip supplies `SHA`, `BRANCH` and `REPOSITORY`. These names
+are reserved case-insensitively. Other branches, tags, deletions and missing
+or ambiguous commit IDs do not start the job. A dedicated path returns 204
+for an ignored signed delivery and 401 for a bad signature. Signatures do
+not prevent replay. Make deployment steps safe to retry.
+
+For syncing job definitions and opening pull requests for approved patches,
+see [Bitbucket write grants](job-definitions.md#bitbucket-write-grants).
+
 ### `tf-discover`
 
 | Env | Meaning |

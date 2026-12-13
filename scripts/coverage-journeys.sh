@@ -1932,12 +1932,14 @@ PY
   # (data-circuit-breaker F3): the approval preview, then the degrade to escalate.
   # Reaches no forge. Needs no policy file.
   auth_pattern="${auth_pattern%)}|TestIncidentGitProvenancePatchDegradesToEscalate)"
+  auth_pattern="${auth_pattern%)}|TestIncidentBitbucketDataCenterPatchWithoutGrant)"
 
   # `caesium why` on a hold-skipped run (data-circuit-breaker F5): a real
   # breach, a refused consumer, the exact summary, a repeat breach and a
   # release. It reaches the admission snapshot, the explainer and the CLI's
   # hold rendering, none of which the other journeys touch.
   local_pattern="${local_pattern%)}|TestWhyExplainsHoldSkippedRun)"
+  local_pattern="${local_pattern%)}|TestBitbucketPushWebhook)"
 
   local_pattern="${local_pattern%)}|TestReproduceDescriptorRetention)"
   auth_pattern="${auth_pattern%)}|TestReproduceDescriptorRetention)"
@@ -1974,6 +1976,7 @@ PY
     TestJobApplyRejectsNonCanonicalAlias
     TestSecretScopeMarketingAllowList
     TestWhyExplainsHoldSkippedRun
+    TestBitbucketPushWebhook
   )
   local -a auth_named_passes=(
     TestIncidentCLIListJSONStdout
@@ -2014,6 +2017,7 @@ PY
     TestHoldIncidentCollapsesForeignImpactForConfinedReader
     TestHoldReleaseActionRunsThroughApproval
     TestIncidentGitProvenancePatchDegradesToEscalate
+    TestIncidentBitbucketDataCenterPatchWithoutGrant
   )
   local -a distributed_named_passes=(
     TestNodeWorkersRoute

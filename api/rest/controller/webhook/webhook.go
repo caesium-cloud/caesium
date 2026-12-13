@@ -127,6 +127,7 @@ func ReceiveWithServices(c *echo.Context, trigSvc TriggerLister, jobSvc JobListe
 
 	accepted := make([]acceptedHTTPTrigger, 0, len(triggers))
 	var failures []triggerFailure
+	var ignoredPush bool
 	for _, trig := range triggers {
 		httpTrigger, err := triggerhttp.New(trig, opts...)
 		if err != nil {
@@ -135,6 +136,9 @@ func ReceiveWithServices(c *echo.Context, trigSvc TriggerLister, jobSvc JobListe
 
 		params, err := httpTrigger.ExtractWebhookParams(c.Request().Context(), c.Request(), body)
 		switch {
+		case errors.Is(err, triggerhttp.ErrIgnoredPush):
+			ignoredPush = true
+			continue
 		case errors.Is(err, triggerhttp.ErrInvalidSignature):
 			failures = append(failures, triggerFailure{triggerID: trig.ID.String(), reason: "invalid_signature"})
 			continue
@@ -158,6 +162,9 @@ func ReceiveWithServices(c *echo.Context, trigSvc TriggerLister, jobSvc JobListe
 	}
 
 	if len(accepted) == 0 {
+		if ignoredPush {
+			return c.NoContent(http.StatusNoContent)
+		}
 		recordWebhookAuthFailures(path, c.RealIP(), failures, auditor)
 		return echo.NewHTTPError(http.StatusUnauthorized, "invalid signature")
 	}

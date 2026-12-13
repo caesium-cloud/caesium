@@ -269,6 +269,7 @@ See `docs/examples/dynamic-fanout.job.yaml` for a runnable three-step example â€
 - Manual runs reject scheduler-owned parameter keys (`_`-prefixed keys and `logical_date`) with HTTP 400. Console Re-run preserves business inputs and removes these keys so trigger depth, freshness provenance, and scheduled-slot identity belong to the new execution. Use backfill to execute a scheduled logical slot.
 - HTTP triggers require `configuration.path`. Caesium serves the webhook at `POST /v1/hooks/<path>`. Existing manifests may spell the path as `/hooks/<path>` or `/v1/hooks/<path>`; Caesium normalizes those forms to the same route.
 - HTTP triggers may optionally define `secret`, `signatureScheme`, `signatureHeader`, and `paramMapping` to validate incoming webhook requests and extract JSON payload fields into run parameters.
+- For signed Bitbucket pushes, see [Bitbucket Cloud and Data Center](infrastructure-deployment.md#bitbucket-cloud-and-data-center). The optional `configuration.bitbucketPush` object selects one repository and branch and supplies the exact commit as `SHA`.
 - Event triggers require `configuration.events`, a non-empty list of patterns with `type`, optional `source`, and optional string `filter` map. Event `type` accepts exact names or globs such as `webhook.*`; `filter` keys are dot paths into the event `data` payload.
 - Event triggers may define `configuration.paramMapping` to extract JSON event-data fields into run params and `configuration.defaultParams` to seed string params before extracted event params are merged.
 - Trigger chaining uses event triggers over lifecycle events with `source: caesium`, such as `run_completed` filtered by `job_alias`. Caesium owns the `_trigger_depth` run param for runtime cycle protection; do not set it manually.
@@ -1049,10 +1050,55 @@ A source with `namespaces` may only apply manifests whose `metadata.namespace` (
 | Key | Meaning |
 | --- | --- |
 | `source_id`, `repo` | Which jobs the entry serves: a `CAESIUM_JOBDEF_GIT_SOURCES` `source_id`, a repository URL, or both. At least one is required, and each one set must match. |
-| `forge` | `github` (GitHub or GitHub Enterprise). |
+| `forge` | `github` (GitHub or GitHub Enterprise), `bitbucket-cloud`, or `bitbucket-data-center`. |
+| `username` | Optional for Bitbucket Cloud only. Set to the Atlassian account email for Basic authentication with an API token. Omit for bearer authentication. |
 | `api_base_url` | The API root, such as `https://ghe.example.com/api/v3`. It must use `https`, or `http` on a loopback host, and its host must serve the repository. The token is sent nowhere else, and redirects are refused. |
 | `token`, `token_ref` | The token, or a `secret://` reference resolved each time it is used. Exactly one is required. |
 | `namespaces` | The tenancy namespaces whose jobs may use the entry. Required; `*` is not accepted. |
+
+#### Bitbucket write grants
+
+For Git sync, use the ordinary clone URL and read-only credentials. Cloud uses
+`https://bitbucket.org/workspace/repo.git` or `git@bitbucket.org:workspace/repo.git`.
+Data Center uses, for example, `https://git.example.com/bitbucket/scm/OPS/jobs.git`
+or `ssh://git@git.example.com:7999/OPS/jobs.git`. Set the source ID to match
+the grant. Use the same clone URL in a repository-scoped grant and the sync
+source. For Data Center over HTTPS, match the host, port and installation path.
+For SSH, use the same hostname as the HTTPS API and the standard HTTPS port.
+
+These example grants use separate secrets with access to read and write
+the repository and read and create pull requests. Cloud's API root is fixed.
+For a [Cloud API token](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/),
+set `username` as below. For a bearer access token omit that field. Data Center
+uses a bearer token and accepts either `/rest/api/1.0` or `/rest/api/latest`.
+
+```json
+[
+  {
+    "source_id": "cloud-jobs",
+    "forge": "bitbucket-cloud",
+    "api_base_url": "https://api.bitbucket.org/2.0",
+    "username": "automation@example.com",
+    "token_ref": "secret://env/BB_CLOUD_WRITE",
+    "namespaces": ["marketing"]
+  },
+  {
+    "source_id": "dc-jobs",
+    "forge": "bitbucket-data-center",
+    "api_base_url": "https://git.example.com/bitbucket/rest/api/1.0",
+    "token_ref": "secret://env/BB_DC_WRITE",
+    "namespaces": ["marketing"]
+  }
+]
+```
+
+Caesium compares the manifest bytes at the reviewed and current commits.
+It checks the patch branch again before upload and passes that revision as
+Cloud's `parents` or Data Center's `sourceCommitId`. Limit write access to
+patch branches and inspect the full diff before merging. Verification covers
+the selected manifest, so a concurrent edit to another file requires review.
+
+#### Route checks
 
 An entry that breaks these rules fails every `caesium` command while the environment is parsed, and the error never echoes the value. An unknown key is refused too.
 
@@ -1066,7 +1112,7 @@ A job takes the route only when all of this holds, and otherwise the patch escal
 
 The commit is the one the job held when the agent proposed the patch. A proposal is a whole document, so if a sync brings in a change to the file before the approval, writing it would revert that change. The patch escalates instead (`manifest_changed`), and someone proposes it again. A sync that leaves the file alone changes nothing. A proposal that recorded no commit escalates (`no_baseline`).
 
-The pull request comes from the branch `caesium/patch-<action id>`. The approver's preview names that branch, so anyone who can push to the repository can open a pull request from it before the approval. Any pull request on that branch, including the one the route has just opened, counts as this patch's only when it targets the source's branch and the manifest at its head is byte for byte the replacement the route would write. Otherwise the patch escalates (`pull_request_mismatch`) and the result names the branch, not the pull request. The route reads the branch's open pull requests first and takes the one into the source's branch. Only without one does it read the closed ones, preferring a merged one into the source's branch. Each list is read to its end, up to ten pages of 100, and a branch with more escalates (`forge_error`) rather than choosing from part of a list. A merged pull request counts only when the source's branch holds the change now, byte for byte. GitHub also marks a pull request merged when its commits reach the base some other way, such as an `ours` merge that keeps the old manifest. So a merged pull request without the change escalates (`pull_request_merged_without_change`), and one with it is success, with `pr_merged: true` in the result. A pull request closed without being merged was rejected, so the patch escalates (`pull_request_closed`), and the route neither reopens it nor opens another on the branch. The replacement replaces only the job's document: sibling jobs and the comments above the document stay byte for byte, while comments inside the document are lost. Job and data values appear in the description only inside code blocks, so they cannot mention anyone. A job with provenance is never edited on the server, even when the forge is down, because the next sync would revert the edit. The hold stays until the merged change is synced and a clean run releases it.
+The pull request comes from the branch `caesium/patch-<action id>`. The approver's preview names that branch, so anyone who can push to the repository can open a pull request from it before the approval. Any pull request on that branch, including the one the route has just opened, counts as this patch's only when it targets the source's branch and the manifest at its head is byte for byte the replacement the route would write. Otherwise the patch escalates (`pull_request_mismatch`) and the result names the branch, not the pull request. The route prefers an open pull request into the source branch, then a merged one into that branch. GitHub requests open and closed lists separately. Bitbucket requests all states together. Each lookup reads up to ten pages (50 entries requested per page on Cloud, 100 elsewhere) and escalates (`forge_error`) if it cannot choose within that bound. A merged pull request counts only when the source's branch holds the change now, byte for byte. GitHub also marks a pull request merged when its commits reach the base some other way, such as an `ours` merge that keeps the old manifest. So a merged pull request without the change escalates (`pull_request_merged_without_change`), and one with it is success, with `pr_merged: true` in the result. A pull request closed without being merged was rejected, so the patch escalates (`pull_request_closed`), and the route neither reopens it nor opens another on the branch. The replacement replaces only the job's document: sibling jobs and the comments above the document stay byte for byte, while comments inside the document are lost. Job and data values appear in the description only inside code blocks, so they cannot mention anyone. A job with provenance is never edited on the server, even when the forge is down, because the next sync would revert the edit. The hold stays until the merged change is synced and a clean run releases it.
 
 Every rendered diff is a unified diff of the whole documents, compared as data with keys sorted, so it shows every field a patch changes and no reformatting. The approver's preview and the action's `result` compare the proposal with the server's copy of the job, read as a reader confined to the incident's namespace. The pull request description compares it with the job's document in the file. Nothing read from the repository reaches the incident: its reasons and errors quote no line of the file and no text from the forge, only which call failed and its status or a fixed category such as `transport error` or `timeout`. If the server's copy already matches the proposal, the result of a pull request says the change is there and links it. When no diff can be produced, the surface shows the complete proposal, and "no changes" appears only when the two definitions are identical. A diff stops at 30,000 bytes and says so; the action's `params` hold the whole proposal.
 
