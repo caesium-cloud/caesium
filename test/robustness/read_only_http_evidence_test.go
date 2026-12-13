@@ -124,3 +124,39 @@ func TestSoakWaitTerminalUnreadableReasonSurvivesCancellation(t *testing.T) {
 		t.Fatalf("terminal=%+v err=%v calls=%d", got, err, calls)
 	}
 }
+
+func TestSoakWitnessKeepsRegressionAcrossRecovery(t *testing.T) {
+	const job = "7c39392d-d1bf-43fc-b803-fce7d606141f"
+	const id = "148d4542-8df5-4bf2-8ff4-d542af055498"
+	calls := 0
+	h := &cluster.HTTP{Client: &http.Client{Transport: qualificationTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		code := http.StatusOK
+		body := `{"id":"` + id + `","job_id":"` + job + `","status":"succeeded"}`
+		switch calls {
+		case 1:
+			code = http.StatusServiceUnavailable
+		case 2:
+			code = http.StatusNotFound
+		case 3:
+			body = strings.Replace(body, "succeeded", "running", 1)
+		case 4:
+			body = strings.Replace(body, id, job, 1)
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}}
+	sr := &soakRunner{trickleID: job, fe: &faultEnv{httpAPI: h, topo: cluster.Topology{Members: []cluster.Member{{Name: "peer", IP: "192.0.2.1"}, {Name: "down", IP: "192.0.2.2"}}}}, faulted: map[string]string{"down": "kill"}}
+	reads := map[string]*witnessReads{}
+	for range 5 {
+		sr.sampleWitness(t.Context(), id, reads)
+	}
+	r := reads["peer"]
+	if len(reads) != 1 || r == nil || r.Succeeded != 1 || r.Unavailable != 1 || r.Regressions != 3 || !strings.Contains(r.FirstRegression, "HTTP 404") {
+		t.Fatalf("reads=%+v", r)
+	}
+	calls = 1
+	_, err := sr.waitTerminal(t.Context(), job, id, time.Second)
+	if !errors.Is(err, cluster.ErrRunNotFound) || calls != 2 || !strings.Contains(err.Error(), "peer") {
+		t.Fatalf("404 lost in terminal polling: %v (%d calls)", err, calls)
+	}
+}
