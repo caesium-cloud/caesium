@@ -111,6 +111,7 @@ func Markdown() string {
 	b.WriteString("| `secret` | string | optional | Shared secret used to validate incoming webhook requests. |\n")
 	b.WriteString("| `signatureScheme` | string | optional | One of `hmac-sha256`, `hmac-sha1`, `bearer`, `basic`. Defaults to `hmac-sha256` when `secret` is set. |\n")
 	b.WriteString("| `signatureHeader` | string | optional | Header containing the signature or token. Default varies by scheme. |\n")
+	b.WriteString("| `bitbucketPush` | object | optional | Require a signed Bitbucket push for one `edition` (`cloud` or `data-center`), `repository` and `branch`. Requires `secret`. Sets `SHA`, `BRANCH` and `REPOSITORY`. |\n")
 	b.WriteString("| `paramMapping` | map[string]string | optional | Extracts JSON request-body fields into run params using simple JSONPath expressions such as `$.ref`. |\n\n")
 
 	b.WriteString("### Event Trigger\n")

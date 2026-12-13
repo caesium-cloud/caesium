@@ -234,6 +234,9 @@ func (h *HTTP) ExtractWebhookParams(ctx context.Context, req *stdhttp.Request, b
 	if err != nil {
 		return nil, err
 	}
+	if h.config.BitbucketPush != nil && strings.TrimSpace(resolvedSecret) == "" {
+		return nil, ErrInvalidSignature
+	}
 	var signedTimestamp string
 	if h.config.TimestampHeader != "" {
 		signedTimestamp = req.Header.Get(h.config.TimestampHeader)
@@ -244,7 +247,17 @@ func (h *HTTP) ExtractWebhookParams(ctx context.Context, req *stdhttp.Request, b
 	if err := h.validateTimestamp(req); err != nil {
 		return nil, err
 	}
-	return extractParams(body, h.config.ParamMapping), nil
+	params := extractParams(body, h.config.ParamMapping)
+	if filter := h.config.BitbucketPush; filter != nil {
+		sha, err := pushCommit(filter, req.Header.Get("X-Event-Key"), body)
+		if err != nil {
+			return nil, err
+		}
+		params["SHA"] = sha
+		params["BRANCH"] = filter.Branch
+		params["REPOSITORY"] = filter.Repository
+	}
+	return params, nil
 }
 
 // validateTimestamp checks the timestamp header for replay protection.
@@ -334,7 +347,24 @@ func parseConfig(raw string) (Config, error) {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return Config{}, fmt.Errorf("parse trigger configuration: %w", err)
 	}
-	return cfg.withDefaults(), nil
+	cfg = cfg.withDefaults()
+	if filter := cfg.BitbucketPush; filter != nil {
+		if err := filter.Validate(cfg.Secret, cfg.SignatureScheme, cfg.SignatureHeader, cfg.TimestampHeader); err != nil {
+			return Config{}, err
+		}
+		cfg.SignatureHeader = "X-Hub-Signature"
+		// Run parameter names are uppercased for the environment. Remove aliases
+		// so a mapped field or default cannot replace the selected tip.
+		for _, m := range []map[string]string{cfg.DefaultParams, cfg.ParamMapping} {
+			for key := range m {
+				switch strings.ToUpper(key) {
+				case "SHA", "BRANCH", "REPOSITORY":
+					delete(m, key)
+				}
+			}
+		}
+	}
+	return cfg, nil
 }
 
 // parseTimestamp parses a timestamp value as either Unix epoch seconds or RFC3339.

@@ -1758,6 +1758,23 @@ func validateHTTPTriggerConfiguration(cfg map[string]any) error {
 		return fmt.Errorf("trigger.configuration.path must not be empty")
 	}
 
+	if raw, exists := cfg["bitbucketPush"]; exists {
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return fmt.Errorf("trigger.configuration.bitbucketPush: %w", err)
+		}
+		var filter BitbucketPush
+		if err := json.Unmarshal(data, &filter); err != nil {
+			return fmt.Errorf("trigger.configuration.bitbucketPush: %w", err)
+		}
+		secret, _ := cfg["secret"].(string)
+		scheme, _ := cfg["signatureScheme"].(string)
+		header, _ := cfg["signatureHeader"].(string)
+		timestamp, _ := cfg["timestampHeader"].(string)
+		if err := filter.Validate(secret, scheme, header, timestamp); err != nil {
+			return err
+		}
+	}
 	if rawScheme, ok := cfg["signatureScheme"]; ok && rawScheme != nil {
 		scheme, ok := rawScheme.(string)
 		if !ok {

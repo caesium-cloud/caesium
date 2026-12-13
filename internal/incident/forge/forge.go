@@ -51,22 +51,23 @@ var (
 
 // Repo names a repository on a forge. Host keeps a non-default http(s) port.
 type Repo struct {
-	Host  string
-	Owner string
-	Name  string
+	Host        string
+	ClonePrefix string // Data Center HTTP clone context, including /scm
+	Owner       string
+	Name        string
 }
 
 // String is the display form, which carries no URL and so no URL credential.
 func (r Repo) String() string { return r.Owner + "/" + r.Name }
 
-// File is one file as a forge stores it. SHA is its blob sha.
+// File is one file as a forge stores it. SHA identifies the content
+// (GitHub blob SHA or SHA-256 over the bytes for Bitbucket).
 type File struct {
 	SHA     string
 	Content []byte
 }
 
-// PutFile writes one file on a branch. SHA is the blob being replaced, so the
-// forge refuses the write if the file moved since it was read.
+// PutFile writes one file on a branch. SHA identifies the content being replaced.
 type PutFile struct {
 	Path    string
 	Branch  string
@@ -118,6 +119,7 @@ type Client interface {
 // server configuration, never from job data.
 type Config struct {
 	Kind       string
+	Username   string
 	APIBaseURL string
 	Token      string
 	Repo       Repo
@@ -126,10 +128,7 @@ type Config struct {
 // New builds the client for cfg.Kind. Every kind must honour the package
 // contract on the token.
 func New(cfg Config) (Client, error) {
-	if cfg.Kind != env.GitForgeGitHub {
-		return nil, fmt.Errorf("forge: unsupported kind %q", cfg.Kind)
-	}
-	if err := env.ValidateForgeAPIBaseURL(cfg.APIBaseURL); err != nil {
+	if err := env.ValidateForge(cfg.Kind, cfg.APIBaseURL, cfg.Username); err != nil {
 		return nil, fmt.Errorf("forge: %w", err)
 	}
 	if cfg.Token == "" {
@@ -139,10 +138,10 @@ func New(cfg Config) (Client, error) {
 	if err != nil {
 		return nil, errors.New("forge: api_base_url is not a URL")
 	}
-	if !apiServes(base, cfg.Repo.Host) {
+	if !apiServes(base, cfg) {
 		return nil, fmt.Errorf("forge: api_base_url does not serve repository host %q", cfg.Repo.Host)
 	}
-	return &github{
+	client := &apiClient{kind: cfg.Kind, username: cfg.Username,
 		base:  base,
 		token: cfg.Token,
 		repo:  cfg.Repo,
@@ -151,23 +150,39 @@ func New(cfg Config) (Client, error) {
 			// A redirect is an error: the token never leaves the configured API.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-	}, nil
+	}
+	if cfg.Kind == env.GitForgeGitHub {
+		return &github{client}, nil
+	}
+	return &bitbucket{apiClient: client, cloud: cfg.Kind == env.GitForgeBitbucketCloud}, nil
 }
 
-// apiServes reports whether an API root belongs to a repository's host:
-// api.github.com serves github.com, and an enterprise API lives on its own host.
-func apiServes(base *url.URL, repoHost string) bool {
-	if base.Host == "api.github.com" {
-		return repoHost == "github.com"
+// apiServes checks the API host and Data Center installation context before
+// sending credentials. SSH clone URLs have no HTTP context.
+func apiServes(base *url.URL, cfg Config) bool {
+	repo := cfg.Repo
+	switch cfg.Kind {
+	case env.GitForgeBitbucketDC:
+		context, _, _ := strings.Cut(base.Path, "/rest/api/")
+		return strings.EqualFold(base.Host, repo.Host) && (repo.ClonePrefix == context+"/scm" || (repo.ClonePrefix == ""))
+	case env.GitForgeBitbucketCloud:
+		return repo.ClonePrefix == "" && repo.Host == "bitbucket.org"
+	default:
+		if repo.ClonePrefix != "" {
+			return false
+		}
+		if base.Host == "api.github.com" {
+			return repo.Host == "github.com"
+		}
+		return strings.EqualFold(base.Host, repo.Host)
 	}
-	return strings.EqualFold(base.Host, repoHost)
 }
 
 var repoSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // ParseRepoURL reads a clone URL (https, http, ssh, or scp-style
 // git@host:owner/name) into a Repo. User info is dropped, and exactly
-// owner/name is accepted.
+// owner/name or a Data Center HTTP [context/]scm/project/repo is accepted.
 func ParseRepoURL(raw string) (Repo, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "://") {
@@ -197,6 +212,25 @@ func ParseRepoURL(raw string) (Repo, error) {
 	case "ssh", "git+ssh":
 	default:
 		return Repo{}, errors.New("forge: unsupported repository URL scheme")
+	}
+	if strings.Contains(strings.ToLower(parsed.EscapedPath()), "%2f") {
+		return Repo{}, errors.New("forge: repository path contains an encoded slash")
+	}
+	if parsed.Scheme == "https" || parsed.Scheme == "http" {
+		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+		if n := len(parts); n >= 3 && parts[n-3] == "scm" {
+			for _, part := range parts[:n-3] {
+				if !repoSegment.MatchString(part) || strings.Contains(part, "..") {
+					return Repo{}, errors.New("forge: invalid Data Center context")
+				}
+			}
+			repo, err := newRepo(host, strings.Join(parts[n-2:], "/"))
+			if err != nil {
+				return Repo{}, err
+			}
+			repo.ClonePrefix = "/" + strings.Join(parts[:n-2], "/")
+			return repo, nil
+		}
 	}
 	return newRepo(host, parsed.Path)
 }
@@ -268,11 +302,14 @@ func ValidatePath(filePath string) error {
 }
 
 // github speaks the GitHub REST API (and GitHub Enterprise's, under /api/v3).
-type github struct {
-	base  *url.URL
-	token string
-	repo  Repo
-	http  *http.Client
+type github struct{ *apiClient }
+
+type apiClient struct {
+	kind, username string
+	base           *url.URL
+	token          string
+	repo           Repo
+	http           *http.Client
 }
 
 func escapeSegments(value string) string {
@@ -305,29 +342,41 @@ func (r *response) ok() bool { return r.status >= 200 && r.status < 300 }
 
 // call makes one API request. It fails on transport errors, redirects and
 // oversized bodies; any other status is the caller's to interpret.
-func (g *github) call(ctx context.Context, method, apiPath string, query url.Values, payload any) (*response, error) {
-	endpoint := g.base.String() + apiPath
-	if len(query) > 0 {
-		endpoint += "?" + query.Encode()
-	}
+func (g *apiClient) call(ctx context.Context, method, apiPath string, query url.Values, payload any) (*response, error) {
 	var body io.Reader
+	contentType := ""
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil {
 			return nil, g.failure("encode request", categoryInvalidRequest, err, nil)
 		}
 		body = bytes.NewReader(encoded)
+		contentType = "application/json"
+	}
+	return g.request(ctx, method, apiPath, query, body, contentType)
+}
+
+func (g *apiClient) request(ctx context.Context, method, apiPath string, query url.Values, body io.Reader, contentType string) (*response, error) {
+	endpoint := g.base.String() + apiPath
+	if len(query) > 0 {
+		endpoint += "?" + query.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return nil, g.failure("build request", categoryInvalidRequest, err, nil)
 	}
-	req.Header.Set("Authorization", "Bearer "+g.token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if g.username != "" {
+		req.SetBasicAuth(g.username, g.token)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+g.token)
+	}
+	if g.kind == env.GitForgeGitHub {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
 	req.Header.Set("User-Agent", "caesium")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := g.http.Do(req)
 	if err != nil {
@@ -403,7 +452,7 @@ func transportCategory(ctx context.Context, err error) string {
 // the original chain dropped, so errors.Unwrap cannot reach an unscrubbed value.
 // Only the sentinel in kind stays matchable. The text keeps err's detail, which
 // can quote the forge, so Summary gets the fixed category instead.
-func (g *github) failure(op, category string, err, kind error) error {
+func (g *apiClient) failure(op, category string, err, kind error) error {
 	return &clientError{
 		text:    "forge: " + op + ": " + g.scrub(err.Error()),
 		summary: "forge: " + op + ": " + category,
@@ -411,7 +460,7 @@ func (g *github) failure(op, category string, err, kind error) error {
 	}
 }
 
-func (g *github) status(op string, resp *response, kind error) error {
+func (g *apiClient) status(op string, resp *response, kind error) error {
 	status := fmt.Sprintf("status %d", resp.status)
 	text := status
 	if resp.message != "" {
@@ -448,8 +497,9 @@ func Summary(err error) string {
 // Redacted replaces the token wherever it appears in a forge's text.
 const Redacted = "[REDACTED]"
 
-func (g *github) scrub(text string) string {
+func (g *apiClient) scrub(text string) string {
 	for _, form := range []string{
+		base64.StdEncoding.EncodeToString([]byte(g.username + ":" + g.token)),
 		g.token,
 		url.QueryEscape(g.token),
 		base64.StdEncoding.EncodeToString([]byte(g.token)),
