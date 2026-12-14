@@ -1349,7 +1349,6 @@ integration-up-keycloak: build-stress build-test
     {{ container_cli }} image inspect {{ keycloak_image }} >/dev/null
     kc_ready=0
     for kc_attempt in 1 2; do
-        {{ container_cli }} rm -f {{ keycloak_it_container }} >/dev/null 2>&1 || true
         {{ container_cli }} run -d --platform {{ platform }} --name {{ keycloak_it_container }} \
             -p 127.0.0.1:8080:8080 -p 127.0.0.1:{{ keycloak_port }}:{{ keycloak_port }} \
             -v {{ repo_dir }}/test/testdata/keycloak/caesium-realm.json:/opt/keycloak/data/import/caesium-realm.json:ro \
@@ -1369,7 +1368,9 @@ integration-up-keycloak: build-stress build-test
             break
         fi
         if [ "$kc_attempt" -eq 1 ]; then
-            echo "Keycloak realm groups claim verification failed on startup attempt 1; restarting Keycloak once" >&2
+            echo "Keycloak realm groups claim verification failed on startup attempt 1; redacted Keycloak output before restart follows" >&2
+            bash {{ repo_dir }}/scripts/lane-logs.sh {{ container_cli }} {{ keycloak_it_container }} >&2
+            {{ container_cli }} rm -f {{ keycloak_it_container }} >/dev/null 2>&1 || true
         fi
     done
     [ "$kc_ready" -eq 1 ] || { echo "Keycloak did not serve expected realm groups claims after 2 startup attempts" >&2; exit 1; }
