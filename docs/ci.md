@@ -371,15 +371,16 @@ changes
   ├─ ui-test
   ├─ reagents ────────────────────── lint, unit-test (also need builder)
   ├─ connectors (early browser preparation; validates producer handoff below)
-  ├─ builder ─── connector-fixture-images
+  ├─ connector-fixture-images
+  ├─ builder
   ├─ images ────────────────────┬─ integration (3 Docker shards + agent-auth + keycloak)
   │                              ├─ ui-e2e, ui-e2e-auth, ui-e2e-keycloak (also need ui-test)
-  │                              ├─ helm/podman (3 full-suite shards each)
+  │                              ├─ helm (5 full-suite shards) / podman (3 full-suite shards)
   │                              ├─ early-evidence (also needs helm-lint and robustness-image)
   │                              └─ integration-extra (also needs reagents)
   ├─ reagents-arm64 ───────────────────┐
-  └─ builder-arm64 ─┬─ unit-test-arm64  │
-                    └─ images-arm64 ───┴─ integration-arm64
+  ├─ images-arm64 ─────────────────────┼─ integration-arm64
+  └─ builder-arm64 ─── unit-test-arm64 ┘
 ci-config → workflow and gate regression checks
 ci-ok ← required-to-merge set
 publish ← tag only, needs the full matrix and ci-ok
@@ -392,7 +393,7 @@ publish ← tag only, needs the full matrix and ci-ok
 | `builder-arm64` | ubuntu-26.04-arm | `changes` | 30 | arm64 twin of the above | none |
 | `images` | ubuntu-26.04 | `changes` | 30 | `build/ci.docker-bake.hcl` `product`, `build-triage-agent`, `stress-image-test`, CLI smoke | none |
 | `robustness-image` | ubuntu-26.04 | `changes` | 30 | `build/ci.docker-bake.hcl` `robustness` (parallel with `images`; early-evidence only) | none |
-| `images-arm64` | ubuntu-26.04-arm | `builder-arm64` | 30 | arm64 twin of `images` (parallel) | none |
+| `images-arm64` | ubuntu-26.04-arm | `changes` | 30 | arm64 twin of `images` (parallel, own `ci-builder` graph) | none |
 | `reagents` | ubuntu-26.04 | `changes` | 20 | `build/ci.docker-bake.hcl` `reagents` (parallel with `images`) | none |
 | `reagents-arm64` | ubuntu-26.04-arm | `changes` | 20 | `reagent-roles` bake group (no unused arm64 lint/test toolchain) | none |
 | `lint` | ubuntu-26.04 | `builder`, `reagents` | 30 | `lint`, `reagents-lint` (toolchain loaded, not rebuilt) | none |
@@ -406,13 +407,13 @@ publish ← tag only, needs the full matrix and ci-ok
 | `ui-e2e` | ubuntu-26.04 | `[ui-test, images]` | 45 | host-installed Playwright process joined only to the server network namespace, reusing the `product-amd64` artifact | inline `docker run --name caesium-server` |
 | `ui-e2e-auth` | ubuntu-26.04 | `[ui-test, images]` | 45 | inline `docker run` | inline `docker run --name caesium-server-auth` |
 | `ui-e2e-keycloak` | ubuntu-26.04 | `[ui-test, images]` | 20 | `integration-up-keycloak`, then host Playwright `--project=keycloak` | Keycloak + `caesium-server-keycloak-test` via `integration-up-keycloak` |
-| `connector-fixture-images` | ubuntu-26.04 | `[changes, builder]` | 30 | Bake pinned fixture and retain candidate/image identity | none |
+| `connector-fixture-images` | ubuntu-26.04 | `[changes]` | 30 | Bake pinned fixture (own `ci-builder` graph) and retain candidate/image identity | none |
 | `connectors` | ubuntu-26.04 | `[changes]` | 45 | Producer handoff and `integration-test-connectors` (`ci-ok` re-validates `connectors-evidence`) | `integration-up-connectors` and three persistent Helm members on one kind node |
-| `helm-integration-test` | ubuntu-26.04 | `[images, helm-lint, reagents]` | 60 | kind + `helm install` + `helm test` + full suite in three shards (no policy file). Shard 2 requires a recorded PASS for the RWX unit-pipeline scenario and every `TestInfra*` scenario. Shard 3 runs `TestKubernetesMappedNamespace` (`scripts/kind-mapped-namespace.sh`, identity-and-access C3). | kind pod via the Helm chart and a second release for mapped namespaces |
+| `helm-integration-test` | ubuntu-26.04 | `[images, helm-lint, reagents]` | 60 | kind + `helm install` + `helm test` + full suite in five shards (no policy file). Shard 2 requires a recorded PASS for the RWX unit-pipeline scenario, Shard 3 runs `TestKubernetesMappedNamespace` (`scripts/kind-mapped-namespace.sh`, identity-and-access C3), and Shard 4 requires a recorded PASS for every `TestInfra*` scenario. | kind pod via the Helm chart and a second release for mapped namespaces |
 | `helm-pod-replacement-test` | ubuntu-26.04 | `[changes, images, helm-lint]` | 45 | `scripts/helm-pod-replacement.sh` — kind + `helm install` at three replicas with retained PVCs, then replaces every pod and proves it rejoins (issue #493) | three kind pods via the Helm chart |
 | `podman-integration-test` | ubuntu-26.04 | `[images, reagents]` | 45 | inline `docker run` + reagents loaded into Podman + full suite (including `TestInfra*`) in three shards | inline `docker run --name caesium-server-podman` |
 | `early-evidence` | ubuntu-26.04 | `changes`, `images`, `robustness-image`, `helm-lint` | 60 | `integration-test-sql-budget`, `robustness-test`, `check-evidence` (kind + Helm, three persistent replicas) | `integration-up`, then three kind pods via the Helm chart |
-| `ci-config` | ubuntu-26.04 | — | 15 | actionlint + wildcard `scripts/test_*.py` discovery | none |
+| `ci-config` | ubuntu-26.04 | — | 15 | actionlint + parallel wildcard `scripts/test_*.py` discovery (`scripts/run-ci-tests.py`) | none |
 | `build-and-integration-test` / `build-and-integration-test-agent-auth` | ubuntu-26.04 | `changes`, `images`, `integration` | 5 | legacy required-context adapters | none |
 | `ci-ok` | ubuntu-26.04 | see §1 | 5 | `scripts/ci-ok.py` | none |
 | `publish` | ubuntu-26.04 | see §3 | 30 | none — direct `docker push`/`docker manifest`, and release asset upload (§6) | none |
@@ -475,9 +476,10 @@ even after setup or test failure, before the port-forward process is stopped.
 Missing logs and failed diagnostic probes are explicit in its report; API keys
 and bearer credentials are redacted. It contains no kubeconfig or secret dump.
 
-Docker (amd64 and arm64), Podman, and Helm each retain the complete
-integration test package. Each engine uses three isolated servers/runners.
-`test/shard_test.go` discovers the same Test* methods as testify and assigns
+Docker (amd64 and arm64) and Podman use three isolated servers/runners each,
+and Helm uses five shards (balancing the full suite alongside shard 1/2/3's
+extra Kubernetes phases), so each engine retains the complete integration test
+package. `test/shard_test.go` discovers the same Test* methods as testify and assigns
 the longest scenarios first to the shard with the lowest estimated cost;
 every scenario belongs to exactly one shard, including newly added tests. Existing
 engine-specific skips remain unchanged. Top-level Go tests outside the
@@ -508,7 +510,7 @@ current execution mode. Helm's existing promotion/merge-gate policy is unchanged
 
 `test/shard_timings.json` contains scheduling estimates in milliseconds:
 the maximum duration across the four full-suite engine/architecture lanes
-in [run 34236365746](https://github.com/caesium-cloud/caesium/actions/runs/34236365746),
+in [run 49173372846](https://github.com/caesium-cloud/caesium/actions/runs/49173372846),
 with a 100 ms minimum. Missing or nonpositive hints receive a 1-second
 default; obsolete entries cannot add scenarios. Refresh hints from the
 top-level `--- PASS/SKIP: TestIntegrationTestSuite/TestName (Ns)` lines of

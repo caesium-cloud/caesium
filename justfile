@@ -428,20 +428,36 @@ build-darwin-cli arch="":
     bash "{{ repo_dir }}/scripts/build-darwin-cli.sh" "{{ repo_dir }}/.tmp/caesium-cli/caesium" "{{ arch }}"
 
 unit-test: builder-full
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cache_args=()
+    if [ -n "${CAESIUM_GOCACHE:-}" ]; then
+        mkdir -p "$CAESIUM_GOCACHE"
+        cache_args+=(-v "$CAESIUM_GOCACHE:/root/.cache/go-build")
+    fi
     {{ container_cli }} run --rm --platform {{ platform }} \
+        ${cache_args[@]+"${cache_args[@]}"} \
         -v {{ repo_dir }}:{{ bld_dir }} \
         -w {{ bld_dir }} \
         {{ local_builder_ref }}:{{ tag }}-full \
-        sh -c 'mkdir -p ui/dist && touch ui/dist/index.html && go test -race -coverprofile=coverage.txt -covermode=atomic -v ./...'
+        sh -c 'trap "chmod -R a+rX /root/.cache/go-build 2>/dev/null || true" EXIT; mkdir -p ui/dist && touch ui/dist/index.html && go test -race -count=1 -coverprofile=coverage.txt -covermode=atomic -v ./...'
 
 # Hermetic helper regressions whose implementations share the integration tag.
 # Require every named test to pass; no cluster or Docker socket is supplied.
 tagged-unit-test: builder-full
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cache_args=()
+    if [ -n "${CAESIUM_GOCACHE:-}" ]; then
+        mkdir -p "$CAESIUM_GOCACHE"
+        cache_args+=(-v "$CAESIUM_GOCACHE:/root/.cache/go-build")
+    fi
     {{ container_cli }} run --rm --platform {{ platform }} \
+        ${cache_args[@]+"${cache_args[@]}"} \
         -v {{ repo_dir }}:{{ bld_dir }}:ro \
         -w {{ bld_dir }} \
         {{ local_builder_ref }}:{{ tag }}-full \
-        python3 scripts/integration-hermetic-tests.py
+        sh -c 'trap "chmod -R a+rX /root/.cache/go-build 2>/dev/null || true" EXIT; python3 scripts/integration-hermetic-tests.py'
 
 run: build
     {{ container_cli }} run --platform {{ platform }} \
@@ -1516,12 +1532,25 @@ ui-e2e-keycloak:
     npm run test:e2e -- --project=keycloak
 
 lint: builder-full
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cache_args=()
+    if [ -n "${CAESIUM_GOCACHE:-}" ]; then
+        mkdir -p "$CAESIUM_GOCACHE"
+        cache_args+=(-v "$CAESIUM_GOCACHE:/root/.cache/go-build")
+    fi
+    if [ -n "${CAESIUM_GOLANGCI_LINT_CACHE:-}" ]; then
+        mkdir -p "$CAESIUM_GOLANGCI_LINT_CACHE"
+        cache_args+=(-v "$CAESIUM_GOLANGCI_LINT_CACHE:/root/.cache/golangci-lint")
+    fi
     {{ container_cli }} run --rm --platform {{ platform }} \
+        ${cache_args[@]+"${cache_args[@]}"} \
         -v {{ repo_dir }}:{{ bld_dir }} \
         -w {{ bld_dir }} \
         -e GOFLAGS=-buildvcs=false \
         {{ local_builder_ref }}:{{ tag }}-full \
-        sh -c 'mkdir -p ui/dist && touch ui/dist/index.html && set -euo pipefail; \
+        sh -c 'trap "chmod -R a+rX /root/.cache/go-build /root/.cache/golangci-lint 2>/dev/null || true" EXIT; \
+            mkdir -p ui/dist && touch ui/dist/index.html && set -euo pipefail; \
             go fmt .; \
             go vet ./...; \
             golangci-lint run ./...'

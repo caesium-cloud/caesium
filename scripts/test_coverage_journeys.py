@@ -2150,6 +2150,97 @@ coverage_journey_run_lane git-sync git-sync exact-test-pattern 1 /owned/cli
                 {'op':'remove','reference':server_id,'lane':''},
             ])
 
+    def test_precompiled_test_binary_mounts_and_passes_env_to_lanes(self):
+        source = (ROOT / 'scripts/coverage-journeys.sh').read_text()
+        marker = source.index('# Keep the runner payload separate from lifecycle identity.')
+        begin = source.index('      runner_payload_args=(', marker)
+        runner_start = source.index('      runner_args=(', begin)
+        end = source.index('      if [[ "$mode" == "git-sync" ]]; then', runner_start)
+        production = source[begin:end]
+        wrapper = r'''set -euo pipefail
+mode=local lane=local test_rc=0 pattern=exact-test-pattern
+runner_name="${ID}-journey-runner-${lane}" server_id=owned-server
+cli_dir=/owned/cli cli_raw=/owned/coverage SOCK=/owned/docker.sock
+ROOT=/source-root lane_dir=/raw/journeys/${lane} auth_env=/owned/auth.env
+CAESIUM_EVENT_INGEST_API_KEY=integration-test-key
+COVERAGE_JOURNEY_TEST_BINARY=/owned/test-bin/integration.test
+declare -a runner_args=() runner_payload_args=()
+''' + production + r'''
+[[ " ${runner_payload_args[*]} " == *" -v /owned/test-bin:/coverage-test-bin:ro "* ]]
+[[ " ${runner_payload_args[*]} " == *" -e CAESIUM_INTEGRATION_TEST_BINARY=/coverage-test-bin/integration.test "* ]]
+'''
+        env = os.environ.copy()
+        env.update(
+            ID='owned', CANDIDATE_SHA='a' * 40, PLATFORM='linux/amd64',
+            BUILDER_RUN_IMAGE='sha256:' + 'b' * 64, CAESIUM_MAINTENANCE_JOURNEYS_REQUIRED='true',
+        )
+        result = subprocess.run(['/bin/bash', '-c', wrapper], env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_parallel_pool_bounds_concurrency_and_attaches_all_five_lanes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = r'''set -euo pipefail
+source "$1"
+RAW="$2/raw"
+ARTIFACTS="$2/artifacts"
+AUDIT="$2/audit"
+ACTIVE_DIR="$2/active"
+MAX_FILE="$2/max_active"
+ID=run5
+CANDIDATE_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+IMAGE_ID=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+COVERAGE_JOURNEY_MAX_PARALLEL=2
+mkdir -p "$RAW/journeys" "$ARTIFACTS/journeys" "$AUDIT" "$ACTIVE_DIR"
+coverage_journey_log_redacted() { cat; }
+coverage_journey_fail() { return 1; }
+cleanup_coverage_journeys() { return 0; }
+pool_lane() {
+  local lane="$1"
+  touch "$ACTIVE_DIR/$lane"
+  local count
+  count="$(ls -1 "$ACTIVE_DIR" | wc -l | awk '{print $1}')"
+  printf '%s\n' "$count" >>"$MAX_FILE"
+  sleep 0.15
+  rm -f "$ACTIVE_DIR/$lane"
+  mkdir -p "$RAW/journeys/$lane/cli" "$RAW/journeys/$lane/server"
+  python3 - "$RAW/journeys/$lane/provenance.json" "$lane" "$CANDIDATE_SHA" "$IMAGE_ID" <<'PY'
+import json, pathlib, sys
+path, lane, candidate, image = sys.argv[1:]
+pathlib.Path(path).write_text(json.dumps({
+  'source':'integration-journey', 'lane':lane, 'complete':True,
+  'candidate_sha':candidate, 'image_id':image,
+  'raw':{'cli':'cli', 'server':'server'}}))
+PY
+}
+c1=(pool_lane local)
+c2=(pool_lane distributed)
+c3=(pool_lane owner-memory)
+c4=(pool_lane auth)
+c5=(pool_lane git-sync)
+coverage_journey_run_parallel_pair pool5 \
+  local ${#c1[@]} "${c1[@]}" \
+  distributed ${#c2[@]} "${c2[@]}" \
+  owner-memory ${#c3[@]} "${c3[@]}" \
+  auth ${#c4[@]} "${c4[@]}" \
+  git-sync ${#c5[@]} "${c5[@]}"
+printf 'NAMES=%s\nMAX=%s\n' "${COVERAGE_JOURNEY_NAMES[*]}" "$(sort -n "$MAX_FILE" | tail -n 1)"
+'''
+            result = subprocess.run(
+                ['/bin/bash', '-c', script, 'pool5', str(JOURNEY_SHELL), tmp],
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertIn('NAMES=local distributed owner-memory auth git-sync', result.stdout)
+            max_line = next(ln for ln in result.stdout.splitlines() if ln.startswith('MAX='))
+            self.assertLessEqual(int(max_line.split('=', 1)[1]), 2)
+
+    def test_git_sync_runs_outside_parallel_workers_to_preserve_signal_cleanup(self):
+        source = (ROOT / 'scripts/coverage-journeys.sh').read_text()
+        block = source.split('coverage_journey_run_parallel_pair integration-lanes', 1)[1].split('|| return 1', 1)[0]
+        self.assertNotIn('git-sync', block)
+        after = source.split('backend_pid=$!', 1)[1].split('sso_log', 1)[0]
+        self.assertIn('coverage_journey_run_lane \\\n    git-sync git-sync', after)
+
     def test_restore_failure_and_lost_acknowledgement_never_clean_fixture(self):
         for mode in ('restore-fail','ack-fail','malformed-ack','remove-fail','mount-substituted'):
             with self.subTest(mode=mode): self.exercise(mode)

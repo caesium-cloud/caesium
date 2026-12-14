@@ -1,20 +1,27 @@
 # Accept a full builder image reference so local Podman images can be addressed via localhost/.
 ARG BUILDER_IMAGE=caesiumcloud/caesium-builder:latest
-FROM ${BUILDER_IMAGE} AS builder
+
+# -------- Console UI bundle (cached across Go-only changes) --------
+FROM ${BUILDER_IMAGE} AS ui-builder
 
 WORKDIR /bld/caesium
 
 # 1. Install npm deps (only re-runs when package files change)
 COPY ui/package.json ui/package-lock.json ./ui/
 RUN --mount=type=cache,target=/root/.npm \
-    cd ui && npm ci
+    cd ui && npm ci --prefer-offline
 
 # 2. Copy UI source and build (only re-runs when ui/ source changes)
 COPY ui/ ./ui/
 RUN cd ui && npm run build
 
-# 3. Copy all source and build Go binary
-#    ui/node_modules and ui/dist are in .dockerignore so COPY won't clobber them.
+# -------- Dynamic Go binary --------
+FROM ${BUILDER_IMAGE} AS builder
+
+WORKDIR /bld/caesium
+
+# ui/node_modules and ui/dist are in .dockerignore so COPY . . won't clobber ui/dist.
+COPY --from=ui-builder /bld/caesium/ui/dist ./ui/dist
 COPY . .
 RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /dist/bin/caesium ./
@@ -30,17 +37,16 @@ RUN ldd /dist/bin/caesium | tr -s '[:blank:]' '\n' | grep '^/' | \
 # host of the same architecture with no shared libraries at all, which is what
 # the GitHub Release artifacts (caesium-linux-amd64 / caesium-linux-arm64) ship.
 #
-# Compilation and validation reuse the `builder` stage above, so the UI bundle
-# and the Go module cache are already in place and only the link differs. The
-# final `cli-static` target exports only the validated executable. Nothing below
-# this line is reachable from `--target release` or `--target test`.
+# Static libs live in `cli-static-base` BEFORE `COPY . .` so Go edits never
+# invalidate `apk add`, and `cli-static-build` runs in parallel with the dynamic
+# `builder` Go compile once `ui-builder` produces `ui/dist`. The final
+# `cli-static` target exports only the validated executable. Nothing below this
+# line is reachable from `--target release` or `--target test`.
 #
 # Linux only: this stage compiles CGO against musl + an in-stage libdqlite.
 # Native macOS binaries (`caesium-darwin-arm64` / `caesium-darwin-amd64`) are
 # built through the separate macOS toolchain path in scripts/build-darwin-cli.sh.
-FROM builder AS cli-static-build
-# The builder stage ends in /dist (it collects the .so closure there).
-WORKDIR /bld/caesium
+FROM ${BUILDER_IMAGE} AS cli-static-base
 
 # Static counterparts of the shared libraries the dynamic build links.
 # libdqlite.a comes from the builder image itself (build/Dockerfile.build's
@@ -49,6 +55,11 @@ RUN apk add --no-cache \
     sqlite-static libuv-static lz4-static \
     zlib-static openssl-libs-static \
     file
+
+FROM cli-static-base AS cli-static-build
+WORKDIR /bld/caesium
+COPY --from=ui-builder /bld/caesium/ui/dist ./ui/dist
+COPY . .
 
 # Build tags:
 #   libsqlite3               mattn/go-sqlite3 links the system libsqlite3

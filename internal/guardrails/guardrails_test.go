@@ -121,6 +121,14 @@ func TestPinnedContainerImageVersionsAreConsistent(t *testing.T) {
 				lineNum++
 				line := scanner.Text()
 
+				// Fast pre-filter: avoid running 9 regexes on every line in the
+				// repository under -race when none of the pinned image names appear.
+				if !strings.Contains(line, "alpine") &&
+					!strings.Contains(line, "busybox") &&
+					!strings.Contains(line, "curlimages/curl") {
+					continue
+				}
+
 				// skip exempt lines
 				exempt := false
 				for _, pat := range exemptPatterns {
