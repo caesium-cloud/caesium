@@ -116,7 +116,17 @@ def context(env):
         require(len(parents) == 2 and parents[0] != parents[1] and parents[1] == head,
                 'CI pull request candidate parents are foreign')
     elif kind == 'push':
-        require(event.get('after') == candidate and head == candidate, 'CI push source is foreign')
+        after = event.get('after')
+        ref = event.get('ref')
+        head_commit = event.get('head_commit')
+        # An annotated tag push sets `after` to the tag object SHA while
+        # `head_commit.id` carries the peeled commit SHA (GITHUB_SHA).
+        annotated_tag = (
+            isinstance(ref, str) and ref.startswith('refs/tags/')
+            and isinstance(after, str) and bool(SHA.fullmatch(after))
+            and isinstance(head_commit, dict) and head_commit.get('id') == candidate
+        )
+        require((after == candidate or annotated_tag) and head == candidate, 'CI push source is foreign')
     elif kind == 'merge_group':
         require(event.get('merge_group', {}).get('head_sha') == candidate and head == candidate,
                 'CI merge group source is foreign')
