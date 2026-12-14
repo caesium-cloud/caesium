@@ -4377,14 +4377,17 @@ class ReleaseProcessTests(unittest.TestCase):
 
     def test_check_release_pr_script(self):
         script = str(ROOT / "scripts/check-release-pr.py")
-        r = subprocess.run([sys.executable, script, str(ROOT)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "helm/caesium").mkdir(parents=True)
             (root / "docs").mkdir(parents=True)
             (root / ".release-please-manifest.json").write_text('{"." : "1.2.0"}\n')
+            (root / "helm/caesium/Chart.yaml").write_text('version: 1.2.0\nappVersion: "v1.2.0"\n')
+            (root / "CHANGELOG.md").write_text("# Changelog\n\n## [1.2.0] (2026-01-01)\n")
+            (root / "docs/upgrade-notes.md").write_text("## v1.2.0: something\n")
+            r = subprocess.run([sys.executable, script, str(root)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
             (root / "helm/caesium/Chart.yaml").write_text('version: 1.1.0\nappVersion: "v1.1.0"\n')
             (root / "CHANGELOG.md").write_text("# Changelog\n\n## [1.1.0] (2026-01-01)\n")
             (root / "docs/upgrade-notes.md").write_text("## Unreleased: something\n")
