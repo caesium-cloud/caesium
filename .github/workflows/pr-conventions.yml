@@ -36,13 +36,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      # The title was checked when the PR entered the queue; the queue's
-      # squash commit reuses it, so there is nothing new to check here.
-      - name: Merge queue
-        if: github.event_name == 'merge_group'
-        run: echo "PR title already checked on the pull_request event."
       - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
       - name: Check the PR title is a Conventional Commit
         if: github.event_name == 'pull_request'
         env:
@@ -51,3 +47,19 @@ jobs:
       - name: Check the release PR is ready to tag
         if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'release-please--')
         run: python3 scripts/check-release-pr.py
+      # On merge_group the PR title was already checked when the PR entered the
+      # queue, but another queued PR may have added `## Unreleased:` upgrade
+      # notes after the release PR passed. Re-run release readiness whenever
+      # the queued diff touches .release-please-manifest.json.
+      - name: Check merge queue release readiness
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- .release-please-manifest.json | grep -q .; then
+            python3 scripts/check-release-pr.py
+          else
+            echo "No release bump in merge_group diff; PR title already checked on pull_request."
+          fi

@@ -4346,6 +4346,13 @@ class ReleaseProcessTests(unittest.TestCase):
         rp_step = next(s for s in steps if s.get("uses", "").startswith("googleapis/release-please-action@"))
         self.assertEqual(rp_step["with"]["token"], f"${{{{ steps.{app_step['id']}.outputs.token }}}}")
 
+        pc = yaml.safe_load((ROOT / ".github/workflows/pr-conventions.yml").read_text())
+        mg_step = next(s for s in pc["jobs"]["pr-conventions"]["steps"]
+                       if s.get("name") == "Check merge queue release readiness")
+        self.assertEqual(mg_step["if"], "github.event_name == 'merge_group'")
+        self.assertIn(".release-please-manifest.json", mg_step["run"])
+        self.assertIn("scripts/check-release-pr.py", mg_step["run"])
+
     def test_ci_triggers_and_publish_permissions(self):
         for event in ("push", "pull_request"):
             branches = WORKFLOW[True][event]["branches"]
