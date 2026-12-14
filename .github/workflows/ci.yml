@@ -282,7 +282,7 @@ jobs:
         run: |
           actionlint .github/workflows/ci.yml .github/workflows/qualification-lanes.yml .github/workflows/testing-qualification.yml
           python3 -m pip install PyYAML==6.0.3
-          python3 -m unittest discover -s scripts -p 'test_*.py' -v
+          python3 scripts/run-ci-tests.py -s scripts -p 'test_*.py' -v
           bash scripts/test_helm_pod_replacement_membership.sh
 
   builder:
@@ -472,7 +472,9 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, builder-arm64]
+    # Bake constructs its own candidate-bound ci-builder graph (same as amd64
+    # `images`), so arm64 product images never need to wait on `builder-arm64`.
+    needs: [changes]
     if: needs.changes.outputs.images == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
@@ -676,7 +678,19 @@ jobs:
       - uses: ./.github/actions/load-docker-images
         with:
           name: reagent-toolchain-amd64
+      - name: Restore Go and golangci-lint build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/caesium-lint-gocache
+            ${{ runner.temp }}/caesium-golangci-lint-cache
+          key: lint-cache-v1-amd64-${{ hashFiles('go.sum', 'build/Dockerfile.build', '.golangci.yml') }}
+          restore-keys: |
+            lint-cache-v1-amd64-
       - name: Lint
+        env:
+          CAESIUM_GOCACHE: ${{ runner.temp }}/caesium-lint-gocache
+          CAESIUM_GOLANGCI_LINT_CACHE: ${{ runner.temp }}/caesium-golangci-lint-cache
         run: just tag=${{ env.IMAGE_TAG }}-amd64 lint
       - name: Lint reagents module
         run: just tag=${{ env.IMAGE_TAG }}-amd64 reagents-lint
@@ -712,11 +726,22 @@ jobs:
       - uses: ./.github/actions/load-docker-images
         with:
           name: reagent-toolchain-amd64
+      - name: Restore Go unit-test build cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/caesium-unit-gocache
+          key: unit-gocache-v1-amd64-${{ hashFiles('go.sum', 'build/Dockerfile.build') }}
+          restore-keys: |
+            unit-gocache-v1-amd64-
       - name: Unit tests
+        env:
+          CAESIUM_GOCACHE: ${{ runner.temp }}/caesium-unit-gocache
         run: just tag=${{ env.IMAGE_TAG }}-amd64 unit-test
       - name: Reagents unit tests
         run: just tag=${{ env.IMAGE_TAG }}-amd64 reagents-test
       - name: Hermetic integration-tagged unit tests
+        env:
+          CAESIUM_GOCACHE: ${{ runner.temp }}/caesium-unit-gocache
         run: just tag=${{ env.IMAGE_TAG }}-amd64 tagged-unit-test
 
   unit-test-arm64:
@@ -730,9 +755,20 @@ jobs:
       - uses: ./.github/actions/load-docker-images
         with:
           name: builder-arm64
+      - name: Restore Go unit-test build cache (arm64)
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/caesium-unit-gocache
+          key: unit-gocache-v1-arm64-${{ hashFiles('go.sum', 'build/Dockerfile.build') }}
+          restore-keys: |
+            unit-gocache-v1-arm64-
       - name: Unit tests (arm64)
+        env:
+          CAESIUM_GOCACHE: ${{ runner.temp }}/caesium-unit-gocache
         run: just tag=${{ env.IMAGE_TAG }}-arm64 unit-test
       - name: Hermetic integration-tagged unit tests (arm64)
+        env:
+          CAESIUM_GOCACHE: ${{ runner.temp }}/caesium-unit-gocache
         run: just tag=${{ env.IMAGE_TAG }}-arm64 tagged-unit-test
 
   ui-test:
@@ -903,11 +939,16 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Restore Playwright browser cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-v1-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
       - name: Install UI dependencies and browsers
         id: dependencies
         working-directory: ui
         run: |
-          npm ci
+          npm ci --prefer-offline
           npx playwright install --with-deps chromium
       - name: Pre-pull job images
         id: job-images
@@ -1167,11 +1208,16 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Restore Playwright browser cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-v1-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
       - name: Install UI dependencies and browsers
         id: dependencies
         run: |
           cd ui
-          npm ci
+          npm ci --prefer-offline
           npx playwright install --with-deps chromium
       - name: Pre-pull job images
         id: job-images
@@ -1329,7 +1375,9 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, builder]
+    # Bake constructs its own candidate-bound ci-builder graph, so the fixture
+    # producer never needs to wait on the full `builder` job.
+    needs: [changes]
     if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -1390,6 +1438,11 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Restore Playwright browser cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-v1-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
       - name: Raise inotify limits for kind
         run: sudo sysctl -w fs.inotify.max_user_watches=655360 fs.inotify.max_user_instances=1280
       - name: Install isolated cluster tools
@@ -1455,11 +1508,16 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Restore Playwright browser cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-v1-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
       - name: Install UI dependencies and browsers
         id: dependencies
         run: |
           cd ui
-          npm ci
+          npm ci --prefer-offline
           npx playwright install --with-deps chromium
       - name: Start the Keycloak lane
         id: server
@@ -1587,7 +1645,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -1710,7 +1768,7 @@ jobs:
           docker cp "$ctr":/bin/caesium .tmp/caesium-cli/caesium
           docker rm -f "$ctr"
           chmod +x .tmp/caesium-cli/caesium
-      - name: Full integration suite (Kubernetes, shard ${{ matrix.shard }}/3)
+      - name: Full integration suite (Kubernetes, shard ${{ matrix.shard }}/5)
         run: |
           set -euo pipefail
           mkdir -p .tmp
@@ -1718,7 +1776,7 @@ jobs:
           docker run --rm \
             -v "$(pwd)":/bld/caesium \
             -e CAESIUM_TEST_SHARD_INDEX=${{ matrix.shard }} \
-            -e CAESIUM_TEST_SHARD_COUNT=3 \
+            -e CAESIUM_TEST_SHARD_COUNT=5 \
             -e CAESIUM_TEST_ENGINE=kubernetes \
             -e CAESIUM_K8S_RWX_ENABLED=true \
             -e CAESIUM_RESOURCE_STRESS_IMAGE=caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64 \
@@ -2233,6 +2291,11 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Restore Playwright browser cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-v1-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
       - name: Install Chromium for the browser journey
         working-directory: ui
         run: |
@@ -2241,6 +2304,34 @@ jobs:
       # Keep the engine pair identical to the native image producers.
       - name: Install qualified native Docker runtime
         run: python3 scripts/setup-ci-docker.py
+      # Seed the default BuildKit daemon's Go and npm cache mounts so
+      # Dockerfile.connector-fixture and Dockerfile.coverage reuse compiled
+      # dependencies across runs instead of cold-building from scratch.
+      - name: Restore coverage BuildKit compilation cache
+        id: coverage-buildkit-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/caesium-coverage-buildkit-cache
+          key: compile-v1-coverage-amd64-${{ hashFiles('build/Dockerfile.build', 'build/Dockerfile.coverage', 'build/Dockerfile.connector-fixture', 'go.mod', 'go.sum', 'ui/package-lock.json') }}
+          restore-keys: |
+            compile-v1-coverage-amd64-
+      - uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+        with:
+          builder: default
+          scratch-dir: ${{ runner.temp }}/caesium-coverage-cache-dance
+          cache-map: |
+            {
+              "${{ runner.temp }}/caesium-coverage-buildkit-cache/go": "/root/.cache/go-build",
+              "${{ runner.temp }}/caesium-coverage-buildkit-cache/npm": "/root/.npm"
+            }
+          skip-extraction: ${{ steps.coverage-buildkit-cache.outputs.cache-hit == 'true' }}
+      - name: Restore coverage test-binary Go build cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/caesium-coverage-gocache
+          key: coverage-gocache-v1-amd64-${{ hashFiles('go.sum', 'build/Dockerfile.build') }}
+          restore-keys: |
+            coverage-gocache-v1-amd64-
       - uses: ./.github/actions/load-docker-images
         with:
           name: builder-amd64
@@ -2646,6 +2737,7 @@ jobs:
       - name: Coverage collection against the ratchets
         env:
           CAESIUM_RESOURCE_STRESS_IMAGE: caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64
+          CAESIUM_COVERAGE_GOCACHE: ${{ runner.temp }}/caesium-coverage-gocache
         run: just tag=${{ env.IMAGE_TAG }}-amd64 coverage-ratchets
       - name: Upload lane report
         if: always()

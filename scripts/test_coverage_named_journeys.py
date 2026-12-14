@@ -219,6 +219,7 @@ docker() {
 }
 coverage_journey_track_id() { [[ "$1" == "$cli_ctr" ]]; }
 coverage_journey_remove_owned() { [[ "$1" == "$cli_ctr" ]]; }
+coverage_journey_prepare_test_binary() { return 0; }
 coverage_journey_run_lane() { printf 'unexpected native lane dispatch\n' >&2; return 1; }
 python3() {
   [[ "$#" -eq 2 && "$1" == - && "$2" == "$cli_dir/caesium" ]] || {

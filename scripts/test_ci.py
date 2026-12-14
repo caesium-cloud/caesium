@@ -277,12 +277,13 @@ class WorkflowTests(unittest.TestCase):
 
     def test_ci_config_discovers_all_validator_tests(self):
         # Run 39527413068 reached only 896/952 passing tests before its 10m
-        # limit; retain full discovery with a bounded fifteen-minute budget.
+        # limit; retain full discovery across parallel workers with a bounded
+        # fifteen-minute budget.
         self.assertEqual(JOBS["ci-config"]["timeout-minutes"], 15)
         commands = [line.strip() for step in JOBS["ci-config"]["steps"]
                     for line in step.get("run", "").splitlines()
-                    if "unittest discover" in line]
-        self.assertEqual(commands, ["python3 -m unittest discover -s scripts -p 'test_*.py' -v"])
+                    if "run-ci-tests.py" in line or "unittest discover" in line]
+        self.assertEqual(commands, ["python3 scripts/run-ci-tests.py -s scripts -p 'test_*.py' -v"])
         # Execute the workflow's selector on an additional validator module. A
         # narrowed pattern would silently miss its failure and return success.
         with tempfile.TemporaryDirectory() as tmp:
@@ -576,8 +577,9 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(inputs["shard-count"], "${{ matrix.id == 'docker' && '3' || '' }}")
         for name in ("helm-integration-test", "podman-integration-test"):
             job = JOBS[name]
+            expected_shards = [1, 2, 3, 4, 5] if name == "helm-integration-test" else [1, 2, 3]
             self.assertFalse(job["strategy"]["fail-fast"])
-            self.assertEqual(job["strategy"]["matrix"]["shard"], [1, 2, 3])
+            self.assertEqual(job["strategy"]["matrix"]["shard"], expected_shards)
             runs = [step["run"] for step in job["steps"] if "sh scripts/integration-test.sh" in step.get("run", "")]
             self.assertEqual(len(runs), 4 if name == "helm-integration-test" else 1)
             full_suite = [run for run in runs if "CAESIUM_TEST_SHARD_INDEX=" in run]
@@ -586,7 +588,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("-testify.m", full_suite[0])
             self.assertIn("caesiumcloud/caesium-integration:", full_suite[0])
             self.assertIn("CAESIUM_TEST_SHARD_INDEX=${{ matrix.shard }}", full_suite[0])
-            self.assertIn("CAESIUM_TEST_SHARD_COUNT=3", full_suite[0])
+            self.assertIn(f"CAESIUM_TEST_SHARD_COUNT={len(expected_shards)}", full_suite[0])
 
     def test_distributed_kubernetes_deadlines_follow_the_full_local_suite(self):
         steps = JOBS["helm-integration-test"]["steps"]
@@ -802,15 +804,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('dockerfile = "build/Dockerfile.build"', builder)
         self.assertIn('target = "builder"', builder)
         self.assertIn('args = { TARGETARCH = CACHE_ARCH }', builder)
-        for name in ("release", "integration-runner", "robustness-runner"):
+        for name in ("release", "integration-runner", "robustness-runner", "connector-fixture"):
             with self.subTest(target=name):
                 target = override.split(f'target "{name}"', 1)[1].split('\n}', 1)[0]
                 self.assertIn('BUILDER_IMAGE = "ci-builder"', target)
                 self.assertIn('contexts = { ci-builder = "target:ci-builder" }', target)
-        # Only the measured amd64 product edge changes; other producer and
-        # architecture ordering keeps its existing contract.
-        self.assertEqual(JOBS["images-arm64"]["needs"], ["changes", "builder-arm64"])
-        self.assertEqual(JOBS["connector-fixture-images"]["needs"], ["changes", "builder"])
+        # arm64 product images and connector-fixture-images also bake against
+        # their own candidate-bound ci-builder graph without waiting on the full
+        # builder jobs.
+        self.assertEqual(JOBS["images-arm64"]["needs"], ["changes"])
+        self.assertEqual(JOBS["connector-fixture-images"]["needs"], ["changes"])
 
     def test_integration_consumers_do_not_download_compilers(self):
         action = yaml.safe_load((ROOT / ".github/actions/run-integration/action.yml").read_text())
@@ -908,7 +911,7 @@ class ConnectorsLaneWiringTests(unittest.TestCase):
 
     def test_fixture_producer_is_independent_and_parallel_requires_loaded_cohort(self):
         producer = JOBS["connector-fixture-images"]
-        self.assertEqual(set(producer["needs"]), {"changes", "builder"})
+        self.assertEqual(set(producer["needs"]), {"changes"})
         self.assertEqual(producer["if"], JOBS["connectors"]["if"])
         bake = next(step["with"] for step in producer["steps"]
                     if step.get("uses") == "./.github/actions/bake-images")
@@ -1096,8 +1099,8 @@ class EarlyEvidenceLaneTests(unittest.TestCase):
             "integration-test-owner-memory",
             "integration-test-infra",
         } <= recipes, recipes)
-        for name in ("helm-integration-test", "podman-integration-test"):
-            self.assertEqual(JOBS[name]["strategy"]["matrix"]["shard"], [1, 2, 3])
+        self.assertEqual(JOBS["helm-integration-test"]["strategy"]["matrix"]["shard"], [1, 2, 3, 4, 5])
+        self.assertEqual(JOBS["podman-integration-test"]["strategy"]["matrix"]["shard"], [1, 2, 3])
 
     def test_runner_image_compiles_the_subpackage_with_integration_tags(self):
         dockerfile = (ROOT / "build/Dockerfile.robustness").read_text()

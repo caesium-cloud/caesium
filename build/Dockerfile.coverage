@@ -27,7 +27,7 @@ WORKDIR /bld/caesium
 # server. Stubbing dist would make Console journeys hollow.
 COPY ui/package.json ui/package-lock.json ./ui/
 RUN --mount=type=cache,target=/root/.npm \
-    cd ui && npm ci
+    cd ui && npm ci --prefer-offline
 COPY ui/ ./ui/
 RUN cd ui && npm run build
 

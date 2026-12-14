@@ -20,7 +20,7 @@ import (
 )
 
 // Milliseconds, using the maximum observed across Docker amd64/arm64, Podman,
-// and Kubernetes in https://github.com/caesium-cloud/caesium/actions/runs/34236365746.
+// and Kubernetes in https://github.com/caesium-cloud/caesium/actions/runs/49173372846.
 // The minute-idle SSE scenario uses its fixed wait as an initial estimate.
 // These are scheduling hints, never an allowlist. New scenarios get a positive
 // default cost; deleted scenarios are ignored. See docs/ci.md for refreshing.
@@ -133,7 +133,7 @@ func configureIntegrationShard(t *testing.T, s any) {
 func TestIntegrationShardPartition(t *testing.T) {
 	s := new(IntegrationTestSuite)
 	typ := reflect.TypeOf(s)
-	for _, count := range []int{1, 2, 3, 4} {
+	for _, count := range []int{1, 2, 3, 4, 5} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			seen := map[string]int{}
 			for index := 1; index <= count; index++ {

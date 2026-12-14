@@ -143,35 +143,8 @@ coverage_journey_run_local_retry() {
   COVERAGE_JOURNEY_NAMES+=("local-retry")
 }
 
-coverage_journey_run_backends() {
-  local output="$RAW/journeys/backends"
-  local driver_log="$ARTIFACTS/journeys/backend-driver.log"
-  local rc=0 path
-  if [[ "$CONTAINER_CLI" != "docker" ]]; then
-    coverage_journey_fail "real backend coverage requires the same Docker daemon as the candidate image"
-    return 1
-  fi
-  if [[ ! "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" =~ ^[0-9a-f]{64}$ || ! "$PRODUCER_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-    coverage_journey_fail "backend evidence is not bound to staged inputs and the verified producer context"
-    return 1
-  fi
-  if [[ -e "$output" || -L "$output" ]]; then
-    coverage_journey_fail "refusing pre-existing backend raw artifact path $output"
-    return 1
-  fi
-  log "running actual Kubernetes and Podman coverage journeys on $PLATFORM"
-  set +e
-  python3 "$ROOT/scripts/coverage-backends.py" \
-    --context "$PRODUCER_CONTEXT" \
-    --context-sha256 "$PRODUCER_CONTEXT_SHA256" \
-    --inputs "$COVERAGE_BACKEND_PRODUCER_INPUTS" \
-    --inputs-sha256 "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" \
-    --output "$output" \
-    --backend both \
-    --gate \
-    --run >"$driver_log" 2>&1
-  rc=$?
-  set -e
+coverage_journey_run_backends_validate() {
+  local output="$1" driver_log="$2" rc="$3" path
   if [[ "$rc" -ne 0 ]]; then
     log "real backend coverage driver failed; sanitized diagnostic follows"
     coverage_journey_log_redacted <"$driver_log" >&2
@@ -213,6 +186,38 @@ PY
     return 1
   }
   COVERAGE_JOURNEY_NAMES+=(backend-kubernetes backend-podman)
+}
+
+coverage_journey_run_backends() {
+  local output="$RAW/journeys/backends"
+  local driver_log="$ARTIFACTS/journeys/backend-driver.log"
+  local rc=0
+  if [[ "$CONTAINER_CLI" != "docker" ]]; then
+    coverage_journey_fail "real backend coverage requires the same Docker daemon as the candidate image"
+    return 1
+  fi
+  if [[ ! "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" =~ ^[0-9a-f]{64}$ || ! "$PRODUCER_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+    coverage_journey_fail "backend evidence is not bound to staged inputs and the verified producer context"
+    return 1
+  fi
+  if [[ -e "$output" || -L "$output" ]]; then
+    coverage_journey_fail "refusing pre-existing backend raw artifact path $output"
+    return 1
+  fi
+  log "running actual Kubernetes and Podman coverage journeys on $PLATFORM"
+  set +e
+  python3 "$ROOT/scripts/coverage-backends.py" \
+    --context "$PRODUCER_CONTEXT" \
+    --context-sha256 "$PRODUCER_CONTEXT_SHA256" \
+    --inputs "$COVERAGE_BACKEND_PRODUCER_INPUTS" \
+    --inputs-sha256 "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" \
+    --output "$output" \
+    --backend both \
+    --gate \
+    --run >"$driver_log" 2>&1
+  rc=$?
+  set -e
+  coverage_journey_run_backends_validate "$output" "$driver_log" "$rc"
 }
 
 coverage_journey_fail() {
@@ -1313,8 +1318,16 @@ PY
   fi
 
   log "building uninstrumented Git fixture helper in the pinned builder image"
+  local -a git_helper_cache_args=()
+  if [[ -n "${CAESIUM_COVERAGE_GOCACHE:-}" && ! -L "$CAESIUM_COVERAGE_GOCACHE" ]]; then
+    mkdir -p "$CAESIUM_COVERAGE_GOCACHE"
+    if [[ -d "$CAESIUM_COVERAGE_GOCACHE" && ! -L "$CAESIUM_COVERAGE_GOCACHE" ]]; then
+      git_helper_cache_args+=(-v "$CAESIUM_COVERAGE_GOCACHE:/root/.cache/go-build")
+    fi
+  fi
   if ! coverage_journey_run_builder_prep "${ID}-journey-git-helper-build" git-prep-build "$helper_log" 900 \
     --network none \
+    ${git_helper_cache_args[@]+"${git_helper_cache_args[@]}"} \
     -v "$ROOT:/source:ro" -v "$COVERAGE_GIT_HELPER_DIR:/fixture-bin" -w /source \
     -e GOTOOLCHAIN=local -e GOPROXY=off -e GOFLAGS=-buildvcs=false \
     "$BUILDER_RUN_IMAGE" go build -tags=integration -o /fixture-bin/git-source ./test/fixtures/git-source \
@@ -1652,6 +1665,12 @@ coverage_journey_run_lane() {
         # one run); requireMarketingQuota fails, not skips, without this signal.
         runner_payload_args+=(-e CAESIUM_IT_POLICY_FIXTURE=coverage-secret-glob)
       fi
+      if [[ -n "${COVERAGE_JOURNEY_TEST_BINARY:-}" ]]; then
+        runner_payload_args+=(
+          -v "$(dirname "$COVERAGE_JOURNEY_TEST_BINARY"):/coverage-test-bin:ro"
+          -e "CAESIUM_INTEGRATION_TEST_BINARY=/coverage-test-bin/$(basename "$COVERAGE_JOURNEY_TEST_BINARY")"
+        )
+      fi
       runner_payload_args+=("$BUILDER_RUN_IMAGE" sh scripts/integration-test.sh -test.run "$pattern")
       runner_args=(
         run --pull=never --rm --platform "$PLATFORM"
@@ -1773,6 +1792,47 @@ coverage_journey_run_lane() {
   COVERAGE_JOURNEY_CLI_DIRS+=("$cli_raw")
   COVERAGE_JOURNEY_SERVER_DIRS+=("$server_raw")
   COVERAGE_JOURNEY_NAMES+=("$lane")
+}
+
+coverage_journey_prepare_test_binary() {
+  # Compile the uninstrumented ./test integration test binary once in the
+  # pinned builder image so all five Go integration coverage lanes reuse it
+  # instead of paying five redundant cold CGO compilations.
+  local bin_dir build_log="$ARTIFACTS/journeys/integration-test-bin-build-$ID.log"
+  local -a cache_args=()
+  bin_dir="$(mktemp -d "$ARTIFACTS/coverage-test-bin-$ID.XXXXXX")" \
+    || { coverage_journey_fail "cannot allocate integration test binary directory"; return 1; }
+  COVERAGE_JOURNEY_TEMP_DIRS+=("$bin_dir")
+  chmod 0777 "$bin_dir" || { coverage_journey_fail "cannot prepare integration test binary directory"; return 1; }
+  if [[ -n "${CAESIUM_COVERAGE_GOCACHE:-}" && ! -L "$CAESIUM_COVERAGE_GOCACHE" ]]; then
+    mkdir -p "$CAESIUM_COVERAGE_GOCACHE"
+    if [[ -d "$CAESIUM_COVERAGE_GOCACHE" && ! -L "$CAESIUM_COVERAGE_GOCACHE" ]]; then
+      cache_args+=(-v "$CAESIUM_COVERAGE_GOCACHE:/root/.cache/go-build")
+    fi
+  fi
+  log "compiling uninstrumented integration test binary once in the pinned builder image"
+  if ! coverage_journey_with_prep_signal_cleanup coverage_journey_run_builder_prep \
+      "${ID}-journey-test-bin-build" test-bin-build "$build_log" 900 \
+      --network none \
+      ${cache_args[@]+"${cache_args[@]}"} \
+      -v "$ROOT:/source" \
+      -v "$bin_dir:/coverage-test-bin" \
+      -w /source \
+      -e GOTOOLCHAIN=local \
+      -e GOPROXY=off \
+      -e GOFLAGS=-buildvcs=false \
+      "$BUILDER_RUN_IMAGE" \
+      sh -c 'set -eu; trap "chmod -R a+rX /root/.cache/go-build 2>/dev/null || true" EXIT; mkdir -p ui/dist && touch ui/dist/index.html && go test -tags=integration -c -o /coverage-test-bin/integration.test ./test'; then
+    log "integration test binary compilation failed; sanitized diagnostic follows"
+    if [[ -f "$build_log" ]]; then coverage_journey_log_redacted <"$build_log" >&2; fi
+    return 1
+  fi
+  if [[ ! -x "$bin_dir/integration.test" || -L "$bin_dir/integration.test" ]]; then
+    coverage_journey_fail "pinned builder did not produce the integration test binary"
+    return 1
+  fi
+  COVERAGE_JOURNEY_TEST_BINARY="$bin_dir/integration.test"
+  export COVERAGE_JOURNEY_TEST_BINARY
 }
 
 run_coverage_journeys() {
@@ -2048,16 +2108,55 @@ PY
   local -a auth_lane_command=(coverage_journey_run_lane auth auth "$auth_pattern" "$auth_min_pass" "$cli_dir" "${auth_named_passes[@]}")
   local -a distributed_lane_command=(coverage_journey_run_lane distributed distributed "$distributed_pattern" "$distributed_min_pass" "$cli_dir" "${distributed_named_passes[@]}")
   local -a owner_lane_command=(coverage_journey_run_lane owner-memory owner-memory "$owner_pattern" "$owner_min_pass" "$cli_dir")
-  # Each pair has unique container labels/names, raw directories, test logs and
-  # server databases. Bound concurrency at two to shorten the critical path
-  # without flooding the hosted runner or merging incomplete lane evidence.
-  coverage_journey_run_parallel_pair local-auth local "${#local_lane_command[@]}" "${local_lane_command[@]}" auth "${#auth_lane_command[@]}" "${auth_lane_command[@]}" || return 1
-  coverage_journey_run_parallel_pair distributed-owner distributed "${#distributed_lane_command[@]}" "${distributed_lane_command[@]}" owner-memory "${#owner_lane_command[@]}" "${owner_lane_command[@]}" || return 1
+  local -a git_sync_lane_command=(
+    coverage_journey_run_lane git-sync git-sync
+    'TestIntegrationTestSuite/(TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes|TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests)'
+    2 "$cli_dir" TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests
+  )
+  # Compile ./test once before fanning out into isolated journey containers so
+  # the lanes do not redundantly compile the same integration test binary.
+  coverage_journey_prepare_test_binary || return 1
+  # Each lane has unique container labels/names, raw directories, test logs and
+  # server databases. Bound concurrency at three (longest lanes first) so auth
+  # and git-sync backfill the freed slots while local runs, without flooding
+  # the hosted runner or merging incomplete lane evidence.
+  coverage_journey_run_parallel_pair integration-lanes \
+    local "${#local_lane_command[@]}" "${local_lane_command[@]}" \
+    distributed "${#distributed_lane_command[@]}" "${distributed_lane_command[@]}" \
+    owner-memory "${#owner_lane_command[@]}" "${owner_lane_command[@]}" \
+    auth "${#auth_lane_command[@]}" "${auth_lane_command[@]}" \
+    git-sync "${#git_sync_lane_command[@]}" "${git_sync_lane_command[@]}" || return 1
 
-  coverage_journey_run_lane \
-    git-sync git-sync \
-    'TestIntegrationTestSuite/(TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes|TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests)' \
-    2 "$cli_dir" TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests || return 1
+  # Start the isolated Kubernetes + Podman backend journeys concurrently with
+  # the persistent SSO and local-retry journeys (each owns disjoint networks,
+  # containers, and output directories), then join and validate all three.
+  local backend_output="$RAW/journeys/backends"
+  local backend_driver_log="$ARTIFACTS/journeys/backend-driver.log"
+  local backend_pid="" backend_rc=0 wave2_rc=0
+  if [[ "$CONTAINER_CLI" != "docker" ]]; then
+    coverage_journey_fail "real backend coverage requires the same Docker daemon as the candidate image"
+    return 1
+  fi
+  if [[ ! "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" =~ ^[0-9a-f]{64}$ || ! "$PRODUCER_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+    coverage_journey_fail "backend evidence is not bound to staged inputs and the verified producer context"
+    return 1
+  fi
+  if [[ -e "$backend_output" || -L "$backend_output" ]]; then
+    coverage_journey_fail "refusing pre-existing backend raw artifact path $backend_output"
+    return 1
+  fi
+  log "running actual Kubernetes and Podman coverage journeys on $PLATFORM (concurrent with SSO and local-retry)"
+  python3 "$ROOT/scripts/coverage-backends.py" \
+    --context "$PRODUCER_CONTEXT" \
+    --context-sha256 "$PRODUCER_CONTEXT_SHA256" \
+    --inputs "$COVERAGE_BACKEND_PRODUCER_INPUTS" \
+    --inputs-sha256 "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" \
+    --output "$backend_output" \
+    --backend both \
+    --gate \
+    --run >"$backend_driver_log" 2>&1 &
+  backend_pid=$!
+  COVERAGE_JOURNEY_WORKER_PIDS+=("$backend_pid")
 
   local sso_log sso_rc
   sso_log="$(mktemp "$ARTIFACTS/journeys/sso-driver-$ID.XXXXXX.log")" \
@@ -2084,16 +2183,18 @@ PY
   if [[ "$sso_rc" -ne 0 ]]; then
     log "persistent SSO journey failed; sanitized driver log follows"
     coverage_journey_log_redacted <"$sso_log" >&2
-    return 1
+    wave2_rc=1
+  else
+    coverage_journey_log_redacted <"$sso_log"
   fi
-  coverage_journey_log_redacted <"$sso_log"
   local sso_record="$RAW/journeys/sso/provenance.json"
   local sso_cli_list="$RAW/journeys/sso/cli-dirs.txt"
   local sso_server_list="$RAW/journeys/sso/server-dirs.txt"
-  if ! SSO_RECORD_SHA="$CANDIDATE_SHA" SSO_RECORD_IMAGE_ID="$IMAGE_ID" SSO_RECORD_RUN_ID="$ID" \
-      SSO_RECORD_INPUTS_SHA256="$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" \
-      SSO_RECORD_RAW_ROOT="$RAW" \
-      python3 - "$sso_record" "$COVERAGE_BACKEND_PRODUCER_INPUTS" "$sso_cli_list" "$sso_server_list" <<'PY'
+  if [[ "$wave2_rc" -eq 0 ]]; then
+    if ! SSO_RECORD_SHA="$CANDIDATE_SHA" SSO_RECORD_IMAGE_ID="$IMAGE_ID" SSO_RECORD_RUN_ID="$ID" \
+        SSO_RECORD_INPUTS_SHA256="$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" \
+        SSO_RECORD_RAW_ROOT="$RAW" \
+        python3 - "$sso_record" "$COVERAGE_BACKEND_PRODUCER_INPUTS" "$sso_cli_list" "$sso_server_list" <<'PY'
 import datetime
 import hashlib
 import json
@@ -2393,23 +2494,36 @@ for path, values in ((cli_list_path, cli_dirs), (server_list_path, server_dirs))
         stream.writelines(value + "\n" for value in values)
 PY
   then
-    coverage_journey_fail "persistent SSO provenance is missing or inconsistent"
+      coverage_journey_fail "persistent SSO provenance is missing or inconsistent"
+      wave2_rc=1
+    fi
+  fi
+  if [[ "$wave2_rc" -eq 0 ]]; then
+    local process_dir
+    while IFS= read -r process_dir; do
+      [[ -n "$process_dir" ]] && COVERAGE_JOURNEY_CLI_DIRS+=("$RAW/$process_dir")
+    done <"$sso_cli_list"
+    while IFS= read -r process_dir; do
+      [[ -n "$process_dir" ]] && COVERAGE_JOURNEY_SERVER_DIRS+=("$RAW/$process_dir")
+    done <"$sso_server_list"
+    COVERAGE_JOURNEY_NAMES+=(sso)
+    coverage_journey_run_local_retry || wave2_rc=1
+  fi
+
+  # Always join the concurrent Kubernetes/Podman backend driver before
+  # returning, then validate its provenance and raw profiles in the parent.
+  if [[ "$wave2_rc" -ne 0 ]]; then
+    kill -TERM "$backend_pid" 2>/dev/null || true
+  fi
+  set +e
+  wait "$backend_pid"
+  backend_rc=$?
+  set -e
+  COVERAGE_JOURNEY_WORKER_PIDS=()
+  if [[ "$wave2_rc" -ne 0 ]]; then
     return 1
   fi
-  local process_dir
-  while IFS= read -r process_dir; do
-    [[ -n "$process_dir" ]] && COVERAGE_JOURNEY_CLI_DIRS+=("$RAW/$process_dir")
-  done <"$sso_cli_list"
-  while IFS= read -r process_dir; do
-    [[ -n "$process_dir" ]] && COVERAGE_JOURNEY_SERVER_DIRS+=("$RAW/$process_dir")
-  done <"$sso_server_list"
-  COVERAGE_JOURNEY_NAMES+=(sso)
-
-  # Kubernetes and Podman contributions are produced as independent real
-  # public-surface journeys, then provenance-checked before their raw profiles
-  # join these exact candidate-image CLI/server merges.
-  coverage_journey_run_backends || return 1
-  coverage_journey_run_local_retry || return 1
+  coverage_journey_run_backends_validate "$backend_output" "$backend_driver_log" "$backend_rc" || return 1
 
   coverage_journey_write_manifest_required "$RAW/journeys/manifest.json" "$RAW/journeys" || return 1
   log "collected seven exact-image real integration journeys; original process raws retained"
@@ -2523,45 +2637,113 @@ PY
 coverage_journey_run_parallel_pair() {
   local pair="$1"
   shift
-  local first_lane="$1" first_count="$2" second_lane second_count index
-  shift 2
-  local -a first_command=() second_command=()
-  for ((index = 0; index < first_count; index++)); do
-    first_command+=("$1")
-    shift
+  local -a lanes=() offsets=() counts=() all_args=() logs=() pids=() rcs=()
+  local lane argc index offset=0
+  while (($#)); do
+    [[ "$#" -ge 2 ]] || { coverage_journey_fail "malformed parallel lane invocation for '$pair'"; return 1; }
+    lane="$1"
+    argc="$2"
+    shift 2
+    [[ "$argc" =~ ^[0-9]+$ && "$argc" -ge 1 && "$argc" -le "$#" ]] \
+      || { coverage_journey_fail "invalid parallel lane command length for '$lane'"; return 1; }
+    lanes+=("$lane")
+    offsets+=("$offset")
+    counts+=("$argc")
+    for ((index = 0; index < argc; index++)); do
+      all_args+=("$1")
+      shift
+    done
+    offset=$((offset + argc))
   done
-  second_lane="$1"
-  second_count="$2"
-  shift 2
-  for ((index = 0; index < second_count; index++)); do
-    second_command+=("$1")
-    shift
-  done
-  local first_log="$ARTIFACTS/journeys/parallel-$pair-first-$ID.log"
-  local second_log="$ARTIFACTS/journeys/parallel-$pair-second-$ID.log"
-  local first_pid second_pid first_rc=0 second_rc=0
+  local total="${#lanes[@]}"
+  ((total >= 1)) || { coverage_journey_fail "parallel journey group '$pair' has no lanes"; return 1; }
+  local max_jobs="${COVERAGE_JOURNEY_MAX_PARALLEL:-3}"
+  [[ "$max_jobs" =~ ^[0-9]+$ && "$max_jobs" -ge 1 ]] || max_jobs=3
+
   coverage_journey_enable_parallel_resource_tracking || return 1
-  [[ ! -e "$first_log" && ! -L "$first_log" && ! -e "$second_log" && ! -L "$second_log" ]] || {
-    coverage_journey_fail "refusing pre-existing parallel lane logs"
-    return 1
-  }
-  coverage_journey_run_parallel_worker "${first_command[@]}" >"$first_log" 2>&1 &
-  first_pid=$!
-  COVERAGE_JOURNEY_WORKER_PIDS+=("$first_pid")
-  coverage_journey_run_parallel_worker "${second_command[@]}" >"$second_log" 2>&1 &
-  second_pid=$!
-  COVERAGE_JOURNEY_WORKER_PIDS+=("$second_pid")
-  wait "$first_pid" || first_rc=$?
-  wait "$second_pid" || second_rc=$?
-  COVERAGE_JOURNEY_WORKER_PIDS=()
-  coverage_journey_log_redacted <"$first_log"
-  coverage_journey_log_redacted <"$second_log"
-  if [[ "$first_rc" -ne 0 || "$second_rc" -ne 0 ]]; then
-    coverage_journey_fail "parallel journey pair '$pair' failed (first=$first_rc second=$second_rc)"
+  for ((index = 0; index < total; index++)); do
+    local log_path="$ARTIFACTS/journeys/parallel-$pair-${lanes[$index]}-$ID.log"
+    [[ ! -e "$log_path" && ! -L "$log_path" ]] || {
+      coverage_journey_fail "refusing pre-existing parallel lane log $log_path"
+      return 1
+    }
+    logs+=("$log_path")
+    pids+=("")
+    rcs+=("")
+  done
+
+  local next_to_launch=0 completed=0 active=0
+  local -a active_indices=()
+  while ((completed < total)); do
+    while ((next_to_launch < total && active < max_jobs)); do
+      local cmd_offset="${offsets[$next_to_launch]}"
+      local cmd_count="${counts[$next_to_launch]}"
+      local -a cmd=("${all_args[@]:$cmd_offset:$cmd_count}")
+      coverage_journey_run_parallel_worker "${cmd[@]}" >"${logs[$next_to_launch]}" 2>&1 &
+      pids[$next_to_launch]=$!
+      active_indices+=("$next_to_launch")
+      COVERAGE_JOURNEY_WORKER_PIDS+=("${pids[$next_to_launch]}")
+      next_to_launch=$((next_to_launch + 1))
+      active=$((active + 1))
+    done
+    # Fast path when no further lanes are queued: block on wait in order.
+    if ((next_to_launch == total)); then
+      local -a remaining=("${active_indices[@]}")
+      active_indices=()
+      for index in "${remaining[@]}"; do
+        local wrc=0
+        wait "${pids[$index]}" || wrc=$?
+        rcs[$index]="$wrc"
+        completed=$((completed + 1))
+        active=$((active - 1))
+      done
+      COVERAGE_JOURNEY_WORKER_PIDS=()
+      break
+    fi
+    # Bounded-pool path: reap any finished worker and immediately backfill.
+    local reaped=0
+    local -a still_active=() still_pids=()
+    for index in "${active_indices[@]}"; do
+      if ! coverage_journey_parallel_worker_live "${pids[$index]}"; then
+        local wrc=0
+        wait "${pids[$index]}" || wrc=$?
+        rcs[$index]="$wrc"
+        completed=$((completed + 1))
+        active=$((active - 1))
+        reaped=1
+      else
+        still_active+=("$index")
+        still_pids+=("${pids[$index]}")
+      fi
+    done
+    active_indices=()
+    if ((${#still_active[@]})); then
+      active_indices=("${still_active[@]}")
+    fi
+    COVERAGE_JOURNEY_WORKER_PIDS=()
+    if ((${#still_pids[@]})); then
+      COVERAGE_JOURNEY_WORKER_PIDS=("${still_pids[@]}")
+    fi
+    if ((reaped == 0)); then
+      sleep 0.2
+    fi
+  done
+
+  local failed=0 status_summary=""
+  for ((index = 0; index < total; index++)); do
+    coverage_journey_log_redacted <"${logs[$index]}"
+    status_summary="${status_summary:+$status_summary }${lanes[$index]}=${rcs[$index]}"
+    if [[ "${rcs[$index]}" -ne 0 ]]; then
+      failed=1
+    fi
+  done
+  if [[ "$failed" -ne 0 ]]; then
+    coverage_journey_fail "parallel journey group '$pair' failed ($status_summary)"
     return 1
   fi
-  coverage_journey_attach_parallel_lane "$first_lane" || return 1
-  coverage_journey_attach_parallel_lane "$second_lane" || return 1
+  for lane in "${lanes[@]}"; do
+    coverage_journey_attach_parallel_lane "$lane" || return 1
+  done
 }
 
 coverage_journey_cancel_parallel_workers() {
