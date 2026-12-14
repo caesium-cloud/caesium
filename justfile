@@ -1347,20 +1347,33 @@ integration-up-keycloak: build-stress build-test
         done
     fi
     {{ container_cli }} image inspect {{ keycloak_image }} >/dev/null
-    {{ container_cli }} run -d --platform {{ platform }} --name {{ keycloak_it_container }} \
-        -p 127.0.0.1:8080:8080 -p 127.0.0.1:{{ keycloak_port }}:{{ keycloak_port }} \
-        -v {{ repo_dir }}/test/testdata/keycloak/caesium-realm.json:/opt/keycloak/data/import/caesium-realm.json:ro \
-        -e KC_BOOTSTRAP_ADMIN_USERNAME={{ keycloak_admin_user }} \
-        -e KC_BOOTSTRAP_ADMIN_PASSWORD={{ keycloak_admin_password }} \
-        -e "JAVA_OPTS_KC_HEAP=-Xms256m -Xmx768m" \
-        {{ keycloak_image }} start-dev --import-realm --http-port={{ keycloak_port }} --hostname=http://127.0.0.1:{{ keycloak_port }} >/dev/null
-    tries=0
-    until curl -fs -o /dev/null http://127.0.0.1:{{ keycloak_port }}/realms/caesium/.well-known/openid-configuration; do
-        tries=$((tries + 1))
-        running {{ keycloak_it_container }} || { echo "Keycloak exited before importing the caesium realm" >&2; exit 1; }
-        [ "$tries" -le 180 ] || { echo "Keycloak did not serve the caesium realm within 180s" >&2; exit 1; }
-        sleep 1
+    kc_ready=0
+    for kc_attempt in 1 2; do
+        {{ container_cli }} run -d --platform {{ platform }} --name {{ keycloak_it_container }} \
+            -p 127.0.0.1:8080:8080 -p 127.0.0.1:{{ keycloak_port }}:{{ keycloak_port }} \
+            -v {{ repo_dir }}/test/testdata/keycloak/caesium-realm.json:/opt/keycloak/data/import/caesium-realm.json:ro \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME={{ keycloak_admin_user }} \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD={{ keycloak_admin_password }} \
+            -e "JAVA_OPTS_KC_HEAP=-Xms256m -Xmx768m" \
+            {{ keycloak_image }} start-dev --import-realm --http-port={{ keycloak_port }} --hostname=http://127.0.0.1:{{ keycloak_port }} >/dev/null
+        tries=0
+        until curl -fs -o /dev/null http://127.0.0.1:{{ keycloak_port }}/realms/caesium/.well-known/openid-configuration; do
+            tries=$((tries + 1))
+            running {{ keycloak_it_container }} || { echo "Keycloak exited before importing the caesium realm" >&2; exit 1; }
+            [ "$tries" -le 180 ] || { echo "Keycloak did not serve the caesium realm within 180s" >&2; exit 1; }
+            sleep 1
+        done
+        if python3 {{ repo_dir }}/scripts/verify-keycloak-realm.py --base-url http://127.0.0.1:{{ keycloak_port }} --realm-file {{ repo_dir }}/test/testdata/keycloak/caesium-realm.json; then
+            kc_ready=1
+            break
+        fi
+        if [ "$kc_attempt" -eq 1 ]; then
+            echo "Keycloak realm groups claim verification failed on startup attempt 1; redacted Keycloak output before restart follows" >&2
+            bash {{ repo_dir }}/scripts/lane-logs.sh {{ container_cli }} {{ keycloak_it_container }} >&2
+            {{ container_cli }} rm -f {{ keycloak_it_container }} >/dev/null 2>&1 || true
+        fi
     done
+    [ "$kc_ready" -eq 1 ] || { echo "Keycloak did not serve expected realm groups claims after 2 startup attempts" >&2; exit 1; }
     {{ container_cli }} run -d --platform {{ platform }} \
         --name {{ keycloak_server_container }} \
         --network=container:{{ keycloak_it_container }} \

@@ -360,6 +360,8 @@ func TestKeycloakLaneRecipesMatchTheFixtures(t *testing.T) {
 		"-e CAESIUM_AUTH_GROUP_MAX_STALENESS={{ keycloak_group_max_staleness }}",
 		"-e KC_BOOTSTRAP_ADMIN_USERNAME={{ keycloak_admin_user }}",
 		"-e KC_BOOTSTRAP_ADMIN_PASSWORD={{ keycloak_admin_password }}",
+		"scripts/verify-keycloak-realm.py --base-url http://127.0.0.1:{{ keycloak_port }} --realm-file {{ repo_dir }}/test/testdata/keycloak/caesium-realm.json",
+		"bash {{ repo_dir }}/scripts/lane-logs.sh {{ container_cli }} {{ keycloak_it_container }} >&2",
 		"-v {{ repo_dir }}/test/testdata/keycloak/jobs:/keycloak-jobs:ro",
 		"job apply --path /keycloak-jobs --server http://127.0.0.1:8080",
 	} {

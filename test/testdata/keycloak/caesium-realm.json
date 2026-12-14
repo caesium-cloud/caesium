@@ -185,6 +185,27 @@
       ]
     }
   ],
+  "groups": [
+    { "name": "caesium-admins" },
+    { "name": "marketing-eng" },
+    { "name": "finance-eng" },
+    { "name": "kc-matrix-viewer-default" },
+    { "name": "kc-matrix-viewer-marketing" },
+    { "name": "kc-matrix-viewer-finance" },
+    { "name": "kc-matrix-viewer-all" },
+    { "name": "kc-matrix-runner-default" },
+    { "name": "kc-matrix-runner-marketing" },
+    { "name": "kc-matrix-runner-finance" },
+    { "name": "kc-matrix-runner-all" },
+    { "name": "kc-matrix-operator-default" },
+    { "name": "kc-matrix-operator-marketing" },
+    { "name": "kc-matrix-operator-finance" },
+    { "name": "kc-matrix-operator-all" },
+    { "name": "kc-matrix-admin-default" },
+    { "name": "kc-matrix-admin-marketing" },
+    { "name": "kc-matrix-admin-finance" },
+    { "name": "kc-matrix-admin-all" }
+  ],
   "clients": [
     {
       "clientId": "caesium",
@@ -207,27 +228,6 @@
       "defaultClientScopes": ["basic", "profile", "email"],
       "optionalClientScopes": ["groups"]
     }
-  ],
-  "groups": [
-    { "name": "caesium-admins" },
-    { "name": "marketing-eng" },
-    { "name": "finance-eng" },
-    { "name": "kc-matrix-viewer-default" },
-    { "name": "kc-matrix-viewer-marketing" },
-    { "name": "kc-matrix-viewer-finance" },
-    { "name": "kc-matrix-viewer-all" },
-    { "name": "kc-matrix-runner-default" },
-    { "name": "kc-matrix-runner-marketing" },
-    { "name": "kc-matrix-runner-finance" },
-    { "name": "kc-matrix-runner-all" },
-    { "name": "kc-matrix-operator-default" },
-    { "name": "kc-matrix-operator-marketing" },
-    { "name": "kc-matrix-operator-finance" },
-    { "name": "kc-matrix-operator-all" },
-    { "name": "kc-matrix-admin-default" },
-    { "name": "kc-matrix-admin-marketing" },
-    { "name": "kc-matrix-admin-finance" },
-    { "name": "kc-matrix-admin-all" }
   ],
   "users": [
     {
