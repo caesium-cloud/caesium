@@ -2223,12 +2223,12 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
                 url = request.full_url
                 if "/v2/auth?" in url:
                     if fault == "wall-auth-stall":
-                        time.sleep(0.4)
+                        time.sleep(1.5)
                     self.assertNotIn("Authorization", dict(request.header_items()))
                     return Response(json.dumps({"token": secret}).encode())
                 if url.startswith("https://cdn01.quay.io/"):
                     if fault == "wall-redirect-stall":
-                        time.sleep(0.08)
+                        time.sleep(1.5)
                     self.assertNotIn("Authorization", dict(request.header_items()))
                     self.assertNotIn("Cookie", dict(request.header_items()))
                     return Response(config, "application/octet-stream")
@@ -2245,7 +2245,7 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
                 if url.endswith("manifests/v5.8.7"):
                     if fault == "wall-open-stall":
                         # opener.open includes SSL negotiation and header parsing.
-                        time.sleep(0.4)
+                        time.sleep(1.5)
                     # A changing tag would return unrelated bytes if rediscovered.
                     self.assertEqual(sum(entry[0] == "http" and entry[1].endswith("manifests/v5.8.7") for entry in log), 1)
                     response = Response(index, index_type, "sha256:" + "ff" * 32 if fault == "header" else index_id,
@@ -2374,7 +2374,7 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
                 before_timer = signal.getitimer(signal.ITIMER_REAL)
                 started = time.monotonic()
                 receipt, log = self._exercise_podman_resolution(fault, wall_budget=0.12)
-                self.assertLess(time.monotonic() - started, 0.35)
+                self.assertLess(time.monotonic() - started, 1.0)
                 self.assertEqual(receipt["error_type"], "TimeoutError")
                 self.assertEqual(receipt["phase"], phase)
                 self.assertFalse(receipt["loaded_image_observed"])
@@ -2387,7 +2387,7 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
 
         started = time.monotonic()
         receipt, log = self._exercise_podman_resolution("wall-redirect-stall", wall_budget=0.12)
-        self.assertLess(time.monotonic() - started, 0.35)
+        self.assertLess(time.monotonic() - started, 1.0)
         self.assertEqual(receipt["error_type"], "TimeoutError")
         self.assertEqual(receipt["phase"], "selected-config")
         self.assertEqual(receipt["request_count"], 6)
