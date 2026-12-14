@@ -2943,40 +2943,12 @@ tracks full parity). Add a new feature-gate var to `integration-up` and this
 test fails everywhere else until you copy it over or add a justified
 allowlist entry explaining why that lane is exempt.
 
-## 6. Release procedure (for `v*` tags)
+## 6. Release procedure
 
-1. Merge E1–E3 (static per-arch CLI binaries, `just cli`, chart versioning).
-2. Confirm every job in `publish.needs` (§3) is green on the commit you're
-   about to tag — not just the required-to-merge set.
-3. Cut an **annotated** tag on the merge commit and push it:
-   ```sh
-   git tag -a v0.1.0 -m "v0.1.0"
-   git push origin v0.1.0
-   ```
-4. The `publish` job then:
-   - verifies `helm/caesium/Chart.yaml` `appVersion` equals the pushed tag
-     before anything is pushed (fails loudly if it doesn't — every `v*` tag
-     must bump `appVersion` to the tag, and `version` per semver, in the
-     merge PR);
-   - verifies all four `.smoke-ok` markers (one per platform/architecture —
-     each CLI binary ran natively on its own runner: `ubuntu-26.04` for
-     `linux/amd64`, `ubuntu-26.04-arm` for `linux/arm64`, `macos-15-intel` for
-     `darwin/amd64`, `macos-15` for `darwin/arm64`) and their `sha256sum`s
-     before attaching any release asset;
-   - writes `SHA256SUMS` over the release binaries;
-   - pushes the multi-arch `caesiumcloud/caesium:<tag>` manifest (amd64 +
-     arm64) plus multi-arch manifests for the four reagent images
-     (`git-source`, `tf-discover`, `tf-warm`, `tf-runner`);
-   - creates the GitHub release idempotently (`gh release view` then
-     `create` or `upload --clobber`), so re-running `publish` against the
-     same tag is safe.
-5. After `publish` succeeds, verify:
-   - the release page lists `caesium-linux-amd64`, `caesium-linux-arm64`,
-     `caesium-darwin-amd64`, `caesium-darwin-arm64`, and `SHA256SUMS`;
-   - `docker manifest inspect caesiumcloud/caesium:<tag>` lists both
-     `linux/amd64` and `linux/arm64`;
-   - `just tag=<tag> cli` yields a runnable `./.tmp/caesium-cli/caesium --help`
-     on the host.
+The release procedure — Conventional Commit PR titles, `release-please`
+release PRs, OCI Helm chart publishing, keyless cosign signing, SBOMs and
+build provenance, release candidates (`vX.Y.Z-rc.N`), and `release-X.Y`
+maintenance branches — lives in [RELEASING.md](../RELEASING.md).
 
 ### `v0.1.0` image digests
 

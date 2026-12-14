@@ -88,7 +88,7 @@ wrote machine output to stderr). So:
   corresponding `test/` integration scenario should block review.
 
 ## Commit & Pull Request Guidelines
-- Commits: concise, imperative subject (50–72 chars). Example: `Add HTTP triggers for jobs (#51)`.
+- PR titles & commits: Conventional Commits (`<type>[(scope)][!]: <description>`, 72 chars max, no trailing period) enforced by `pr-conventions`; `release-please` derives versions and `CHANGELOG.md` from them (see `RELEASING.md`). Example: `feat(triggers): add HTTP triggers for jobs`.
 - Branch from and target `master`; a PR squash-merges to one commit.
 - PRs: include a clear summary, linked issues, test evidence (logs or output), and docs updates when behavior/UI/CLI changes.
 - Ensure `just unit-test` passes; include integration results if relevant.
