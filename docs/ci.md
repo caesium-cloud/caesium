@@ -720,8 +720,11 @@ both sit under `ci-ok` and in `publish.needs`.
   container and the Go runner join it, so the issuer
   `http://127.0.0.1:8180/realms/caesium` and the public base
   `http://127.0.0.1:8080` are the same URLs for Caesium's back channel, the
-  runner and a host browser. Caesium starts only after the realm's discovery
-  document answers, because it reads it at startup.
+  runner and a host browser. Before starting Caesium, `integration-up-keycloak`
+  waits for the realm's discovery document and runs
+  `scripts/verify-keycloak-realm.py` to confirm that `id_token` responses for
+  imported fixture users include their expected flat `groups` claims (restarting
+  Keycloak once if `--import-realm` drops scope/group linkage at boot).
 - **Fixtures.** `test/testdata/keycloak/caesium-realm.json` (client `caesium`,
   the `groups` scope with a flat Group Membership mapper, users admin, bob,
   carol, dave with an unverified email, erin, one `kc-matrix-<role>-<namespace>`

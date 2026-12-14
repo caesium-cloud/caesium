@@ -253,6 +253,12 @@ func (s *SSOService) Complete(ctx context.Context, ext *ExternalIdentity, method
 	}
 	if len(grants) == 0 {
 		outcome = OutcomeDenied
+		log.Debug("sso login denied: no access policy binding",
+			"provider", method,
+			"groups_count", len(ext.Groups),
+			"groups", ext.Groups,
+			"email_verified", ext.EmailVerified,
+		)
 		s.auditLoginDenied(ext, method, ip, "no_binding")
 		return "", nil, ErrNoBinding
 	}
