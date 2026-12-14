@@ -262,7 +262,10 @@ if bad=='extra': frame+=b'extra'
 os.write(fd,frame);os.close(fd)
 (root/'producer-ready').touch()
 if os.environ.get('PROBE_PRODUCER_FAIL_POST')=='true':
- wait_file(root/'lane/fixture/started'); raise SystemExit(26)
+ wait_file(root/'lane/fixture/started')
+ if os.environ.get('PROBE_BLOCK_CLUSTER')=='true': wait_file(root/'lane/cluster/started')
+ if os.environ.get('PROBE_BLOCK_PREP')=='true': wait_file(root/'prep-started')
+ raise SystemExit(26)
 if os.environ.get('PROBE_PRODUCER_HOLD_POST')=='true': wait_file(root/'producer-post-release')
 if descendant is not None:
  os.kill(descendant.pid,signal.SIGTERM);descendant.wait()

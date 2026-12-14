@@ -4063,8 +4063,8 @@ class ResourceHarnessTests(unittest.TestCase):
         self.assertIn("reagents", job_selectors("helm-integration-test"))
         self.assertIn("helm", job_selectors("reagents"))
         phase = next(step for step in job["steps"]
-                     if step.get("name") == "Kubernetes infra deploy reagents (shard 2)")
-        self.assertEqual(phase["if"], "matrix.shard == 2")
+                     if step.get("name") == "Kubernetes infra deploy reagents (shard 4)")
+        self.assertEqual(phase["if"], "matrix.shard == 4")
         self.assertNotIn("CAESIUM_TEST_SHARD_", phase["run"])
         self.assertIn("-e CAESIUM_INFRA_LANE=true", phase["run"])
         self.assertIn("-testify.m '^TestInfra'", phase["run"])
