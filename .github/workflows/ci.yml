@@ -3378,7 +3378,7 @@ jobs:
           digest="$(sed -n 's/^Digest: *//p' /tmp/helm-push.log)"
           test -n "$digest" || { echo "::error::helm push printed no digest"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
         if: ${{ !inputs.publish-dry-run }}
       - uses: anchore/sbom-action/download-syft@v0
         if: ${{ !inputs.publish-dry-run }}
