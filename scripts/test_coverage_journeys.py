@@ -2234,6 +2234,13 @@ printf 'NAMES=%s\nMAX=%s\n' "${COVERAGE_JOURNEY_NAMES[*]}" "$(sort -n "$MAX_FILE
             max_line = next(ln for ln in result.stdout.splitlines() if ln.startswith('MAX='))
             self.assertLessEqual(int(max_line.split('=', 1)[1]), 2)
 
+    def test_git_sync_runs_outside_parallel_workers_to_preserve_signal_cleanup(self):
+        source = (ROOT / 'scripts/coverage-journeys.sh').read_text()
+        block = source.split('coverage_journey_run_parallel_pair integration-lanes', 1)[1].split('|| return 1', 1)[0]
+        self.assertNotIn('git-sync', block)
+        after = source.split('backend_pid=$!', 1)[1].split('sso_log', 1)[0]
+        self.assertIn('coverage_journey_run_lane \\\n    git-sync git-sync', after)
+
     def test_restore_failure_and_lost_acknowledgement_never_clean_fixture(self):
         for mode in ('restore-fail','ack-fail','malformed-ack','remove-fail','mount-substituted'):
             with self.subTest(mode=mode): self.exercise(mode)

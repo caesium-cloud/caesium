@@ -2108,28 +2108,25 @@ PY
   local -a auth_lane_command=(coverage_journey_run_lane auth auth "$auth_pattern" "$auth_min_pass" "$cli_dir" "${auth_named_passes[@]}")
   local -a distributed_lane_command=(coverage_journey_run_lane distributed distributed "$distributed_pattern" "$distributed_min_pass" "$cli_dir" "${distributed_named_passes[@]}")
   local -a owner_lane_command=(coverage_journey_run_lane owner-memory owner-memory "$owner_pattern" "$owner_min_pass" "$cli_dir")
-  local -a git_sync_lane_command=(
-    coverage_journey_run_lane git-sync git-sync
-    'TestIntegrationTestSuite/(TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes|TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests)'
-    2 "$cli_dir" TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests
-  )
   # Compile ./test once before fanning out into isolated journey containers so
   # the lanes do not redundantly compile the same integration test binary.
   coverage_journey_prepare_test_binary || return 1
   # Each lane has unique container labels/names, raw directories, test logs and
   # server databases. Bound concurrency at three (longest lanes first) so auth
-  # and git-sync backfill the freed slots while local runs, without flooding
-  # the hosted runner or merging incomplete lane evidence.
+  # backfills the freed slot while local runs, without flooding the hosted
+  # runner or merging incomplete lane evidence. Keep git-sync outside the
+  # parallel worker subshells because its preparation installs bounded INT/TERM
+  # signal cleanup that refuses pre-existing worker traps.
   coverage_journey_run_parallel_pair integration-lanes \
     local "${#local_lane_command[@]}" "${local_lane_command[@]}" \
     distributed "${#distributed_lane_command[@]}" "${distributed_lane_command[@]}" \
     owner-memory "${#owner_lane_command[@]}" "${owner_lane_command[@]}" \
-    auth "${#auth_lane_command[@]}" "${auth_lane_command[@]}" \
-    git-sync "${#git_sync_lane_command[@]}" "${git_sync_lane_command[@]}" || return 1
+    auth "${#auth_lane_command[@]}" "${auth_lane_command[@]}" || return 1
 
   # Start the isolated Kubernetes + Podman backend journeys concurrently with
-  # the persistent SSO and local-retry journeys (each owns disjoint networks,
-  # containers, and output directories), then join and validate all three.
+  # git-sync, persistent SSO, and local-retry in the parent shell (each owns
+  # disjoint networks, containers, and output directories), then join and
+  # validate all four.
   local backend_output="$RAW/journeys/backends"
   local backend_driver_log="$ARTIFACTS/journeys/backend-driver.log"
   local backend_pid="" backend_rc=0 wave2_rc=0
@@ -2145,7 +2142,7 @@ PY
     coverage_journey_fail "refusing pre-existing backend raw artifact path $backend_output"
     return 1
   fi
-  log "running actual Kubernetes and Podman coverage journeys on $PLATFORM (concurrent with SSO and local-retry)"
+  log "running actual Kubernetes and Podman coverage journeys on $PLATFORM (concurrent with git-sync, SSO, and local-retry)"
   python3 "$ROOT/scripts/coverage-backends.py" \
     --context "$PRODUCER_CONTEXT" \
     --context-sha256 "$PRODUCER_CONTEXT_SHA256" \
@@ -2158,34 +2155,43 @@ PY
   backend_pid=$!
   COVERAGE_JOURNEY_WORKER_PIDS+=("$backend_pid")
 
-  local sso_log sso_rc
-  sso_log="$(mktemp "$ARTIFACTS/journeys/sso-driver-$ID.XXXXXX.log")" \
-    || { coverage_journey_fail "cannot allocate SSO driver log"; return 1; }
-  set +e
-  python3 "$ROOT/scripts/coverage-journeys.py" sso \
-    --root "$ROOT" \
-    --artifacts "$ARTIFACTS/journeys" \
-    --raw "$RAW" \
-    --coverage-image "$IMAGE_ID" \
-    --builder-image "$BUILDER_RUN_IMAGE" \
-    --platform "$PLATFORM" \
-    --candidate-sha "$CANDIDATE_SHA" \
-    --run-id "$ID" \
-    --build-context "$BUILD_CONTEXT" \
-    --docker-socket "$SOCK" \
-    --socket-gid "$SOCK_GID" \
-    --backend-inputs "$COVERAGE_BACKEND_PRODUCER_INPUTS" \
-    --backend-inputs-sha256 "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" \
-    --image-provenance "$IMAGE_PROVENANCE" \
-    --verified "$IMAGE_VERIFIED" >"$sso_log" 2>&1
-  sso_rc=$?
-  set -e
-  if [[ "$sso_rc" -ne 0 ]]; then
-    log "persistent SSO journey failed; sanitized driver log follows"
-    coverage_journey_log_redacted <"$sso_log" >&2
-    wave2_rc=1
-  else
-    coverage_journey_log_redacted <"$sso_log"
+  coverage_journey_run_lane \
+    git-sync git-sync \
+    'TestIntegrationTestSuite/(TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes|TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests)' \
+    2 "$cli_dir" TestJobdefGitSyncLocalRepositoryUpdatesAndPrunes TestJobdefGitSyncNamespaceAllowlistSkipsForeignManifests || wave2_rc=1
+
+  local sso_log sso_rc=0
+  if [[ "$wave2_rc" -eq 0 ]]; then
+    sso_log="$(mktemp "$ARTIFACTS/journeys/sso-driver-$ID.XXXXXX.log")" \
+      || { coverage_journey_fail "cannot allocate SSO driver log"; wave2_rc=1; }
+  fi
+  if [[ "$wave2_rc" -eq 0 ]]; then
+    set +e
+    python3 "$ROOT/scripts/coverage-journeys.py" sso \
+      --root "$ROOT" \
+      --artifacts "$ARTIFACTS/journeys" \
+      --raw "$RAW" \
+      --coverage-image "$IMAGE_ID" \
+      --builder-image "$BUILDER_RUN_IMAGE" \
+      --platform "$PLATFORM" \
+      --candidate-sha "$CANDIDATE_SHA" \
+      --run-id "$ID" \
+      --build-context "$BUILD_CONTEXT" \
+      --docker-socket "$SOCK" \
+      --socket-gid "$SOCK_GID" \
+      --backend-inputs "$COVERAGE_BACKEND_PRODUCER_INPUTS" \
+      --backend-inputs-sha256 "$COVERAGE_BACKEND_PRODUCER_INPUTS_SHA256" \
+      --image-provenance "$IMAGE_PROVENANCE" \
+      --verified "$IMAGE_VERIFIED" >"$sso_log" 2>&1
+    sso_rc=$?
+    set -e
+    if [[ "$sso_rc" -ne 0 ]]; then
+      log "persistent SSO journey failed; sanitized driver log follows"
+      coverage_journey_log_redacted <"$sso_log" >&2
+      wave2_rc=1
+    else
+      coverage_journey_log_redacted <"$sso_log"
+    fi
   fi
   local sso_record="$RAW/journeys/sso/provenance.json"
   local sso_cli_list="$RAW/journeys/sso/cli-dirs.txt"
