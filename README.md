@@ -120,8 +120,8 @@ The walkthrough in [docs/getting-started.md](docs/getting-started.md) ends with 
 
 ```bash
 # Linux (amd64 or arm64)
-curl -LO https://github.com/caesium-cloud/caesium/releases/download/v0.1.0/caesium-linux-amd64
-curl -LO https://github.com/caesium-cloud/caesium/releases/download/v0.1.0/SHA256SUMS
+curl -LO https://github.com/caesium-cloud/caesium/releases/download/v1.0.0/caesium-linux-amd64
+curl -LO https://github.com/caesium-cloud/caesium/releases/download/v1.0.0/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 chmod +x caesium-linux-amd64 && sudo mv caesium-linux-amd64 /usr/local/bin/caesium
 
@@ -135,7 +135,7 @@ chmod +x caesium-darwin-arm64 && sudo mv caesium-darwin-arm64 /usr/local/bin/cae
 ```bash
 # Or from a clone: downloads the native binary when published, or falls back to a Docker wrapper
 git clone https://github.com/caesium-cloud/caesium.git && cd caesium
-just tag=v0.1.0 cli        # writes ./.tmp/caesium-cli/caesium
+just tag=v1.0.0 cli        # writes ./.tmp/caesium-cli/caesium
 ```
 
 **2. Run a server.** It needs the host container socket to launch task containers and a volume so the embedded database survives restarts.
@@ -144,7 +144,7 @@ just tag=v0.1.0 cli        # writes ./.tmp/caesium-cli/caesium
 docker run -d --name caesium-server -p 8080:8080 \
   -v /var/run/docker.sock:/var/run/docker.sock -e DOCKER_HOST=unix:///var/run/docker.sock \
   -v caesium-data:/var/lib/caesium --user 0:0 \
-  caesiumcloud/caesium:v0.1.0 start
+  caesiumcloud/caesium:v1.0.0 start
 curl http://localhost:8080/health
 ```
 
@@ -191,7 +191,7 @@ Authentication, SSO, and the REST API are covered in [docs/identity-and-access.m
 
 ## Status
 
-Caesium is pre-1.0. The latest release is [v0.1.0](https://github.com/caesium-cloud/caesium/releases/tag/v0.1.0), with Linux binaries and a multi-arch image. The job schema is versioned (`apiVersion: v1`) and [docs/upgrade-notes.md](docs/upgrade-notes.md) lists behavior changes between releases. Current work is the closed-loop arc (data circuit breaker, resource right-sizing, backtesting), namespaces and policy-as-code for corporate SSO, and execution connectors; the plans are indexed in [docs/README.md](docs/README.md#active-execution-plans).
+The latest release is [v1.0.0](https://github.com/caesium-cloud/caesium/releases/tag/v1.0.0), with Linux and macOS binaries and a multi-arch image. The job schema is versioned (`apiVersion: v1`) and [docs/upgrade-notes.md](docs/upgrade-notes.md) lists behavior changes between releases. Current work is the closed-loop arc (data circuit breaker, resource right-sizing, backtesting), namespaces and policy-as-code for corporate SSO, and execution connectors; the plans are indexed in [docs/README.md](docs/README.md#active-execution-plans).
 
 Caesium is open source and not a managed service. There is no cloud tier; every feature is designed for self-hosting.
 

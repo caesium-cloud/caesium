@@ -1,6 +1,6 @@
 # Upgrade notes
 
-## Unreleased: `caesium blame` covers step behavior
+## v1.0.0: `caesium blame` covers step behavior
 
 The DAG snapshot descriptor now records every step-level behavior field (`env`
 as digests, node selectors, `retries`, `triggerRule`, `cache`, schemas, volumes,
@@ -15,7 +15,7 @@ and numbers existing rows per job in `(created_at, id)` order. `author` and
 them empty. Job-level `taskTimeout`, `runTimeout` and `sla` are still not
 tracked.
 
-## Unreleased: run start outcomes and idempotency keys
+## v1.0.0: run start outcomes and idempotency keys
 
 `POST /v1/jobs/:id/run` still answers every accepted start with `202`, but the
 body is never empty now. A start that created a run returns the run as before,
@@ -34,7 +34,7 @@ startup migration.
 or skipped start. A queued start now exits `0` with a note on stderr and nothing
 on stdout. A skipped start exits non-zero and names the reason.
 
-## Unreleased: dataset paths and operator reads
+## v1.0.0: dataset paths and operator reads
 
 Dataset REST paths now decode escaped path segments exactly once. A name such
 as `warehouse/orders` is the complete dataset name; its slash is not a namespace
