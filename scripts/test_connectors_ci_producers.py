@@ -441,6 +441,32 @@ class ProducerHandoffTests(unittest.TestCase):
                                ('GITHUB_REPOSITORY_ID', '999'), ('GITHUB_WORKFLOW_REF', 'owner/repo/foreign.yml@master')):
                 with self.subTest(key=key), self.assertRaises(MOD.Invalid): MOD.context(dict(env, **{key: value}))
 
+    def test_push_accepts_annotated_tag_and_rejects_foreign_sources(self):
+        event = self.root/'event.json'
+        env = dict(GITHUB_REPOSITORY='owner/repo', GITHUB_REPOSITORY_ID='123', GITHUB_RUN_ID='456', GITHUB_RUN_ATTEMPT='2',
+                   GITHUB_WORKFLOW_REF=EXPECTED['workflow_ref'], GITHUB_SHA=C, GITHUB_EVENT_NAME='push',
+                   GITHUB_EVENT_PATH=str(event), CAESIUM_CONNECTORS_CI_HEAD_SHA=C, CANDIDATE_SHA=C)
+        want = dict(EXPECTED, head_sha=C, event='push')
+        repo = dict(id=123, full_name='owner/repo')
+
+        # Branch / lightweight tag push: after == candidate.
+        event.write_text(json.dumps(dict(repository=repo, ref='refs/heads/master', after=C)))
+        self.assertEqual(MOD.context(env), want)
+
+        # Annotated tag push: after is the tag object SHA, head_commit.id is candidate.
+        tag_obj = 'e' * 40
+        event.write_text(json.dumps(dict(repository=repo, ref='refs/tags/v1.0.0', after=tag_obj, head_commit=dict(id=C))))
+        self.assertEqual(MOD.context(env), want)
+
+        # Reject branch push with mismatched after, or tag push with foreign head_commit / non-SHA after.
+        for bad in (
+            dict(repository=repo, ref='refs/heads/master', after=tag_obj, head_commit=dict(id=C)),
+            dict(repository=repo, ref='refs/tags/v1.0.0', after=tag_obj, head_commit=dict(id=H)),
+            dict(repository=repo, ref='refs/tags/v1.0.0', after='not-a-sha', head_commit=dict(id=C)),
+        ):
+            event.write_text(json.dumps(bad))
+            with self.subTest(bad=bad), self.assertRaises(MOD.Invalid): MOD.context(env)
+
     def test_complete_pagination_duplicate_ids_and_incomplete_pages(self):
         client = MOD.Client(EXPECTED, MOD.time.monotonic()+30)
         pages = [dict(total_count=101, jobs=[dict(id=i) for i in range(1, 101)]), dict(total_count=101, jobs=[dict(id=101)])]
