@@ -1,0 +1,65 @@
+name: PR conventions
+
+# `pr-conventions` is a required status check (RELEASING.md, "One-time setup").
+#
+# PRs squash-merge, so the PR title becomes the commit subject on master, and
+# release-please derives both the next version and CHANGELOG.md from those
+# subjects. The title must therefore be a Conventional Commit
+# (https://www.conventionalcommits.org/en/v1.0.0/):
+#
+#   <type>[(scope)][!]: <description>
+#
+# feat -> minor, fix/perf/deps -> patch, `!` or a `BREAKING CHANGE:` footer ->
+# major; every other type is hidden from the changelog and cuts no release.
+#
+# On release-please's own release PR this also checks that the release is
+# ready to tag: no `## Unreleased` upgrade notes, and the chart version and
+# appVersion equal the manifest version.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+    branches:
+      - master
+      - 'release-[0-9]+.[0-9]+'
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-conventions-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  pr-conventions:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
+      - name: Check the PR title is a Conventional Commit
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: python3 scripts/check-pr-title.py "$TITLE"
+      - name: Check the release PR is ready to tag
+        if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'release-please--')
+        run: python3 scripts/check-release-pr.py
+      # On merge_group the PR title was already checked when the PR entered the
+      # queue, but another queued PR may have added `## Unreleased:` upgrade
+      # notes after the release PR passed. Re-run release readiness whenever
+      # the queued diff touches .release-please-manifest.json.
+      - name: Check merge queue release readiness
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- .release-please-manifest.json | grep -q .; then
+            python3 scripts/check-release-pr.py
+          else
+            echo "No release bump in merge_group diff; PR title already checked on pull_request."
+          fi

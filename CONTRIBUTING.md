@@ -114,7 +114,7 @@ git fetch upstream
 git checkout -b feat/my-feature upstream/master
 ```
 
-`master` is the only long-lived branch. Every PR squash-merges onto it through the merge queue once `ci-ok` is green and a code owner has approved. Releases are `v*` tags cut from `master` (see `docs/ci.md`).
+`master` is the primary branch, with `release-X.Y` maintenance branches for patch releases when needed. Every PR squash-merges through the merge queue once `ci-ok` and `pr-conventions` are green and a code owner has approved. PR titles must follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) (`feat:`, `fix:`, `docs:`, etc.) because `release-please` derives releases and [CHANGELOG.md](CHANGELOG.md) from them (see [RELEASING.md](RELEASING.md)).
 
 ### Useful commands
 

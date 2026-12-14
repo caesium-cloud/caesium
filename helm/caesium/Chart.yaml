@@ -2,5 +2,7 @@ apiVersion: v2
 name: caesium
 description: Helm chart for deploying Caesium on Kubernetes
 type: application
-version: 1.0.0
-appVersion: "v1.0.0"
+# version and appVersion are bumped by release-please in the release PR
+# (see RELEASING.md); never edit them by hand.
+version: 1.0.0 # x-release-please-version
+appVersion: "v1.0.0" # x-release-please-version

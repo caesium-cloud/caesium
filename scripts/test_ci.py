@@ -1771,7 +1771,8 @@ class MergeGroupWorkflowWiringTests(unittest.TestCase):
                          "startsWith(github.ref, 'refs/tags/v') || inputs.publish-dry-run")
         self.assertEqual(JOBS["publish"]["environment"], "${{ !inputs.publish-dry-run && 'Docker' || '' }}")
         writers = [step for step in JOBS["publish"]["steps"]
-                   if re.search(r"docker (login|push|manifest)|gh release|secrets\.", step.get("run", ""))]
+                   if re.search(r"docker (login|push|manifest)|helm (registry login|push)|cosign (sign|attest)|gh release|secrets\.", step.get("run", ""))
+                   or step.get("uses", "").startswith("actions/attest-build-provenance@")]
         # Pin the writer set by name: a new writer must be added here
         # deliberately (and inherit the dry-run guard), never slip in.
         self.assertEqual([step.get("name") for step in writers], [
@@ -1779,6 +1780,11 @@ class MergeGroupWorkflowWiringTests(unittest.TestCase):
             "Push multi-arch manifest",
             "Push stress fixture multi-arch manifest",
             "Push reagent multi-arch manifests",
+            "Push Helm chart to GHCR",
+            "Sign images and chart",
+            "Generate and attest SBOMs",
+            "Attest build provenance for release files",
+            "Attest build provenance for the caesium image",
             "Create GitHub Release",
         ])
         for step in writers + [s for s in JOBS["publish"]["steps"] if "GITHUB_REF_NAME" in s.get("run", "")]:
@@ -1950,7 +1956,9 @@ class MergeGroupWorkflowWiringTests(unittest.TestCase):
         self.assertEqual(freshness["if"],
                           "github.event_name == 'pull_request' || github.event_name == 'merge_group'")
         self.assertTrue(freshness.get("continue-on-error"))
-        self.assertIn("git ls-remote origin refs/heads/master", freshness["run"])
+        self.assertIn("github.event.pull_request.base.ref", freshness["env"]["BASE_REF"])
+        self.assertIn("github.event.merge_group.base_ref", freshness["env"]["BASE_REF"])
+        self.assertIn("git ls-remote origin \"$ref\"", freshness["run"])
         gate = next(step for step in steps if step.get("name") == "Evaluate merge gate")
         self.assertLess(steps.index(freshness), steps.index(gate))
 
@@ -3526,7 +3534,9 @@ class ReleaseQualificationWiringTests(unittest.TestCase):
         self.assertEqual(len(commands), 1)
         linted = set(commands[0].split()[1:])
         self.assertEqual(linted, {".github/workflows/ci.yml", ".github/workflows/qualification-lanes.yml",
-                                  ".github/workflows/testing-qualification.yml"})
+                                  ".github/workflows/testing-qualification.yml",
+                                  ".github/workflows/release-please.yml",
+                                  ".github/workflows/pr-conventions.yml"})
         # Every called workflow is linted along with its callers.
         called = {job["uses"][2:] for job in list(JOBS.values()) + list(NIGHTLY_JOBS.values()) if "uses" in job}
         self.assertTrue(called <= linted, called - linted)
@@ -4313,6 +4323,87 @@ class KeycloakLaneTests(unittest.TestCase):
                 for line in body.splitlines():
                     if " logs " in line:
                         self.assertTrue("| awk " in line, f"{recipe} prints raw container logs: {line.strip()}")
+
+
+class ReleaseProcessTests(unittest.TestCase):
+    """Release automation: Conventional Commits, release-please, OCI chart, signing."""
+
+    def test_release_please_config_and_workflow(self):
+        cfg = json.loads((ROOT / "release-please-config.json").read_text())
+        self.assertTrue(cfg["draft"])
+        self.assertTrue(cfg["force-tag-creation"])
+        self.assertTrue(cfg["include-v-in-tag"])
+        extra = cfg["packages"]["."]["extra-files"]
+        self.assertIn("helm/caesium/Chart.yaml", extra)
+        self.assertIn("README.md", extra)
+
+        rp = yaml.safe_load((ROOT / ".github/workflows/release-please.yml").read_text())
+        branches = rp[True]["push"]["branches"]
+        self.assertIn("master", branches)
+        self.assertIn("release-[0-9]+.[0-9]+", branches)
+        steps = rp["jobs"]["release-please"]["steps"]
+        app_step = next(s for s in steps if s.get("uses", "").startswith("actions/create-github-app-token@"))
+        rp_step = next(s for s in steps if s.get("uses", "").startswith("googleapis/release-please-action@"))
+        self.assertEqual(rp_step["with"]["token"], f"${{{{ steps.{app_step['id']}.outputs.token }}}}")
+
+        pc = yaml.safe_load((ROOT / ".github/workflows/pr-conventions.yml").read_text())
+        mg_step = next(s for s in pc["jobs"]["pr-conventions"]["steps"]
+                       if s.get("name") == "Check merge queue release readiness")
+        self.assertEqual(mg_step["if"], "github.event_name == 'merge_group'")
+        self.assertIn(".release-please-manifest.json", mg_step["run"])
+        self.assertIn("scripts/check-release-pr.py", mg_step["run"])
+
+    def test_ci_triggers_and_publish_permissions(self):
+        for event in ("push", "pull_request"):
+            branches = WORKFLOW[True][event]["branches"]
+            self.assertIn("master", branches)
+            self.assertIn("release-[0-9]+.[0-9]+", branches)
+        perms = JOBS["publish"]["permissions"]
+        for key in ("contents", "packages", "id-token", "attestations"):
+            self.assertEqual(perms.get(key), "write", key)
+
+    def test_check_pr_title_script(self):
+        script = str(ROOT / "scripts/check-pr-title.py")
+        for title in (
+            "feat(helm): publish chart to GHCR",
+            "fix: prevent duplicate release notes",
+            "feat!: drop legacy v0 config",
+            "chore(master): release 1.1.0",
+            "chore(release-1.0): release 1.0.1",
+        ):
+            r = subprocess.run([sys.executable, script, title], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f"{title}: {r.stderr}")
+        for title in (
+            "Bump chart version",
+            "unknown: something",
+            "fix: trailing period.",
+            "fix: " + "a" * 80,
+        ):
+            r = subprocess.run([sys.executable, script, title], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, title)
+
+    def test_check_release_pr_script(self):
+        script = str(ROOT / "scripts/check-release-pr.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "helm/caesium").mkdir(parents=True)
+            (root / "docs").mkdir(parents=True)
+            (root / ".release-please-manifest.json").write_text('{"." : "1.2.0"}\n')
+            (root / "helm/caesium/Chart.yaml").write_text('version: 1.2.0\nappVersion: "v1.2.0"\n')
+            (root / "CHANGELOG.md").write_text("# Changelog\n\n## [1.2.0] (2026-01-01)\n")
+            (root / "docs/upgrade-notes.md").write_text("## v1.2.0: something\n")
+            r = subprocess.run([sys.executable, script, str(root)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+            (root / "helm/caesium/Chart.yaml").write_text('version: 1.1.0\nappVersion: "v1.1.0"\n')
+            (root / "CHANGELOG.md").write_text("# Changelog\n\n## [1.1.0] (2026-01-01)\n")
+            (root / "docs/upgrade-notes.md").write_text("## Unreleased: something\n")
+            r = subprocess.run([sys.executable, script, str(root)], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("version is '1.1.0'", r.stderr)
+            self.assertIn("appVersion is 'v1.1.0'", r.stderr)
+            self.assertIn("CHANGELOG.md", r.stderr)
+            self.assertIn("Unreleased", r.stderr)
 
 
 if __name__ == "__main__":

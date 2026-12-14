@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "draft": true,
+  "force-tag-creation": true,
+  "pull-request-title-pattern": "chore${scope}: release ${version}",
+  "pull-request-header": "This release PR is maintained by release-please. Merging it tags the release; the tag's CI run publishes it. See RELEASING.md before merging.",
+  "changelog-sections": [
+    { "type": "feat", "section": "Added" },
+    { "type": "fix", "section": "Fixed" },
+    { "type": "perf", "section": "Changed" },
+    { "type": "deps", "section": "Changed" },
+    { "type": "revert", "section": "Changed" },
+    { "type": "docs", "section": "Documentation", "hidden": true },
+    { "type": "refactor", "section": "Internal", "hidden": true },
+    { "type": "test", "section": "Internal", "hidden": true },
+    { "type": "build", "section": "Internal", "hidden": true },
+    { "type": "ci", "section": "Internal", "hidden": true },
+    { "type": "chore", "section": "Internal", "hidden": true },
+    { "type": "style", "section": "Internal", "hidden": true }
+  ],
+  "packages": {
+    ".": {
+      "package-name": "caesium",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        "helm/caesium/Chart.yaml",
+        "README.md"
+      ]
+    }
+  }
+}

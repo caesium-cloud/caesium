@@ -11,10 +11,11 @@ name: CI
 # G7 note in docs/exec-plans/active/distributed-testing.md.
 on:
   push:
-    branches: [master]
+    # release-X.Y are maintenance branches for patch releases (RELEASING.md).
+    branches: [master, 'release-[0-9]+.[0-9]+']
     tags: ['v*']
   pull_request:
-    branches: [master]
+    branches: [master, 'release-[0-9]+.[0-9]+']
   merge_group:
     types: [checks_requested]
   # distributed-testing G6: the nightly system-suite set, runnable on demand
@@ -280,7 +281,7 @@ jobs:
           lz4 --version
       - name: Validate workflow and CI contracts
         run: |
-          actionlint .github/workflows/ci.yml .github/workflows/qualification-lanes.yml .github/workflows/testing-qualification.yml
+          actionlint .github/workflows/ci.yml .github/workflows/qualification-lanes.yml .github/workflows/testing-qualification.yml .github/workflows/release-please.yml .github/workflows/pr-conventions.yml
           python3 -m pip install PyYAML==6.0.3
           python3 scripts/run-ci-tests.py -s scripts -p 'test_*.py' -v
           bash scripts/test_helm_pod_replacement_membership.sh
@@ -3057,8 +3058,13 @@ jobs:
         id: base-freshness
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         continue-on-error: true
+        env:
+          # master, or a release-X.Y maintenance branch (RELEASING.md).
+          # pull_request gives a bare branch name, merge_group a full ref.
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || 'master' }}
         run: |
-          sha="$(git ls-remote origin refs/heads/master | cut -f1)"
+          ref="refs/heads/${BASE_REF#refs/heads/}"
+          sha="$(git ls-remote origin "$ref" | cut -f1)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       # Q6/G7: on pull_request, github.sha is a synthetic merge of base+head
       # (refs/pull/N/merge) -- read its REAL parents rather than trusting the
@@ -3218,18 +3224,40 @@ jobs:
     environment: ${{ !inputs.publish-dry-run && 'Docker' || '' }}
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: write      # GitHub release and assets
+      packages: write      # Helm chart to ghcr.io
+      id-token: write      # keyless cosign signatures and attestations
+      attestations: write  # build provenance
     steps:
       - uses: actions/checkout@v7
-      - name: Verify chart appVersion matches the pushed tag
+      # A stable tag must point at a commit whose chart already says so:
+      # release-please's release PR bumps version and appVersion together
+      # (RELEASING.md), and an un-overridden `helm install ./helm/caesium`
+      # from that commit must deploy this release. A pre-release tag
+      # (vX.Y.Z-rc.N) is cut by hand from master without a chart bump; its
+      # published chart is packaged with the tag's version below instead.
+      - name: Verify chart version matches the pushed tag
         if: ${{ !inputs.publish-dry-run }}
         run: |
-          grep -q "^appVersion: \"${GITHUB_REF_NAME}\"$" helm/caesium/Chart.yaml || {
-            echo "helm/caesium/Chart.yaml appVersion does not equal the pushed tag ${GITHUB_REF_NAME}:"
-            grep '^appVersion:' helm/caesium/Chart.yaml
-            echo "Every v* tag bumps Chart.yaml appVersion to the tag (and version per semver) in the same PR."
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $tag is not vMAJOR.MINOR.PATCH[-PRERELEASE]"
             exit 1
-          }
+          fi
+          if [[ "$tag" == *-* ]]; then
+            echo "::notice::$tag is a pre-release; the published chart is packaged as ${tag#v} with appVersion $tag."
+            exit 0
+          fi
+          field() { sed -n "s/^$1:[[:space:]]*\"\{0,1\}\([^\"[:space:]#]*\).*/\1/p" helm/caesium/Chart.yaml; }
+          version="$(field version)"
+          app_version="$(field appVersion)"
+          if [ "$version" != "${tag#v}" ] || [ "$app_version" != "$tag" ]; then
+            echo "::error::helm/caesium/Chart.yaml has version '$version' and appVersion '$app_version'; tag $tag needs '${tag#v}' and '$tag'."
+            echo "Release tags come from merging release-please's release PR, which bumps both (RELEASING.md)."
+            exit 1
+          fi
+          echo "chart version $version and appVersion $app_version match $tag"
       - uses: ./.github/actions/load-docker-images
         with:
           name: product-amd64
@@ -3280,6 +3308,25 @@ jobs:
           done
           sha256sum caesium-linux-amd64 caesium-linux-arm64 caesium-darwin-amd64 caesium-darwin-arm64 > SHA256SUMS
           cat SHA256SUMS
+      - uses: azure/setup-helm@v5
+      # Packaging writes nothing outside the run, so a dry run exercises it
+      # too (with a throwaway pre-release version, since IMAGE_TAG is a SHA).
+      - name: Package Helm chart
+        id: chart
+        env:
+          DRY_RUN: ${{ inputs.publish-dry-run }}
+        run: |
+          set -euo pipefail
+          if [ "${DRY_RUN:-}" = "true" ]; then
+            version="0.0.0-dryrun.g${GITHUB_SHA::12}"
+          else
+            version="${IMAGE_TAG#v}"
+          fi
+          rm -rf /tmp/chart && mkdir -p /tmp/chart
+          helm package helm/caesium --version "$version" --app-version "${IMAGE_TAG}" --destination /tmp/chart
+          helm show chart "/tmp/chart/caesium-${version}.tgz"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "path=/tmp/chart/caesium-${version}.tgz" >> "$GITHUB_OUTPUT"
       # Everything below the verification steps writes outside this run; a
       # publish dry run skips all of it.
       - name: Login to Docker Hub
@@ -3317,16 +3364,85 @@ jobs:
               caesiumcloud/$role:${IMAGE_TAG}-arm64
             docker manifest push caesiumcloud/$role:${IMAGE_TAG}
           done
+      - name: Push Helm chart to GHCR
+        id: chart-push
+        if: ${{ !inputs.publish-dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHART: ${{ steps.chart.outputs.path }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "$CHART" oci://ghcr.io/${{ github.repository_owner }}/charts 2>&1 | tee /tmp/helm-push.log
+          digest="$(sed -n 's/^Digest: *//p' /tmp/helm-push.log)"
+          test -n "$digest" || { echo "::error::helm push printed no digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@v4
+        if: ${{ !inputs.publish-dry-run }}
+      - uses: anchore/sbom-action/download-syft@v0
+        if: ${{ !inputs.publish-dry-run }}
+      # Keyless: the signing identity is this workflow at this tag, recorded
+      # in the public Rekor log. Verification commands are in the release
+      # notes and RELEASING.md.
+      - name: Sign images and chart
+        id: sign
+        if: ${{ !inputs.publish-dry-run }}
+        env:
+          CHART_DIGEST: ${{ steps.chart-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for repo in caesium resource-stress git-source tf-discover tf-warm tf-runner; do
+            digest="$(docker buildx imagetools inspect "docker.io/caesiumcloud/$repo:${IMAGE_TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
+            case "$digest" in sha256:*) ;; *) echo "::error::no index digest for caesiumcloud/$repo:${IMAGE_TAG}"; exit 1 ;; esac
+            cosign sign --yes "docker.io/caesiumcloud/$repo@$digest"
+            if [ "$repo" = caesium ]; then echo "caesium-digest=$digest" >> "$GITHUB_OUTPUT"; fi
+          done
+          cosign sign --yes "ghcr.io/${{ github.repository_owner }}/charts/caesium@${CHART_DIGEST}"
+      - name: Generate and attest SBOMs
+        if: ${{ !inputs.publish-dry-run }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/sbom && mkdir -p /tmp/sbom
+          for bin in caesium-linux-amd64 caesium-linux-arm64 caesium-darwin-amd64 caesium-darwin-arm64; do
+            syft scan "file:/tmp/cli/$bin" -o "spdx-json=/tmp/sbom/$bin.spdx.json"
+          done
+          for arch in amd64 arm64; do
+            sbom="/tmp/sbom/caesium-image-linux-$arch.spdx.json"
+            syft scan "docker:caesiumcloud/caesium:${IMAGE_TAG}-$arch" -o "spdx-json=$sbom"
+            ref="$(docker inspect --format '{{index .RepoDigests 0}}' "caesiumcloud/caesium:${IMAGE_TAG}-$arch")"
+            cosign attest --yes --type spdxjson --predicate "$sbom" "docker.io/$ref"
+          done
+          ls -l /tmp/sbom
+      - name: Attest build provenance for release files
+        if: ${{ !inputs.publish-dry-run }}
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            /tmp/cli/caesium-linux-amd64
+            /tmp/cli/caesium-linux-arm64
+            /tmp/cli/caesium-darwin-amd64
+            /tmp/cli/caesium-darwin-arm64
+            /tmp/chart/caesium-*.tgz
+      - name: Attest build provenance for the caesium image
+        if: ${{ !inputs.publish-dry-run }}
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-name: index.docker.io/caesiumcloud/caesium
+          subject-digest: ${{ steps.sign.outputs.caesium-digest }}
+          push-to-registry: true
       - name: Create GitHub Release
         if: ${{ !inputs.publish-dry-run }}
         env:
           GH_TOKEN: ${{ github.token }}
+          CHART: ${{ steps.chart.outputs.path }}
+          CHART_VERSION: ${{ steps.chart.outputs.version }}
         run: |
           set -euo pipefail
           IMAGE_TAG=${{ env.IMAGE_TAG }}
           amd64_digest="$(docker inspect --format '{{index .RepoDigests 0}}' caesiumcloud/caesium:${IMAGE_TAG}-amd64)"
           arm64_digest="$(docker inspect --format '{{index .RepoDigests 0}}' caesiumcloud/caesium:${IMAGE_TAG}-arm64)"
-          cat > /tmp/release-notes.md <<EOF
+          cat > /tmp/install-notes.md <<EOF
           ## Install
 
           ### CLI binary (Linux & macOS)
@@ -3376,21 +3492,54 @@ jobs:
 
           ### Helm
 
-          \`helm/caesium\` \`appVersion\` is pinned to \`${IMAGE_TAG}\`, so an
-          un-overridden \`helm install caesium ./helm/caesium\` deploys this
-          release.
+          \`\`\`sh
+          helm install caesium oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/caesium --version ${CHART_VERSION}
+          \`\`\`
+
+          The chart's \`appVersion\` is \`${IMAGE_TAG}\`, so an un-overridden install
+          deploys this release's image. \`caesium-${CHART_VERSION}.tgz\` is attached below.
+
+          ### Verify
+
+          Images and the chart are signed keylessly with cosign by this release's CI
+          run; binaries, the chart and the image carry GitHub build provenance, and
+          SPDX SBOMs are attached below.
+
+          \`\`\`sh
+          cosign verify docker.io/caesiumcloud/caesium:${IMAGE_TAG} \\
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${IMAGE_TAG}" \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          gh attestation verify caesium-linux-amd64 --repo ${GITHUB_REPOSITORY}
+          \`\`\`
           EOF
-          assets=(/tmp/cli/caesium-linux-amd64 /tmp/cli/caesium-linux-arm64 /tmp/cli/caesium-darwin-amd64 /tmp/cli/caesium-darwin-arm64 /tmp/cli/SHA256SUMS)
-          if gh release view "${IMAGE_TAG}" >/dev/null 2>&1; then
-            echo "release ${IMAGE_TAG} already exists; re-uploading assets with --clobber"
-            gh release upload "${IMAGE_TAG}" --clobber "${assets[@]}"
+          assets=(/tmp/cli/caesium-linux-amd64 /tmp/cli/caesium-linux-arm64 /tmp/cli/caesium-darwin-amd64 /tmp/cli/caesium-darwin-arm64 /tmp/cli/SHA256SUMS "$CHART" /tmp/sbom/*.spdx.json)
+
+          # Pre-releases are never "latest"; a stable tag is latest only if it
+          # is the highest stable version (a release-X.Y patch may be older).
+          highest="$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+          if [[ "${IMAGE_TAG}" == *-* ]]; then
+            flags=(--prerelease --latest=false)
+          elif [ "${IMAGE_TAG}" = "$highest" ]; then
+            flags=(--prerelease=false --latest)
           else
-            gh release create "${IMAGE_TAG}" \
-              --verify-tag \
-              --title "${IMAGE_TAG}" \
-              --notes-file /tmp/release-notes.md \
-              "${assets[@]}"
+            flags=(--prerelease=false --latest=false)
           fi
+
+          # release-please creates a DRAFT release (with the CHANGELOG section
+          # as its body) when it tags; a hand-pushed pre-release tag has none.
+          # Either way the install notes go after one marker, so a re-run
+          # replaces them instead of appending a second copy.
+          marker='<!-- caesium-publish:install -->'
+          if gh release view "${IMAGE_TAG}" --json body > /tmp/release.json 2>/dev/null; then
+            body="$(jq -r .body /tmp/release.json)"
+          else
+            body="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="${IMAGE_TAG}" --jq .body)"
+            gh release create "${IMAGE_TAG}" --verify-tag --draft --title "${IMAGE_TAG}" --notes ""
+          fi
+          { printf '%s\n\n%s\n\n' "${body%%"$marker"*}" "$marker"; cat /tmp/install-notes.md; } > /tmp/release-notes.md
+          gh release upload "${IMAGE_TAG}" --clobber "${assets[@]}"
+          gh release edit "${IMAGE_TAG}" --title "${IMAGE_TAG}" --notes-file /tmp/release-notes.md "${flags[@]}" --draft=false
       - name: Publish dry run (nothing pushed)
         if: inputs.publish-dry-run
         run: |
@@ -3398,5 +3547,6 @@ jobs:
             echo "### Publish dry run"
             echo ""
             echo "release-qualification passed and the CLI smoke markers and checksums above verified on \`${GITHUB_SHA}\`."
-            echo "Skipped (dry run): the chart/tag check, Docker Hub login, the caesium, stress fixture and reagent manifest pushes and the GitHub release."
+            echo "Packaged the Helm chart as \`${{ steps.chart.outputs.version }}\`."
+            echo "Skipped (dry run): the chart/tag check, Docker Hub login, the caesium, stress fixture and reagent manifest pushes, the GHCR chart push, signing, SBOMs, provenance and the GitHub release."
           } | tee -a "$GITHUB_STEP_SUMMARY"

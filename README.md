@@ -118,6 +118,8 @@ The walkthrough in [docs/getting-started.md](docs/getting-started.md) ends with 
 
 **1. Install the CLI.** Linux ships a static binary and macOS ships a native binary (`arm64` / `amd64`); anywhere else with Docker you can run the CLI inside the release image.
 
+<!-- x-release-please-start-version -->
+
 ```bash
 # Linux (amd64 or arm64)
 curl -LO https://github.com/caesium-cloud/caesium/releases/download/v1.0.0/caesium-linux-amd64
@@ -148,6 +150,8 @@ docker run -d --name caesium-server -p 8080:8080 \
 curl http://localhost:8080/health
 ```
 
+<!-- x-release-please-end -->
+
 The console is at [http://localhost:8080](http://localhost:8080). From a clone, `just run` builds and starts the same thing from source.
 
 **3. Run a job locally, then apply it.** Start with [docs/examples/minimal.job.yaml](docs/examples/minimal.job.yaml), three sequential steps on the public `alpine:3.23` image. The Acme pipeline above needs images you build yourself.
@@ -172,7 +176,7 @@ If you are using the container-wrapped CLI on macOS (e.g. against an older relea
 | Target | How |
 | --- | --- |
 | Single host | The `docker run` above, or the binary under systemd. See [docs/sovereignty.md](docs/sovereignty.md) for the air-gapped path. |
-| Kubernetes | `helm install caesium ./helm/caesium`, and `--set replicaCount=3` for a Raft cluster. Backup, member replacement, Kueue delegation, and air-gapped image loading are in [docs/kubernetes-deployment.md](docs/kubernetes-deployment.md). |
+| Kubernetes | `helm install caesium oci://ghcr.io/caesium-cloud/charts/caesium` (or `./helm/caesium` from a clone), and `--set replicaCount=3` for a Raft cluster. Backup, member replacement, Kueue delegation, and air-gapped image loading are in [docs/kubernetes-deployment.md](docs/kubernetes-deployment.md). |
 | Multi-node, no Kubernetes | Point each binary at its peers with `CAESIUM_NODE_ADDRESS` and `CAESIUM_DATABASE_NODES`. Every execution and dqlite knob is in [docs/distributed-execution.md](docs/distributed-execution.md). |
 
 Authentication, SSO, and the REST API are covered in [docs/identity-and-access.md](docs/identity-and-access.md) and [docs/rest-api.md](docs/rest-api.md).
@@ -191,7 +195,11 @@ Authentication, SSO, and the REST API are covered in [docs/identity-and-access.m
 
 ## Status
 
-The latest release is [v1.0.0](https://github.com/caesium-cloud/caesium/releases/tag/v1.0.0), with Linux and macOS binaries and a multi-arch image. The job schema is versioned (`apiVersion: v1`) and [docs/upgrade-notes.md](docs/upgrade-notes.md) lists behavior changes between releases. Current work is the closed-loop arc (data circuit breaker, resource right-sizing, backtesting), namespaces and policy-as-code for corporate SSO, and execution connectors; the plans are indexed in [docs/README.md](docs/README.md#active-execution-plans).
+<!-- x-release-please-start-version -->
+The latest release is
+[v1.0.0](https://github.com/caesium-cloud/caesium/releases/latest),
+with Linux and macOS binaries and a multi-arch image. The job schema is versioned (`apiVersion: v1`) and [docs/upgrade-notes.md](docs/upgrade-notes.md) lists behavior changes between releases. Current work is the closed-loop arc (data circuit breaker, resource right-sizing, backtesting), namespaces and policy-as-code for corporate SSO, and execution connectors; the plans are indexed in [docs/README.md](docs/README.md#active-execution-plans).
+<!-- x-release-please-end -->
 
 Caesium is open source and not a managed service. There is no cloud tier; every feature is designed for self-hosting.
 
