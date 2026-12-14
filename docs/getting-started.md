@@ -6,11 +6,11 @@ If you have already done a step from the README quick start, skip ahead.
 
 ## 0. Install the CLI
 
-**Linux** — download the static binary from the [`v0.1.0` release](https://github.com/caesium-cloud/caesium/releases/tag/v0.1.0) (no shared-library dependencies, so it runs on a bare host):
+**Linux** — download the static binary from the [`v1.0.0` release](https://github.com/caesium-cloud/caesium/releases/tag/v1.0.0) (no shared-library dependencies, so it runs on a bare host):
 
 ```bash
-curl -LO https://github.com/caesium-cloud/caesium/releases/download/v0.1.0/caesium-linux-amd64   # or caesium-linux-arm64
-curl -LO https://github.com/caesium-cloud/caesium/releases/download/v0.1.0/SHA256SUMS
+curl -LO https://github.com/caesium-cloud/caesium/releases/download/v1.0.0/caesium-linux-amd64   # or caesium-linux-arm64
+curl -LO https://github.com/caesium-cloud/caesium/releases/download/v1.0.0/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 chmod +x caesium-linux-amd64
 sudo mv caesium-linux-amd64 /usr/local/bin/caesium
@@ -33,7 +33,7 @@ The native macOS binary runs all client and local-dev commands (`job`, `dev`, `t
 ```bash
 git clone https://github.com/caesium-cloud/caesium.git
 cd caesium
-just tag=v0.1.0 cli   # installs the native release binary when present, otherwise writes a Docker wrapper to ./.tmp/caesium-cli/caesium
+just tag=v1.0.0 cli   # installs the native release binary when present, otherwise writes a Docker wrapper to ./.tmp/caesium-cli/caesium
 ./.tmp/caesium-cli/caesium job lint --path jobs/
 ```
 
@@ -57,9 +57,10 @@ Each invocation mounts its own mode-600 file in a mode-700 temporary directory. 
 
 Host socket ownership does not describe the Docker Desktop VM: the wrapper probes the mounted socket from inside the CLI container and falls back to root when your uid cannot write it. On a root-owned Linux `docker.sock` it may run as root or add the socket's group; files written into `$PWD` may then be root-owned.
 
-The `caesiumcloud/caesium:v0.1.0` image used above is also pullable by
-digest, if you want to pin exactly what you run:
-`caesiumcloud/caesium@sha256:2e6996f965ab7899ac3f2d80a7607e26a96ff607d24baf8566033d6d7aa73917` (the `v0.1.0` multi-arch manifest; per-arch digests in `docs/ci.md` § `v0.1.0` image digests).
+The `caesiumcloud/caesium:v1.0.0` image used above is also pullable by
+digest, if you want to pin exactly what you run: the
+[release notes](https://github.com/caesium-cloud/caesium/releases/tag/v1.0.0)
+list the per-architecture digests.
 
 > The rest of this walkthrough calls the binary `caesium`; substitute
 > `./.tmp/caesium-cli/caesium` if you're on the Docker-wrapped path.
@@ -80,7 +81,7 @@ docker run -d --name caesium-server \
   -e CAESIUM_AUTH_MODE=none \
   -v caesium-data:/var/lib/caesium \
   --user 0:0 \
-  caesiumcloud/caesium:v0.1.0 start
+  caesiumcloud/caesium:v1.0.0 start
 ```
 
 `CAESIUM_AUTH_MODE=none` is the default (fine for a local walkthrough);
