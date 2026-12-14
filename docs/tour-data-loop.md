@@ -18,8 +18,8 @@ way. Every command below was run against a server built from this repository.
 For the reference behind each piece, see
 [Data Assertions & the Circuit Breaker](job-definitions.md#data-assertions--the-circuit-breaker).
 You need Docker, [`just`](https://github.com/casey/just), `curl`, and
-[`jq`](https://jqlang.org/), and a checkout of this repository. The circuit
-breaker is newer than the `v0.1.0` release, so build the image from source.
+[`jq`](https://jqlang.org/), and a checkout of this repository. The tour
+builds the image from source so it matches your checkout.
 
 ## 1. Start a server with the breaker on
 
