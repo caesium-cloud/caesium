@@ -566,7 +566,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    # A cold Intel build can take over 20 minutes before the platform
+    # tests compile their own Go dependencies in the development shell.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
