@@ -3,7 +3,6 @@ package stats
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -97,20 +96,21 @@ func (s *Service) Summary(window string) (*StatsResponse, error) {
 	resp := &StatsResponse{}
 	durExpr := s.durationExpr()
 
+	now := time.Now().UTC()
 	var since time.Time
 	var days int
 	var hourly bool
 
 	switch window {
 	case "24h":
-		since = time.Now().UTC().Add(-24 * time.Hour)
+		since = now.Add(-24 * time.Hour)
 		days = 24
 		hourly = true
 	case "30d":
-		since = time.Now().UTC().Add(-30 * 24 * time.Hour)
+		since = now.Add(-30 * 24 * time.Hour)
 		days = 30
 	default: // 7d
-		since = time.Now().UTC().Add(-7 * 24 * time.Hour)
+		since = now.Add(-7 * 24 * time.Hour)
 		days = 7
 	}
 
@@ -119,40 +119,27 @@ func (s *Service) Summary(window string) (*StatsResponse, error) {
 		return nil, err
 	}
 
-	// Recent runs (always 24h as per spec KPI)
-	recentSince := time.Now().UTC().Add(-24 * time.Hour)
-	if err := s.runs().
-		Where("started_at >= ? AND quarantine IS NOT TRUE", recentSince).
-		Count(&resp.Jobs.RecentRuns).Error; err != nil {
-		return nil, err
-	}
-
-	// Success rate in window
-	var totalCompleted int64
-	var totalSucceeded int64
-	if err := s.runs().
-		Where("status IN ? AND started_at >= ? AND quarantine IS NOT TRUE", []string{"succeeded", "failed"}, since).
-		Count(&totalCompleted).Error; err != nil {
-		return nil, err
+	// All supported windows span at least 24 hours. Count recent starts
+	// regardless of status, but only successes and failures vote on rate.
+	// AVG ignores unfinished runs because their duration is NULL.
+	var metrics struct {
+		RecentRuns, Completed, Succeeded int64
+		Avg                              float64
 	}
 	if err := s.runs().
-		Where("status = ? AND started_at >= ? AND quarantine IS NOT TRUE", "succeeded", since).
-		Count(&totalSucceeded).Error; err != nil {
+		Select(`COUNT(CASE WHEN started_at >= ? THEN 1 END) AS recent_runs,
+			COUNT(CASE WHEN status IN ('succeeded', 'failed') THEN 1 END) AS completed,
+			COUNT(CASE WHEN status = 'succeeded' THEN 1 END) AS succeeded,
+			AVG(`+durExpr+`) AS avg`, now.Add(-24*time.Hour)).
+		Where("started_at >= ? AND quarantine IS NOT TRUE", since).
+		Scan(&metrics).Error; err != nil {
 		return nil, err
 	}
-	if totalCompleted > 0 {
-		resp.Jobs.SuccessRate = float64(totalSucceeded) / float64(totalCompleted)
+	resp.Jobs.RecentRuns = metrics.RecentRuns
+	resp.Jobs.AvgDurationSeconds = metrics.Avg
+	if metrics.Completed > 0 {
+		resp.Jobs.SuccessRate = float64(metrics.Succeeded) / float64(metrics.Completed)
 	}
-
-	// Average duration in window
-	var avgResult struct{ Avg float64 }
-	if err := s.runs().
-		Select("AVG("+durExpr+") as avg").
-		Where("completed_at IS NOT NULL AND started_at >= ? AND quarantine IS NOT TRUE", since).
-		Scan(&avgResult).Error; err != nil {
-		return nil, err
-	}
-	resp.Jobs.AvgDurationSeconds = avgResult.Avg
 
 	// Top failing jobs (up to 5) in window
 	type failRow struct {
@@ -171,30 +158,23 @@ func (s *Service) Summary(window string) (*StatsResponse, error) {
 		return nil, err
 	}
 
+	var jobIDs []string
 	resp.TopFailing = make([]FailingJob, 0, len(failRows))
 	for _, row := range failRows {
 		lastFailure, err := parseAggregateTime(row.LastFailure)
 		if err != nil {
 			return nil, fmt.Errorf("parse latest failure timestamp for job %s: %w", row.JobID, err)
 		}
-		alias, err := s.lookupAlias(row.JobID)
-		if err != nil {
-			return nil, err
-		}
+		jobIDs = append(jobIDs, row.JobID)
 		resp.TopFailing = append(resp.TopFailing, FailingJob{
 			JobID:        row.JobID,
-			Alias:        alias,
 			FailureCount: row.FailureCount,
 			LastFailure:  lastFailure,
 		})
 	}
 
 	// Top failing atoms (up to 5) in window
-	var atomRows []struct {
-		JobID        string
-		AtomName     string
-		FailureCount int64
-	}
+	resp.TopFailingAtoms = []FailingAtom{}
 	if err := s.taskRuns().
 		Select("job_runs.job_id, tasks.name as atom_name, COUNT(*) as failure_count").
 		Joins("JOIN job_runs ON job_runs.id = task_runs.job_run_id").
@@ -203,51 +183,42 @@ func (s *Service) Summary(window string) (*StatsResponse, error) {
 		Group("job_runs.job_id, tasks.name").
 		Order("failure_count DESC").
 		Limit(5).
-		Scan(&atomRows).Error; err != nil {
+		Scan(&resp.TopFailingAtoms).Error; err != nil {
 		return nil, err
 	}
 
-	resp.TopFailingAtoms = make([]FailingAtom, 0, len(atomRows))
-	for _, row := range atomRows {
-		alias, err := s.lookupAlias(row.JobID)
-		if err != nil {
-			return nil, err
-		}
-		resp.TopFailingAtoms = append(resp.TopFailingAtoms, FailingAtom{
-			JobID:        row.JobID,
-			Alias:        alias,
-			AtomName:     row.AtomName,
-			FailureCount: row.FailureCount,
-		})
+	for _, row := range resp.TopFailingAtoms {
+		jobIDs = append(jobIDs, row.JobID)
 	}
 
 	// Slowest jobs (up to 5) in window
-	type slowRow struct {
-		JobID string
-		Avg   float64
-	}
-	var slowRows []slowRow
+	resp.SlowestJobs = []SlowestJob{}
 	if err := s.runs().
-		Select("job_id, AVG("+durExpr+") as avg").
+		Select("job_id, AVG("+durExpr+") as avg_duration_seconds").
 		Where("completed_at IS NOT NULL AND started_at >= ? AND quarantine IS NOT TRUE", since).
 		Group("job_id").
-		Order("avg DESC").
+		Order("avg_duration_seconds DESC").
 		Limit(5).
-		Scan(&slowRows).Error; err != nil {
+		Scan(&resp.SlowestJobs).Error; err != nil {
 		return nil, err
 	}
 
-	resp.SlowestJobs = make([]SlowestJob, 0, len(slowRows))
-	for _, row := range slowRows {
-		alias, err := s.lookupAlias(row.JobID)
-		if err != nil {
-			return nil, err
-		}
-		resp.SlowestJobs = append(resp.SlowestJobs, SlowestJob{
-			JobID:              row.JobID,
-			Alias:              alias,
-			AvgDurationSeconds: row.Avg,
-		})
+	for _, row := range resp.SlowestJobs {
+		jobIDs = append(jobIDs, row.JobID)
+	}
+
+	aliases, err := s.lookupAliases(jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i, row := range resp.TopFailing {
+		resp.TopFailing[i].Alias = aliases[row.JobID]
+	}
+	for i, row := range resp.TopFailingAtoms {
+		resp.TopFailingAtoms[i].Alias = aliases[row.JobID]
+	}
+	for i, row := range resp.SlowestJobs {
+		resp.SlowestJobs[i].Alias = aliases[row.JobID]
 	}
 
 	// Trend data
@@ -294,7 +265,6 @@ func (s *Service) Summary(window string) (*StatsResponse, error) {
 
 	resp.SuccessRateTrend = make([]DailyStats, 0, days)
 	if hourly {
-		now := time.Now().UTC()
 		startHour := now.Add(-23 * time.Hour).Truncate(time.Hour)
 		for i := range 24 {
 			hour := startHour.Add(time.Duration(i) * time.Hour)
@@ -306,7 +276,6 @@ func (s *Service) Summary(window string) (*StatsResponse, error) {
 			resp.SuccessRateTrend = append(resp.SuccessRateTrend, point)
 		}
 	} else {
-		now := time.Now().UTC()
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		startDay := today.Add(time.Duration(-(days - 1)) * 24 * time.Hour)
 		for i := 0; i < days; i++ {
@@ -340,15 +309,27 @@ func (s *Service) taskRuns() *gorm.DB {
 	return authz.NamespaceFilter(s.db.WithContext(s.ctx).Model(&models.TaskRun{}), "job_runs.namespace")
 }
 
-func (s *Service) lookupAlias(jobID string) (string, error) {
-	var job models.Job
-	if err := s.db.WithContext(s.ctx).Unscoped().Select("alias").First(&job, "id = ?", jobID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", nil
-		}
-		return "", err
+type jobAlias struct {
+	ID    string
+	Alias string
+}
+
+// Only look up IDs returned by the scoped rankings. Historical runs keep
+// their alias after soft deletion. Missing jobs retain the empty alias.
+func (s *Service) lookupAliases(ids []string) (map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	return job.Alias, nil
+	var jobs []jobAlias
+	if err := s.db.WithContext(s.ctx).Unscoped().Model(&models.Job{}).
+		Select("id", "alias").Where("id IN ?", ids).Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	aliases := make(map[string]string, len(jobs))
+	for _, job := range jobs {
+		aliases[job.ID] = job.Alias
+	}
+	return aliases, nil
 }
 
 func parseAggregateTime(value sql.NullString) (*time.Time, error) {
