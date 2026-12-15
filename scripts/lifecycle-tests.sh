@@ -656,7 +656,10 @@ PY
     || cluster_die "candidate archive does not bind the built tag to its platform config"
   docker image save --platform "$LC_PLATFORM" --output "$LC_ART/task-platform.tar" "$LC_TASK" \
     >"$LC_ART/cluster-logs/save-task.log" 2>&1 || cluster_die "cannot export task platform $LC_PLATFORM"
-  LC_PREV_CONFIG_ID="$(LC_ART="$LC_ART" LC_PREV="$LC_PREV" LC_PLATFORM="$LC_PLATFORM" \
+  # BEGIN previous archive verification
+  # CRI may report the imported single-platform index instead of the config.
+  # Its digest differs from the registry index and must come from this archive.
+  LC_PREV_ARCHIVE_IDS="$(LC_ART="$LC_ART" LC_PREV="$LC_PREV" LC_PLATFORM="$LC_PLATFORM" \
     LC_PREV_PLATFORM_DIGEST="$LC_PREV_PLATFORM_DIGEST" python3 - \
     2>"$LC_ART/cluster-logs/previous-archive-verification.log" <<'PY'
 import hashlib,json,os,pathlib,re,tarfile
@@ -715,10 +718,11 @@ with tarfile.open(archive) as tar:
     'verified_layer_digests':[layer['digest'] for layer in layers],
     'verification':'archive tag, platform, manifest, config and layer hashes matched'}
   (art/'previous-image-archive.json').write_text(json.dumps(record,indent=2)+'\n')
-  print(config_digest)
+  print(config_digest, record['archive_index_digest'], sep=',')
 PY
-)" || cluster_die "previous platform archive does not bind the pinned release to a verified config digest"
-  LC_PREV_IDS="$LC_PREV_ID,$LC_PREV_PLATFORM_DIGEST,$LC_PREV_CONFIG_ID"
+)" || cluster_die "previous platform archive does not bind the pinned release to verified image identities"
+  LC_PREV_IDS="$LC_PREV_ID,$LC_PREV_PLATFORM_DIGEST,$LC_PREV_ARCHIVE_IDS"
+  # END previous archive verification
   lc_kind_load previous image-archive "$LC_ART/previous-platform.tar" \
     || cluster_die "kind previous platform import failed after bounded containerd retries"
   while IFS= read -r node; do
@@ -752,7 +756,7 @@ if len({entry['node'] for entry in observed})!=4:
 (art/'previous-image-node-imports.json').write_text(json.dumps({
   'archive_proof':'previous-image-archive.json','node_imports':observed},indent=2)+'\n')
 PY
-  lc_case previous-release-digest pass "pulled $LC_PREV for $LC_PLATFORM; repo digest $LC_PREV_ID; platform manifest $LC_PREV_PLATFORM_DIGEST; verified config $LC_PREV_CONFIG_ID; Docker platform inspect $LC_PREV_INSPECT_PLATFORM_ID; all owned nodes imported the verified archive" "$LC_ART/previous-image-node-imports.json"
+  lc_case previous-release-digest pass "pulled $LC_PREV for $LC_PLATFORM; repo digest $LC_PREV_ID; platform manifest $LC_PREV_PLATFORM_DIGEST; verified config and archive index $LC_PREV_ARCHIVE_IDS; Docker platform inspect $LC_PREV_INSPECT_PLATFORM_ID; all owned nodes imported the verified archive" "$LC_ART/previous-image-node-imports.json"
   lc_kind_load task image-archive "$LC_ART/task-platform.tar" \
     || cluster_die "kind task platform import failed after bounded containerd retries"
   lc_kind_load candidate image-archive "$LC_ART/candidate-platform.tar" \
