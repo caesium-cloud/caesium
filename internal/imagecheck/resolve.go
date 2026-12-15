@@ -17,9 +17,9 @@ import (
 	"github.com/caesium-cloud/caesium/internal/models"
 	"github.com/caesium-cloud/caesium/pkg/env"
 	"github.com/caesium-cloud/caesium/pkg/log"
-	"github.com/docker/docker/api/types/image"
-	dockerregistry "github.com/docker/docker/api/types/registry"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/pkg/authconfig"
+	dockerregistry "github.com/moby/moby/api/types/registry"
+	"github.com/moby/moby/client"
 )
 
 // ErrDigestUnavailable is returned when a digest cannot be resolved for an
@@ -308,7 +308,7 @@ var (
 // process.
 func getDockerClient() (*client.Client, error) {
 	dockerCliOnce.Do(func() {
-		dockerCli, dockerCliErr = client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+		dockerCli, dockerCliErr = client.New(client.FromEnv)
 	})
 	return dockerCli, dockerCliErr
 }
@@ -586,7 +586,7 @@ func canonicalResolvedDigest(digest string) (string, bool) {
 // dockerPull pulls imageRef through the daemon, sending the operator-configured
 // registry credentials (if any for the image's registry) as RegistryAuth.
 func dockerPull(ctx context.Context, cli client.ImageAPIClient, imageRef string, creds CredentialFunc) error {
-	opts := image.PullOptions{}
+	opts := client.ImagePullOptions{}
 	registryAuth, err := dockerRegistryAuth(ctx, creds, imageRef)
 	if err != nil {
 		return err
@@ -598,11 +598,7 @@ func dockerPull(ctx context.Context, cli client.ImageAPIClient, imageRef string,
 		return err
 	}
 	defer func() { _ = r.Close() }()
-	// Drain the pull progress stream so the pull completes before we re-inspect.
-	if _, err := io.Copy(io.Discard, r); err != nil {
-		return err
-	}
-	return nil
+	return r.Wait(ctx)
 }
 
 // dockerRegistryAuth builds the base64 RegistryAuth value the Docker API
@@ -623,7 +619,7 @@ func dockerRegistryAuth(ctx context.Context, creds CredentialFunc, imageRef stri
 	if !ok {
 		return "", nil
 	}
-	encoded, err := dockerregistry.EncodeAuthConfig(dockerregistry.AuthConfig{
+	encoded, err := authconfig.Encode(dockerregistry.AuthConfig{
 		Username:      c.Username,
 		Password:      c.Password,
 		ServerAddress: ref.Registry,

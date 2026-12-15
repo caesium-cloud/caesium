@@ -6,15 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 )
 
 // --------------------------------------------------------------------------
@@ -355,7 +353,7 @@ func (s *IntegrationTestSuite) rewriteJobManifest(dir, contents string) {
 
 func (s *IntegrationTestSuite) dockerClient() *client.Client {
 	s.T().Helper()
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	s.Require().NoError(err, "create docker client")
 	return cli
 }
@@ -392,13 +390,12 @@ func (s *IntegrationTestSuite) dockerPull(cli *client.Client, ref string) {
 }
 
 func dockerPullOnce(ctx context.Context, cli *client.Client, ref string) error {
-	r, err := cli.ImagePull(ctx, ref, image.PullOptions{})
+	r, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = r.Close() }()
-	_, err = io.Copy(io.Discard, r)
-	return err
+	return r.Wait(ctx)
 }
 
 func transientPullErr(err error) bool {
@@ -428,11 +425,12 @@ func (s *IntegrationTestSuite) dockerTag(cli *client.Client, source, target stri
 	s.T().Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	s.Require().NoError(cli.ImageTag(ctx, source, target), "tag %s as %s", source, target)
+	_, err := cli.ImageTag(ctx, client.ImageTagOptions{Source: source, Target: target})
+	s.Require().NoError(err, "tag %s as %s", source, target)
 }
 
 func (s *IntegrationTestSuite) dockerRemove(cli *client.Client, ref string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, _ = cli.ImageRemove(ctx, ref, image.RemoveOptions{Force: true})
+	_, _ = cli.ImageRemove(ctx, ref, client.ImageRemoveOptions{Force: true})
 }

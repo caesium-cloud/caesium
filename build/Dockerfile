@@ -66,7 +66,7 @@ COPY . .
 #                            (sqlite-static) instead of compiling the
 #                            amalgamation - the form go-dqlite documents for
 #                            static builds.
-#   containers_image_openpgp containers/image (pulled in by podman/v5) uses its
+#   containers_image_openpgp go.podman.io/image/v5 (via Podman 6) uses its
 #                            pure-Go OpenPGP implementation instead of libgpgme.
 #                            Required: Alpine ships no gpgme-static, and
 #                            libgpgme.a alone does not resolve (undefined

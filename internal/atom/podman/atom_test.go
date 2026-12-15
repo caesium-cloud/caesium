@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/atom"
-	"github.com/containers/podman/v5/libpod/define"
 	"github.com/stretchr/testify/assert"
+	"go.podman.io/podman/v6/libpod/define"
 )
 
 func (s *PodmanTestSuite) TestAtom() {

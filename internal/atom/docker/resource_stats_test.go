@@ -11,7 +11,8 @@ import (
 
 	"github.com/caesium-cloud/caesium/internal/atom"
 	"github.com/caesium-cloud/caesium/pkg/env"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 )
 
@@ -70,7 +71,7 @@ func TestResourceStatsDockerDecodesSnapshotAndRejectsAbsence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &mockDockerBackend{}
-			backend.On("ContainerStatsOneShot", "runtime").Return(container.StatsResponseReader{Body: io.NopCloser(strings.NewReader(tc.body))}, nil).Once()
+			backend.On("ContainerStats", "runtime").Return(client.ContainerStatsResult{Body: io.NopCloser(strings.NewReader(tc.body))}, nil).Once()
 			engine := &dockerEngine{ctx: context.Background(), backend: backend}
 			stats, err := engine.Stats(&atom.EngineStatsRequest{ID: "runtime"})
 			if tc.available {
@@ -92,16 +93,17 @@ type waitOutcomeBackend struct {
 	inspect func(context.Context) (container.InspectResponse, error)
 }
 
-func (b *waitOutcomeBackend) ContainerInspect(ctx context.Context, _ string) (container.InspectResponse, error) {
-	return b.inspect(ctx)
+func (b *waitOutcomeBackend) ContainerInspect(ctx context.Context, _ string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	inspected, err := b.inspect(ctx)
+	return client.ContainerInspectResult{Container: inspected}, err
 }
-func (b *waitOutcomeBackend) ContainerStatsOneShot(context.Context, string) (container.StatsResponseReader, error) {
-	return container.StatsResponseReader{}, atom.ErrStatsUnavailable
+func (b *waitOutcomeBackend) ContainerStats(context.Context, string, client.ContainerStatsOptions) (client.ContainerStatsResult, error) {
+	return client.ContainerStatsResult{}, atom.ErrStatsUnavailable
 }
-func (b *waitOutcomeBackend) ContainerWait(context.Context, string, container.WaitCondition) (<-chan container.WaitResponse, <-chan error) {
+func (b *waitOutcomeBackend) ContainerWait(context.Context, string, client.ContainerWaitOptions) client.ContainerWaitResult {
 	result := make(chan container.WaitResponse, 1)
 	result <- container.WaitResponse{StatusCode: 137}
-	return result, make(chan error)
+	return client.ContainerWaitResult{Result: result, Error: make(chan error)}
 }
 
 func TestWaitCapturesLateOOMEvidenceWithoutInferringSIGKILL(t *testing.T) {

@@ -13,14 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/containers/podman/v5/pkg/bindings"
-	podman "github.com/containers/podman/v5/pkg/bindings/containers"
-	"github.com/containers/podman/v5/pkg/domain/entities/types"
-	docker "github.com/docker/docker/api/types/container"
-	dockerevents "github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
+	docker "github.com/moby/moby/api/types/container"
+	dockerevents "github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"go.podman.io/podman/v6/pkg/bindings"
+	podman "go.podman.io/podman/v6/pkg/bindings/containers"
+	"go.podman.io/podman/v6/pkg/domain/entities/types"
 )
 
 type resourceTaskObservation struct {
@@ -75,7 +74,7 @@ func (s *IntegrationTestSuite) resourceFixtureRuntime() *resourceFixtureRuntime 
 	s.T().Cleanup(func() {
 		for id := range r.ids {
 			if r.docker != nil {
-				_ = r.docker.ContainerRemove(context.WithoutCancel(r.ctx), id, docker.RemoveOptions{Force: true})
+				_, _ = r.docker.ContainerRemove(context.WithoutCancel(r.ctx), id, client.ContainerRemoveOptions{Force: true})
 			} else {
 				_, _ = podman.Remove(context.WithoutCancel(r.ctx), id, &podman.RemoveOptions{Force: new(true)})
 			}
@@ -94,9 +93,10 @@ func (r *resourceFixtureRuntime) release(id, waitFile string, memoryMiB int64) {
 	r.ids[id] = true
 	limit := memoryMiB * 1024 * 1024
 	if r.docker != nil {
-		_, err := r.docker.ContainerUpdate(r.ctx, id, docker.UpdateConfig{Resources: docker.Resources{Memory: limit, MemorySwap: limit}})
+		_, err := r.docker.ContainerUpdate(r.ctx, id, client.ContainerUpdateOptions{Resources: &docker.Resources{Memory: limit, MemorySwap: limit}})
 		r.s.Require().NoError(err)
-		inspect, err := r.docker.ContainerInspect(r.ctx, id)
+		inspectResult, err := r.docker.ContainerInspect(r.ctx, id, client.ContainerInspectOptions{})
+		inspect := inspectResult.Container
 		r.s.Require().NoError(err)
 		r.s.Require().Equal(limit, inspect.HostConfig.Memory)
 		r.s.Require().Equal(limit, inspect.HostConfig.MemorySwap)
@@ -120,7 +120,11 @@ func (r *resourceFixtureRuntime) release(id, waitFile string, memoryMiB int64) {
 	r.s.Require().NoError(writer.WriteHeader(&tar.Header{Name: path.Base(waitFile), Mode: 0o644, Size: 0}))
 	r.s.Require().NoError(writer.Close())
 	if r.docker != nil {
-		r.s.Require().NoError(r.docker.CopyToContainer(r.ctx, id, path.Dir(waitFile), &archive, docker.CopyToContainerOptions{}))
+		_, err := r.docker.CopyToContainer(r.ctx, id, client.CopyToContainerOptions{
+			DestinationPath: path.Dir(waitFile),
+			Content:         &archive,
+		})
+		r.s.Require().NoError(err)
 	} else {
 		copyFile, err := podman.CopyFromArchive(r.ctx, id, path.Dir(waitFile), &archive)
 		r.s.Require().NoError(err)
@@ -137,14 +141,11 @@ func (r *resourceFixtureRuntime) release(id, waitFile string, memoryMiB int64) {
 // the replay window covers anything published while it was being set up.
 func (r *resourceFixtureRuntime) watchDockerOOM(id string) {
 	r.s.T().Helper()
-	messages, errs := r.docker.Events(r.ctx, dockerevents.ListOptions{
-		Since: strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10),
-		Filters: filters.NewArgs(
-			filters.Arg("type", string(dockerevents.ContainerEventType)),
-			filters.Arg("container", id),
-			filters.Arg("event", string(dockerevents.ActionOOM)),
-		),
+	eventStream := r.docker.Events(r.ctx, client.EventsListOptions{
+		Since:   strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10),
+		Filters: make(client.Filters).Add("type", string(dockerevents.ContainerEventType)).Add("container", id).Add("event", string(dockerevents.ActionOOM)),
 	})
+	messages, errs := eventStream.Messages, eventStream.Err
 	go func() {
 		for {
 			select {

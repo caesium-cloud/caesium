@@ -12,8 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // A job-policy queue is drained only by the full dequeuer. The shared
@@ -160,18 +161,19 @@ func (s *IntegrationTestSuite) startQueueFlagServer() *IntegrationTestSuite {
 	cli := s.dockerClient()
 	s.T().Cleanup(func() { _ = cli.Close() })
 	ctx := s.T().Context()
-	info, err := cli.ContainerInspect(ctx, template)
+	infoResult, err := cli.ContainerInspect(ctx, template, client.ContainerInspectOptions{})
+	info := infoResult.Container
 	s.Require().NoError(err, "%s names a container that does not exist", restartTemplateEnv)
 
 	remove := func() {
 		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_ = cli.ContainerRemove(removeCtx, queueFlagServerName, container.RemoveOptions{Force: true, RemoveVolumes: true})
+		_, _ = cli.ContainerRemove(removeCtx, queueFlagServerName, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 	}
 	remove()
 
-	created, err := cli.ContainerCreate(ctx,
-		&container.Config{
+	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{
 			Image: info.Image,
 			Cmd:   []string{"start"},
 			User:  info.Config.User,
@@ -182,11 +184,13 @@ func (s *IntegrationTestSuite) startQueueFlagServer() *IntegrationTestSuite {
 				"CAESIUM_RUN_QUEUE_DEQUEUER_ENABLED=false",
 			}),
 		},
-		&container.HostConfig{
+		HostConfig: &container.HostConfig{
 			Binds:       info.HostConfig.Binds,
 			Privileged:  info.HostConfig.Privileged,
 			NetworkMode: container.NetworkMode("container:" + template),
-		}, nil, nil, queueFlagServerName)
+		},
+		Name: queueFlagServerName,
+	})
 	s.Require().NoError(err)
 	server := &restartableServer{cli: cli, id: created.ID}
 	s.T().Cleanup(func() {
@@ -206,7 +210,8 @@ func (s *IntegrationTestSuite) startQueueFlagServer() *IntegrationTestSuite {
 		authAPIKey:          s.authAPIKey,
 	}
 	peer.SetT(s.T())
-	peer.Require().NoError(cli.ContainerStart(ctx, created.ID, container.StartOptions{}))
+	_, runtimeErr := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{})
+	peer.Require().NoError(runtimeErr)
 	peer.Require().Eventually(func() bool {
 		resp, err := peer.doRequest(http.MethodGet, peer.caesiumURL+"/health", nil)
 		if err != nil {

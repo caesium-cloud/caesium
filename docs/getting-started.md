@@ -37,6 +37,8 @@ just tag=v1.0.0 cli   # installs the native release binary when present, otherwi
 ./.tmp/caesium-cli/caesium job lint --path jobs/
 ```
 
+The Docker engine uses the Moby client and negotiates the API version with the daemon. Use a daemon that supports API 1.40 or later. Named-volume `subPath` mounts require [API 1.45 or later](infrastructure-deployment.md#one-logical-volume-per-physical-store).
+
 When using the Docker wrapper on macOS, address a server running on the Mac as `http://host.docker.internal:8080` rather than `localhost`. (With the native macOS binary, `http://localhost:8080` works directly.)
 
 `caesium dev --once` (step 3) needs the host Docker/Podman socket. The wrapper resolves it at invocation time: `DOCKER_HOST` when it is a `unix://` path, then `CAESIUM_SOCK`, then Docker Desktop's `$HOME/.docker/run/docker.sock` if present, then `/var/run/docker.sock` (or the Podman socket when `CAESIUM_PODMAN=true`). Override with:

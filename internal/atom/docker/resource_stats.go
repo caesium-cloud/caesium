@@ -9,7 +9,8 @@ import (
 	"github.com/caesium-cloud/caesium/internal/atom"
 	"github.com/caesium-cloud/caesium/pkg/env"
 	"github.com/caesium-cloud/caesium/pkg/log"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // Package variables so tests can shorten the window; production never mutates them.
@@ -27,7 +28,7 @@ func (e *dockerEngine) Stats(req *atom.EngineStatsRequest) (atom.ResourceStats, 
 	if ctx == nil {
 		ctx = e.ctx
 	}
-	response, err := e.backend.ContainerStatsOneShot(ctx, req.ID)
+	response, err := e.backend.ContainerStats(ctx, req.ID, client.ContainerStatsOptions{})
 	if err != nil {
 		return atom.ResourceStats{}, err
 	}
@@ -75,7 +76,8 @@ func (e *dockerEngine) Stats(req *atom.EngineStatsRequest) (atom.ResourceStats, 
 // runtime was replaced) the outcome keeps OOM unknown instead of freezing the
 // pre-notification false flag. Exit 137 and a memory limit never imply OOM.
 func (e *dockerEngine) inspectWaitOutcome(ctx context.Context, id string) (atom.Atom, error) {
-	metadata, err := e.backend.ContainerInspect(ctx, id)
+	metadataResult, err := e.backend.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	metadata := metadataResult.Container
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +112,8 @@ func (e *dockerEngine) inspectWaitOutcome(ctx context.Context, id string) (atom.
 			}
 			finalCtx, finalCancel := context.WithTimeout(ctx, dockerOOMMetadataFinalInspectTimeout)
 			attempts++
-			inspected, inspectErr := e.backend.ContainerInspect(finalCtx, id)
+			inspectedResult, inspectErr := e.backend.ContainerInspect(finalCtx, id, client.ContainerInspectOptions{})
+			inspected := inspectedResult.Container
 			finalCancel()
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -126,7 +129,8 @@ func (e *dockerEngine) inspectWaitOutcome(ctx context.Context, id string) (atom.
 			return &Atom{metadata: inspected}, nil
 		case <-ticker.C:
 			attempts++
-			inspected, inspectErr := e.backend.ContainerInspect(settleCtx, id)
+			inspectedResult, inspectErr := e.backend.ContainerInspect(settleCtx, id, client.ContainerInspectOptions{})
+			inspected := inspectedResult.Container
 			if inspectErr != nil {
 				lastInspectError = inspectErr.Error()
 				continue
@@ -145,8 +149,7 @@ func (e *dockerEngine) inspectWaitOutcome(ctx context.Context, id string) (atom.
 // sameWaitAttempt reports whether inspected still describes the exited runtime
 // attempt captured by initial.
 func sameWaitAttempt(initial, inspected container.InspectResponse) bool {
-	return inspected.ContainerJSONBase != nil &&
-		inspected.ID == initial.ID &&
+	return inspected.ID == initial.ID &&
 		inspected.State != nil &&
 		!inspected.State.Running &&
 		inspected.State.ExitCode == initial.State.ExitCode &&

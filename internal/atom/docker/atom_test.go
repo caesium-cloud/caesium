@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/atom"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -16,7 +16,7 @@ func (s *DockerTestSuite) TestAtom() {
 			metadata: newContainer(
 				testAtomID,
 				&container.State{
-					Status:     dockerState,
+					Status:     container.ContainerState(dockerState),
 					StartedAt:  time.Now().Format(time.RFC3339Nano),
 					FinishedAt: time.Now().Format(time.RFC3339Nano),
 				},

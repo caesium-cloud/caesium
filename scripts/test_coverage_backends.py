@@ -632,6 +632,15 @@ class BackendServerBindingGuards(unittest.TestCase):
                     driver.start_server()
                 self.assertFalse(any(call[0] == 'readiness' for call in calls))
 
+    def test_both_backends_sample_live_task_resources(self):
+        for backend in ('podman', 'kubernetes'):
+            with self.subTest(backend=backend):
+                driver, calls, _ = self.driver(backend=backend)
+                driver.start_server()
+                launch = next(call for call in calls if call[0] == 'run')
+                self.assertIn('CAESIUM_RESOURCE_STATS_ENABLED=true', launch)
+                self.assertIn('CAESIUM_RESOURCE_STATS_SAMPLE_INTERVAL=1s', launch)
+
     def test_podman_retains_single_network_binding_selection(self):
         driver, calls, identity = self.driver(backend='podman')
         driver.start_server()

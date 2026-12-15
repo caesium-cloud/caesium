@@ -29,9 +29,9 @@ import (
 	"github.com/caesium-cloud/caesium/internal/strutil"
 	"github.com/caesium-cloud/caesium/pkg/container"
 	pkgjobdef "github.com/caesium-cloud/caesium/pkg/jobdef"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
+	"github.com/containerd/platforms"
 	"github.com/google/uuid"
+	"github.com/moby/moby/client"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -455,26 +455,33 @@ func buildReproduceSecretResolver() (ireproduce.SecretResolver, error) {
 type dockerPuller struct{}
 
 func (dockerPuller) Pull(ctx context.Context, imageRef, platform string) error {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = cli.Close() }()
 
-	reader, err := cli.ImagePull(ctx, imageRef, image.PullOptions{Platform: platform})
+	opts := client.ImagePullOptions{}
+	if platform != "" {
+		p, err := platforms.Parse(platform)
+		if err != nil {
+			return fmt.Errorf("parse docker platform %q: %w", platform, err)
+		}
+		opts.Platforms = append(opts.Platforms, p)
+	}
+	reader, err := cli.ImagePull(ctx, imageRef, opts)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = reader.Close() }()
-	_, err = io.Copy(io.Discard, reader)
-	return err
+	return reader.Wait(ctx)
 }
 
 // ExistsLocally reports whether the image is already present in the local
 // daemon, letting Execute skip the registry pull (and survive private-registry
 // auth failures when the operator pulled or built the image themselves).
 func (dockerPuller) ExistsLocally(ctx context.Context, imageRef string) bool {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return false
 	}

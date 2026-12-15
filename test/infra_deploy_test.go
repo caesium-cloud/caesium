@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/containers/podman/v5/pkg/bindings"
-	podmanvolumes "github.com/containers/podman/v5/pkg/bindings/volumes"
+	"go.podman.io/podman/v6/pkg/bindings"
+	podmanvolumes "go.podman.io/podman/v6/pkg/bindings/volumes"
 )
 
 // The Terraform end-to-end gate (design §9 #1–#6, #9, #11).

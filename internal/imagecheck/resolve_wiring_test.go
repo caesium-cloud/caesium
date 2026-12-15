@@ -5,16 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/caesium-cloud/caesium/internal/models"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,25 +26,30 @@ type pullingFakeClient struct {
 	afterPull     image.InspectResponse
 	pulled        bool
 	pullCalls     int
-	pullOpts      image.PullOptions
+	pullOpts      client.ImagePullOptions
 	inspectBefore image.InspectResponse
 }
 
-func (f *pullingFakeClient) ImageInspect(_ context.Context, _ string, _ ...client.ImageInspectOption) (image.InspectResponse, error) {
+func (f *pullingFakeClient) ImageInspect(_ context.Context, _ string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	if f.pulled {
-		return f.afterPull, nil
+		return client.ImageInspectResult{InspectResponse: f.afterPull}, nil
 	}
 	if f.inspectErr != nil {
-		return image.InspectResponse{}, f.inspectErr
+		return client.ImageInspectResult{}, f.inspectErr
 	}
-	return f.inspectBefore, nil
+	return client.ImageInspectResult{InspectResponse: f.inspectBefore}, nil
 }
 
-func (f *pullingFakeClient) ImagePull(_ context.Context, _ string, opts image.PullOptions) (io.ReadCloser, error) {
+type successfulPull struct{ client.ImagePullResponse }
+
+func (successfulPull) Close() error               { return nil }
+func (successfulPull) Wait(context.Context) error { return nil }
+
+func (f *pullingFakeClient) ImagePull(_ context.Context, _ string, opts client.ImagePullOptions) (client.ImagePullResponse, error) {
 	f.pullCalls++
 	f.pullOpts = opts
 	f.pulled = true
-	return io.NopCloser(strings.NewReader("")), nil
+	return successfulPull{}, nil
 }
 
 func TestNewResolver_WiresEveryEngine(t *testing.T) {

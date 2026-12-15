@@ -10,9 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
 	"github.com/google/uuid"
+	"github.com/moby/moby/client"
 )
 
 // TestCheckImagesCLIGatesLocalDockerAvailability drives the documented image
@@ -134,15 +133,15 @@ func (s *IntegrationTestSuite) TestCheckImagesCLIGatesLocalDockerAvailability() 
 
 func (s *IntegrationTestSuite) presentDockerImageForCheck() string {
 	s.T().Helper()
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	s.Require().NoError(err)
 	defer func() { s.Require().NoError(cli.Close()) }()
 
 	ctx, cancel := context.WithTimeout(s.T().Context(), 10*time.Second)
 	defer cancel()
-	images, err := cli.ImageList(ctx, image.ListOptions{})
+	list, err := cli.ImageList(ctx, client.ImageListOptions{})
 	s.Require().NoError(err)
-	for _, candidate := range images {
+	for _, candidate := range list.Items {
 		for _, tag := range candidate.RepoTags {
 			if tag != "" && tag != "<none>:<none>" {
 				return tag

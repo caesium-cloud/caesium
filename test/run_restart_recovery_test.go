@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // #553: a run in flight when its server stops. These scenarios stop and restart
@@ -46,12 +46,14 @@ type restartableServer struct {
 func (r *restartableServer) stopGracefully(s *IntegrationTestSuite) {
 	s.T().Helper()
 	timeout := 30
-	s.Require().NoError(r.cli.ContainerStop(s.T().Context(), r.id, container.StopOptions{Timeout: &timeout}))
+	_, runtimeErr := r.cli.ContainerStop(s.T().Context(), r.id, client.ContainerStopOptions{Timeout: &timeout})
+	s.Require().NoError(runtimeErr)
 }
 
 func (r *restartableServer) crash(s *IntegrationTestSuite) {
 	s.T().Helper()
-	s.Require().NoError(r.cli.ContainerKill(s.T().Context(), r.id, "SIGKILL"))
+	_, runtimeErr := r.cli.ContainerKill(s.T().Context(), r.id, client.ContainerKillOptions{Signal: "SIGKILL"})
+	s.Require().NoError(runtimeErr)
 }
 
 // startRestartableServer starts the private server and returns a suite aimed at
@@ -70,13 +72,14 @@ func (s *IntegrationTestSuite) startRestartableServer(overrides ...string) (*Int
 	cli := s.dockerClient()
 	s.T().Cleanup(func() { _ = cli.Close() })
 	ctx := s.T().Context()
-	info, err := cli.ContainerInspect(ctx, template)
+	infoResult, err := cli.ContainerInspect(ctx, template, client.ContainerInspectOptions{})
+	info := infoResult.Container
 	s.Require().NoError(err, "%s names a container that does not exist", restartTemplateEnv)
 
 	remove := func() {
 		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_ = cli.ContainerRemove(removeCtx, restartServerName, container.RemoveOptions{Force: true, RemoveVolumes: true})
+		_, _ = cli.ContainerRemove(removeCtx, restartServerName, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 	}
 	remove()
 
@@ -85,13 +88,15 @@ func (s *IntegrationTestSuite) startRestartableServer(overrides ...string) (*Int
 		"CAESIUM_NODE_ADDRESS=" + restartNodeAddress,
 		"CAESIUM_RUN_LEASE_TTL=6s",
 	}, overrides...)
-	created, err := cli.ContainerCreate(ctx,
-		&container.Config{Image: info.Image, Cmd: []string{"start"}, User: info.Config.User, Env: overriddenEnv(info.Config.Env, overrides)},
-		&container.HostConfig{
+	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{Image: info.Image, Cmd: []string{"start"}, User: info.Config.User, Env: overriddenEnv(info.Config.Env, overrides)},
+		HostConfig: &container.HostConfig{
 			Binds:       info.HostConfig.Binds,
 			Privileged:  info.HostConfig.Privileged,
 			NetworkMode: container.NetworkMode("container:" + template),
-		}, nil, nil, restartServerName)
+		},
+		Name: restartServerName,
+	})
 	s.Require().NoError(err)
 	server := &restartableServer{cli: cli, id: created.ID}
 	s.T().Cleanup(func() {
@@ -118,7 +123,8 @@ func (s *IntegrationTestSuite) startRestartableServer(overrides ...string) (*Int
 // startRestartServer starts the container and waits for its API.
 func (s *IntegrationTestSuite) startRestartServer(server *restartableServer) {
 	s.T().Helper()
-	s.Require().NoError(server.cli.ContainerStart(s.T().Context(), server.id, container.StartOptions{}))
+	_, runtimeErr := server.cli.ContainerStart(s.T().Context(), server.id, client.ContainerStartOptions{})
+	s.Require().NoError(runtimeErr)
 	s.Require().Eventually(func() bool {
 		resp, err := s.doRequest(http.MethodGet, s.caesiumURL+"/health", nil)
 		if err != nil {
@@ -132,7 +138,7 @@ func (s *IntegrationTestSuite) startRestartServer(server *restartableServer) {
 func (s *IntegrationTestSuite) logRestartServer(server *restartableServer) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.T().Context()), 15*time.Second)
 	defer cancel()
-	logs, err := server.cli.ContainerLogs(ctx, server.id, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: "60"})
+	logs, err := server.cli.ContainerLogs(ctx, server.id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: "60"})
 	if err != nil {
 		s.T().Logf("private server logs unavailable: %v", err)
 		return

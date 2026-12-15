@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/models"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,8 +24,8 @@ type fakeImageAPIClient struct {
 	err     error
 }
 
-func (f fakeImageAPIClient) ImageInspect(_ context.Context, _ string, _ ...client.ImageInspectOption) (image.InspectResponse, error) {
-	return f.inspect, f.err
+func (f fakeImageAPIClient) ImageInspect(_ context.Context, _ string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
+	return client.ImageInspectResult{InspectResponse: f.inspect}, f.err
 }
 
 func TestResolver_CachesWithinTTL(t *testing.T) {

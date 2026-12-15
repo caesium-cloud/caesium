@@ -5,7 +5,7 @@ import (
 
 	"github.com/caesium-cloud/caesium/internal/atom"
 	"github.com/caesium-cloud/caesium/pkg/env"
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/api/types/container"
 )
 
 // Atom defines the interface for treating
@@ -27,7 +27,7 @@ func (c *Atom) ID() string {
 // State returns the state of the Atom. This function
 // maps Docker container states to Caesium Atom states.
 func (c *Atom) State() atom.State {
-	return atom.ContainerState(c.metadata.State.Status)
+	return atom.ContainerState(string(c.metadata.State.Status))
 }
 
 // Result returns the result of the Atom. This function
@@ -68,7 +68,7 @@ func (c *Atom) StoppedAt() time.Time {
 }
 
 func (c *Atom) ResourceOutcome() atom.ResourceOutcome {
-	if c.metadata.ContainerJSONBase == nil || c.metadata.State == nil {
+	if c.metadata.State == nil {
 		return atom.ResourceOutcome{}
 	}
 	out := atom.ResourceOutcome{OOMKnown: !c.oomUnresolved || c.metadata.State.OOMKilled, OOMKilled: c.metadata.State.OOMKilled}
