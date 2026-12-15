@@ -1,11 +1,11 @@
-// Package dispatch: dispatch loop — per-node goroutine that polls owned runs
+// Package dispatch: dispatch loop — per-node goroutine that checks owned runs
 // for ready tasks and pushes them to workers via PostDispatch.
 //
 // The loop runs only when CAESIUM_RUN_OWNER_ENABLED=true.  When disabled, the
 // field in start.go stays nil and the system behaves byte-identically to Phase 1.
 //
 // Design decisions:
-//   - Per-node (not per-run): one goroutine iterates all owned runs each tick;
+//   - Per-node (not per-run): one goroutine iterates all owned runs per sweep;
 //     no per-run goroutines are spawned.
 //   - Round-robin peer selection for Phase A2: least-loaded requires a
 //     worker-status RPC that doesn't exist yet.  The local node is included in
@@ -32,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/caesium-cloud/caesium/internal/event"
 	jobdefruntime "github.com/caesium-cloud/caesium/internal/jobdef/runtime"
 	"github.com/caesium-cloud/caesium/internal/metrics"
 	"github.com/caesium-cloud/caesium/internal/models"
@@ -140,9 +141,11 @@ type DispatchLoopConfig struct {
 	InternalPort int
 	// Token is the CAESIUM_INTERNAL_WAKEUP_TOKEN bearer token.
 	Token string
-	// Interval is the polling tick interval (CAESIUM_RUN_OWNER_DISPATCH_INTERVAL).
+	// Bus supplies local hints after task registration and completion.
+	Bus event.Bus
+	// Interval is the fallback polling interval (CAESIUM_RUN_OWNER_DISPATCH_INTERVAL).
 	Interval time.Duration
-	// BatchSize caps the number of tasks dispatched per tick per run
+	// BatchSize caps the number of tasks dispatched per sweep per run
 	// (CAESIUM_RUN_OWNER_DISPATCH_BATCH).
 	BatchSize int
 	// Deadline is added to time.Now() to produce the DispatchRequest.Deadline
@@ -340,17 +343,50 @@ func NewDispatchLoop(cfg DispatchLoopConfig) *DispatchLoop {
 	return l
 }
 
-// Run starts the polling loop.  It blocks until ctx is cancelled.
+// A burst of registrations or completions needs one sweep. Start the timer
+// on the first event so sustained traffic cannot postpone dispatch forever.
+const dispatchCoalesce = 25 * time.Millisecond
+
+// Run serializes event-driven dispatch with periodic reconciliation. Local
+// events are hints only. A missed event or a remote transition is picked up
+// by the regular tick, which also owns expired-lease takeover.
 func (l *DispatchLoop) Run(ctx context.Context) {
 	ticker := time.NewTicker(l.cfg.Interval)
 	defer ticker.Stop()
 
+	var hints <-chan event.Event
+	if l.cfg.Bus != nil && l.cfg.Interval > dispatchCoalesce {
+		types := []event.Type{event.TypeTaskReady}
+		if l.cfg.OwnerManager != nil {
+			// The in-memory owner advances successors without persisting task_ready.
+			types = append(types, event.TypeTaskSucceeded, event.TypeTaskFailed, event.TypeTaskSkipped, event.TypeTaskCached)
+		}
+		events, err := l.cfg.Bus.Subscribe(ctx, event.Filter{Types: types, IncludeQuarantine: true})
+		if err != nil {
+			log.Warn("dispatch loop: event subscription failed, continuing to poll", "error", err)
+		} else {
+			hints = events
+		}
+	}
+	var wake <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case _, ok := <-hints:
+			if !ok {
+				hints = nil
+				continue
+			}
+			if wake == nil {
+				wake = time.After(dispatchCoalesce)
+			}
 		case <-ticker.C:
+			wake = nil
 			l.tick(ctx)
+		case <-wake:
+			wake = nil
+			l.dispatchReady(ctx)
 		}
 	}
 }
@@ -387,6 +423,12 @@ func (l *DispatchLoop) tick(ctx context.Context) {
 		}
 	}
 
+	l.dispatchReady(ctx)
+}
+
+// Re-read membership and lease generations on every sweep. The event itself
+// says nothing about ownership, placement, quotas or worker capacity.
+func (l *DispatchLoop) dispatchReady(ctx context.Context) {
 	// 1. Discover peers (includes self).
 	rawPeers, err := l.cfg.Peers.DispatchPeers(ctx)
 	if err != nil {

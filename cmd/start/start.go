@@ -805,10 +805,11 @@ func start(cmd *cobra.Command, args []string) error {
 
 		// --- Phase A2: Executor-side dispatch loop ---
 		//
-		// Polls owned runs for pending tasks and pushes them to workers via
+		// Wakes on local task events and polls owned runs for work. Pushes via
 		// PostDispatch.  If PostDispatch returns false (worker rejected or network
 		// error), the task is left unclaimed and ClaimNext recovery picks it up.
 		dispatchLoop := dispatch.NewDispatchLoop(dispatch.DispatchLoopConfig{
+			Bus:              bus,
 			NodeID:           vars.NodeAddress,
 			APIPort:          vars.Port,
 			InternalPort:     vars.InternalPort,

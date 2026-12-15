@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/dispatch"
@@ -672,4 +673,76 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out after %s waiting for %s", timeout, what)
+}
+
+type emptyPullCounter struct{ calls atomic.Int32 }
+
+func (c *emptyPullCounter) ClaimNext(context.Context) (*models.TaskRun, error) {
+	c.calls.Add(1)
+	return nil, nil
+}
+
+func TestInboundBurstPreservesPullDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := new(emptyPullCounter)
+		wake := make(chan struct{}, 1)
+		var started atomic.Int32
+		w := NewWorker(c, NewPool(2), time.Second, func(context.Context, *models.TaskRun) {
+			started.Add(1)
+		}).WithInboundDispatch("tok").WithWakeups(wake)
+		go func() { _ = w.Run(ctx) }()
+		synctest.Wait()
+		for i := int32(1); i <= 3; i++ {
+			time.Sleep(250 * time.Millisecond)
+			if err := w.SubmitDispatched(dispatch.InboundDispatch{Task: &models.TaskRun{ID: uuid.New()}}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if started.Load() != i || c.calls.Load() != 1 {
+				t.Fatalf("push %d: started %d tasks, made %d pull attempts", i, started.Load(), c.calls.Load())
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+		synctest.Wait()
+		if c.calls.Load() != 2 {
+			t.Fatalf("missed scheduled poll: %d attempts", c.calls.Load())
+		}
+		wake <- struct{}{}
+		synctest.Wait()
+		if c.calls.Load() != 3 {
+			t.Fatalf("missed pull wakeup: %d attempts", c.calls.Load())
+		}
+	})
+}
+
+func TestPullPartitionCompletionWakesIdleWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// The first partition is running when the worker polls an empty
+		// queue. Its successor becomes eligible as that partition finishes.
+		first := &models.TaskRun{ID: uuid.New(), PartitionCount: 2}
+		next := &models.TaskRun{ID: uuid.New(), PartitionCount: 2}
+		c := &sequenceClaimer{responses: []claimerResponse{{task: first}, {}, {task: next}}}
+		finish := make(chan struct{})
+		var started atomic.Int32
+		w := NewWorker(c, NewPool(2), time.Hour, func(_ context.Context, task *models.TaskRun) {
+			started.Add(1)
+			if task == first {
+				<-finish
+			}
+		}).WithWakeups(make(chan struct{}))
+		go func() { _ = w.Run(ctx) }()
+		synctest.Wait()
+		if started.Load() != 1 {
+			t.Fatalf("expected one running partition, got %d", started.Load())
+		}
+		close(finish)
+		synctest.Wait()
+		if started.Load() != 2 {
+			t.Fatal("successor waited for the hourly poll")
+		}
+	})
 }

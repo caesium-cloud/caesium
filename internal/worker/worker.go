@@ -100,6 +100,7 @@ type Worker struct {
 	reclaimGate     ReclaimGate
 	executor        TaskExecutor
 	wakeups         <-chan struct{}
+	partitionDone   *WakeupSignaler
 
 	// Batched task-claim lease renewal.
 	leaseRenewer       LeaseRenewer
@@ -119,11 +120,6 @@ type Worker struct {
 	// pool size and backpressure are unified across both paths.  nil until
 	// WithInboundDispatch is called (i.e. owner mode off → byte-identical Phase 1).
 	inbound chan inboundTask
-	// inboundNotify is a wake-only signal poked by SubmitDispatched so the Run
-	// loop's idle wait returns promptly when a dispatched task arrives, instead
-	// of waiting a full poll interval.  Buffered size 1; a missed poke (buffer
-	// already full) is fine because the loop re-checks inbound on every pass.
-	inboundNotify chan struct{}
 	// completionToken is the bearer token the owner sink uses when POSTing a
 	// dispatched task's completion back to the owner's /internal/complete.
 	completionToken string
@@ -163,6 +159,9 @@ func NewWorker(claimer TaskClaimer, pool *Pool, pollInterval time.Duration, exec
 
 func (w *Worker) WithWakeups(ch <-chan struct{}) *Worker {
 	w.wakeups = ch
+	if ch != nil {
+		w.partitionDone = NewWakeupSignaler()
+	}
 	return w
 }
 
@@ -236,7 +235,6 @@ func (w *Worker) WithInboundDispatch(completionToken string) *Worker {
 		size = w.pool.Size()
 	}
 	w.inbound = make(chan inboundTask, size)
-	w.inboundNotify = make(chan struct{}, 1)
 	w.completionToken = completionToken
 	return w
 }
@@ -294,7 +292,7 @@ var ErrWorkerNotAccepting = errors.New("worker: not accepting dispatched tasks")
 // so accepting a task the worker cannot start would leave the catalog claiming
 // work is running while it sits parked behind another task's execution.  The
 // reservation travels with the task through the inbound channel and is consumed
-// by drainInbound (Pool.Go), or handed back if the enqueue itself fails.
+// by the worker (Pool.Go), or handed back if the enqueue itself fails.
 func (w *Worker) SubmitDispatched(d dispatch.InboundDispatch) error {
 	if w.inbound == nil {
 		return ErrWorkerNotAccepting
@@ -318,12 +316,6 @@ func (w *Worker) SubmitDispatched(d dispatch.InboundDispatch) error {
 	}
 	select {
 	case w.inbound <- inboundTask{task: d.Task, meta: meta}:
-		// Poke the wake signal (non-blocking; a full notify buffer means the
-		// loop is already about to drain).
-		select {
-		case w.inboundNotify <- struct{}{}:
-		default:
-		}
 		return nil
 	default:
 		// Unreachable while the buffer is sized to the pool (every buffered task
@@ -393,7 +385,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		// idling out a full poll interval — and re-enter the loop, which drains
 		// the push path first.
 		if !w.pool.TryAcquire() {
-			if sleepErr := waitForWork(ctx, w.wakeups, w.inboundNotify, w.pool.Free(), w.pollInterval); sleepErr != nil {
+			if sleepErr := w.waitForWork(ctx, w.pool.Free()); sleepErr != nil {
 				w.pool.Wait()
 				return nil
 			}
@@ -414,11 +406,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			// Nothing claimed: hand the reservation back before idling so the
 			// push path (and other workers on this pool) can use it.
 			w.pool.Release()
-			// No pull-path work: wait for a wakeup, a dispatched-task arrival, or
-			// the poll interval — whichever comes first.  The inboundNotify wake
-			// means a dispatched task is picked up promptly instead of after a
-			// full poll interval.
-			if sleepErr := waitForWork(ctx, w.wakeups, w.inboundNotify, nil, w.pollInterval); sleepErr != nil {
+			if sleepErr := w.waitForWork(ctx, nil); sleepErr != nil {
 				w.pool.Wait()
 				return nil
 			}
@@ -459,8 +447,7 @@ func (w *Worker) drainInbound(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case in := <-w.inbound:
-			execCtx := withDispatchMeta(ctx, in.meta)
-			w.startOnReservedSlot(execCtx, in.task)
+			w.startOnReservedSlot(withDispatchMeta(ctx, in.meta), in.task)
 		default:
 			return nil
 		}
@@ -473,7 +460,8 @@ func (w *Worker) drainInbound(ctx context.Context) error {
 // execCtx is the context passed to the executor (it carries dispatch metadata
 // for push-path tasks).
 func (w *Worker) startOnReservedSlot(execCtx context.Context, task *models.TaskRun) {
-	if meta, ok := dispatchMetaFrom(execCtx); ok {
+	meta, pushed := dispatchMetaFrom(execCtx)
+	if pushed {
 		meta.CompletionTimeout = w.leaseTTL
 		execCtx = withDispatchMeta(execCtx, meta)
 	}
@@ -488,6 +476,12 @@ func (w *Worker) startOnReservedSlot(execCtx context.Context, task *models.TaskR
 		defer cancel()
 		defer w.untrackInFlight(task.ID)
 		w.executor(taskCtx, task)
+		// A successful partition can release siblings or free a group slot
+		// without a task_ready event. Only the last sibling announces group
+		// success. Recheck the pull queue, coalescing concurrent finishes.
+		if !pushed && task.PartitionCount > 0 {
+			w.partitionDone.Signal()
+		}
 	})
 }
 
@@ -881,33 +875,32 @@ func randomReclaimOffset(interval time.Duration) time.Duration {
 	return time.Duration(rand.Int64N(int64(interval)))
 }
 
-// waitForWork blocks until there is plausibly work to do: a pull-path wakeup
-// signal, a dispatched-task arrival notification, a freed pool slot, or the
-// poll interval elapsing.  notify is a wake-only signal (buffered size 1, poked
-// by SubmitDispatched); consuming it is harmless because the actual task sits
-// safely in the inbound buffer and is drained by the next loop iteration.  freed
-// is Pool.Free — pass it only when the wait is FOR capacity, so the ordinary
-// idle wait keeps its jittered sleep.  A nil wakeups, notify and freed (owner
-// mode off, no wakeups) collapses to the pre-Phase-2 sleep behavior.
-func waitForWork(ctx context.Context, wakeups, notify, freed <-chan struct{}, d time.Duration) error {
-	if wakeups == nil && notify == nil && freed == nil {
-		return sleepWithContext(ctx, d)
+// waitForWork starts pushed tasks directly on their reserved slots. A push
+// does not imply pull work exists. An extra ClaimNext here would reserve a
+// slot during the burst and could force the last push into capacity backoff.
+// Keep the original poll deadline even under continuous dispatch. Only wait
+// on Pool.Free when the previous pull was blocked on capacity.
+func (w *Worker) waitForWork(ctx context.Context, freed <-chan struct{}) error {
+	if w.wakeups == nil && w.inbound == nil && freed == nil {
+		return sleepWithContext(ctx, w.pollInterval)
 	}
-
-	timer := time.NewTimer(d)
+	timer := time.NewTimer(w.pollInterval)
 	defer timer.Stop()
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-wakeups:
-		return nil
-	case <-notify:
-		return nil
-	case <-freed:
-		return nil
-	case <-timer.C:
-		return nil
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-w.partitionDone.C():
+			return nil
+		case <-w.wakeups:
+			return nil
+		case <-freed:
+			return nil
+		case <-timer.C:
+			return nil
+		case in := <-w.inbound:
+			w.startOnReservedSlot(withDispatchMeta(ctx, in.meta), in.task)
+		}
 	}
 }
 
