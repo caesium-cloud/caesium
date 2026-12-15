@@ -620,3 +620,22 @@ func TestRunStateOutcomeReplacementAndExpansion(t *testing.T) {
 		require.Equal(t, blob, again)
 	}
 }
+
+func TestRunTopologyEdgeStorage(t *testing.T) {
+	a, b, c, d, outside := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	nodes := []topologyNode{
+		{taskID: a, successors: []uuid.UUID{c, outside, b}},
+		{taskID: b, successors: []uuid.UUID{d, d}},
+		{taskID: c, successors: []uuid.UUID{d}},
+		{taskID: d},
+	}
+	topo := buildRunTopology(nodes)
+	nodes[0].successors[0] = outside
+	require.Equal(t, map[uuid.UUID][]uuid.UUID{a: {c, b}, b: {d, d}, c: {d}, d: nil}, topo.Adjacency)
+	require.Equal(t, map[uuid.UUID][]uuid.UUID{a: nil, b: {a}, c: {a}, d: {b, b, c}}, topo.Predecessors)
+	for _, lists := range []map[uuid.UUID][]uuid.UUID{topo.Adjacency, topo.Predecessors} {
+		for _, list := range lists {
+			require.Equal(t, len(list), cap(list))
+		}
+	}
+}

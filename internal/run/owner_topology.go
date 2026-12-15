@@ -9,6 +9,7 @@ import (
 	"github.com/caesium-cloud/caesium/internal/models"
 	jobdefschema "github.com/caesium-cloud/caesium/pkg/jobdef"
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 )
 
 // topologyNode is one resolved DAG node: its task ID, its trigger rule, and its
@@ -35,18 +36,42 @@ func buildRunTopology(nodes []topologyNode) RunTopology {
 		Order:        make(map[uuid.UUID]int, len(nodes)),
 	}
 	for i, node := range nodes {
-		topo.Adjacency[node.taskID] = nil
-		topo.Predecessors[node.taskID] = nil
 		topo.Order[node.taskID] = i
 		topo.TriggerRule[node.taskID] = node.triggerRule
 	}
+	// Count only in-run edges. Allocate both directions together, capping
+	// each list at its own boundary so appends cannot overwrite a neighbor.
+	degrees := make([]struct{ in, out int }, len(nodes))
+	edges := 0
+	for _, node := range nodes {
+		from := topo.Order[node.taskID]
+		for _, to := range node.successors {
+			if idx, ok := topo.Order[to]; ok {
+				degrees[from].out++
+				degrees[idx].in++
+				edges++
+			}
+		}
+	}
+	storage := make([]uuid.UUID, 2*edges)
+	take := func(n int) []uuid.UUID {
+		if n == 0 {
+			return nil
+		}
+		list := storage[:0:n]
+		storage = storage[n:]
+		return list
+	}
+	for id, idx := range topo.Order {
+		topo.Adjacency[id] = take(degrees[idx].out)
+		topo.Predecessors[id] = take(degrees[idx].in)
+	}
 	for _, node := range nodes {
 		for _, to := range node.successors {
-			if _, ok := topo.Order[to]; !ok {
-				continue
+			if preds, ok := topo.Predecessors[to]; ok {
+				topo.Adjacency[node.taskID] = append(topo.Adjacency[node.taskID], to)
+				topo.Predecessors[to] = append(preds, node.taskID)
 			}
-			topo.Adjacency[node.taskID] = append(topo.Adjacency[node.taskID], to)
-			topo.Predecessors[to] = append(topo.Predecessors[to], node.taskID)
 		}
 	}
 	return topo
@@ -84,7 +109,9 @@ func (s *Store) LoadRunTopology(runID uuid.UUID) (RunTopology, error) {
 func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
 	// Keep the model scope for soft deletes, but avoid scanning task
 	// definitions, JSON payloads and embedded associations into memory.
-	var tasks []struct {
+	// GORM builds each projected row separately. Keep pointers in the
+	// growing result slice instead of copying every row as the slice grows.
+	var tasks []*struct {
 		ID          uuid.UUID
 		Position    int
 		CreatedAt   time.Time
@@ -113,16 +140,20 @@ func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
 	}
 
 	var edgesByFrom map[uuid.UUID][]uuid.UUID
+	var implicit []uuid.UUID
 	if len(allEdges) > 0 {
 		edgesByFrom = make(map[uuid.UUID][]uuid.UUID, len(tasks))
 		for _, e := range allEdges {
 			edgesByFrom[e.FromTaskID] = append(edgesByFrom[e.FromTaskID], e.ToTaskID)
 		}
+	} else {
+		// At most one successor per task, and none for the last task.
+		implicit = make([]uuid.UUID, len(tasks)-1)
 	}
 
 	nodes := make([]topologyNode, 0, len(tasks))
 	for i := range tasks {
-		t := &tasks[i]
+		t := tasks[i]
 		rule := t.TriggerRule
 		if rule == "" {
 			rule = jobdefschema.TriggerRuleAllSuccess
@@ -135,7 +166,8 @@ func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
 			// task with strictly greater (position, created_at).
 			for j := i + 1; j < len(tasks); j++ {
 				if tasks[j].Position > t.Position || tasks[j].CreatedAt.After(t.CreatedAt) {
-					successors = []uuid.UUID{tasks[j].ID}
+					implicit[i] = tasks[j].ID
+					successors = implicit[i : i+1 : i+1]
 					break
 				}
 			}
@@ -160,9 +192,12 @@ func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
 // never all arrive. The siblings share a descriptor's DAG section, so the first
 // row seen speaks for the group.
 func (s *Store) replayTopologyNodes(runID uuid.UUID) ([]topologyNode, error) {
-	var taskRuns []models.TaskRun
-	if err := s.db.
-		Select("task_id", "execution_descriptor", "created_at", "partition_index").
+	var taskRuns []*struct {
+		TaskID              uuid.UUID
+		ExecutionDescriptor datatypes.JSON
+	}
+	if err := s.db.Model(&models.TaskRun{}).
+		Select("task_id", "execution_descriptor").
 		Where("job_run_id = ?", runID).
 		Order("created_at asc, partition_index asc").
 		Find(&taskRuns).Error; err != nil {
@@ -176,7 +211,7 @@ func (s *Store) replayTopologyNodes(runID uuid.UUID) ([]topologyNode, error) {
 	tasks := make([]descriptorTask, 0, len(taskRuns))
 	seen := make(map[uuid.UUID]struct{}, len(taskRuns))
 	for idx := range taskRuns {
-		row := &taskRuns[idx]
+		row := taskRuns[idx]
 		if _, dup := seen[row.TaskID]; dup {
 			continue
 		}
