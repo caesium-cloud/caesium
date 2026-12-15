@@ -275,7 +275,26 @@ Use metrics:
 - `caesium_reclaim_duration_seconds`
 - `caesium_task_register_batch_size`
 
-Dqlite warnings that contain `unknown data type: 0` include a `recent_db_statements` field with the last few rendered GORM statements observed by the process. Use that context to identify the nearby code path before escalating to an upstream go-dqlite issue.
+The database counters `caesium_db_pool_statements_total{pool,op}` and
+`caesium_db_query_duration_seconds` distinguish read and write traffic.
+When caching is enabled, `caesium_task_cache_entries` samples persisted rows
+on startup and every 15 seconds. It includes expired rows until pruning.
+
+For temporary diagnostics, set `CAESIUM_DB_TRACE_ENABLED=true` to record
+recent GORM statements in memory. Sampled dqlite warnings containing
+`unknown data type: 0` include up to eight statements in `recent_db_statements`.
+Rendered SQL can include bound values. Tracing defaults to off.
+The in-memory log console follows `CAESIUM_LOG_LEVEL` unless you set
+`CAESIUM_LOG_CONSOLE_LEVEL`. Set `CAESIUM_LOG_CONSOLE_ENABLED=false` to
+disable the console buffer.
+
+Set `CAESIUM_PPROF_ADDR=127.0.0.1:6060` to serve Go profiles at
+`/debug/pprof/` on a separate, unauthenticated listener. It is disabled
+by default. Profiles can contain sensitive process data. Keep the listener
+on loopback. Other bind addresses require `CAESIUM_PPROF_ALLOW_NON_LOOPBACK=true`.
+For contention analysis, `CAESIUM_MUTEX_PROFILE_FRACTION` samples one in
+every N mutex contention events on average and `CAESIUM_BLOCK_PROFILE_RATE`
+specifies the average nanoseconds of blocking per sample. Both default to zero.
 
 Execution events are marked with `bus_dispatch_pending=true` before commit. Normal in-process dispatch clears the flag and records `bus_dispatched_at`; after a restart, the event bus dispatcher replays any still-pending rows so wakeups, notifications, lineage, and SSE live delivery recover from a crash between commit and dispatch. Delivery is at-least-once, so downstream consumers should continue to treat event `sequence` as the dedupe key.
 

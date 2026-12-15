@@ -1,7 +1,6 @@
 package metrics
 
 import (
-	"errors"
 	"regexp"
 	"sync"
 
@@ -900,9 +899,6 @@ var (
 // DeleteJobMetrics removes job_id-scoped metric series after a job is deleted
 // so churned job IDs do not accumulate in /metrics.
 func DeleteJobMetrics(jobID string) {
-	if jobID == "" {
-		return
-	}
 	match := prometheus.Labels{"job_id": jobID}
 	JobRunsTotal.DeletePartialMatch(match)
 	JobRunDurationSeconds.DeletePartialMatch(match)
@@ -1006,26 +1002,16 @@ func Register() {
 			EventBusSubscribers,
 			DqliteRPCDurationSeconds,
 		)
-		registerRuntimeMetrics(prometheus.DefaultRegisterer)
+		// Replace the default Go collector once, under the same registration
+		// contract as the rest of the process metrics.
+		prometheus.Unregister(collectors.NewGoCollector())
+		prometheus.MustRegister(collectors.NewGoCollector(
+			collectors.WithGoCollectorRuntimeMetrics(
+				collectors.MetricsGC,
+				collectors.MetricsMemory,
+				collectors.MetricsScheduler,
+				collectors.GoRuntimeMetricsRule{Matcher: regexp.MustCompile(`^/sync/mutex/wait/total:seconds$`)},
+			),
+		))
 	})
-}
-
-func registerRuntimeMetrics(reg prometheus.Registerer) {
-	if reg == nil {
-		return
-	}
-	reg.Unregister(collectors.NewGoCollector())
-	goCollector := collectors.NewGoCollector(
-		collectors.WithGoCollectorRuntimeMetrics(
-			collectors.MetricsGC,
-			collectors.MetricsMemory,
-			collectors.MetricsScheduler,
-			collectors.GoRuntimeMetricsRule{Matcher: regexp.MustCompile(`^/sync/mutex/wait/total:seconds$`)},
-		),
-	)
-	if err := reg.Register(goCollector); err != nil {
-		if _, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); !ok {
-			panic(err)
-		}
-	}
 }

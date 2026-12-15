@@ -25,7 +25,7 @@ type guardedTx struct {
 
 var _ gorm.Tx = (*guardedTx)(nil)
 
-func beginGuardedTransaction(ctx context.Context, pool *sql.DB, opts *sql.TxOptions) (gorm.ConnPool, error) {
+func beginGuardedTransaction(ctx context.Context, pool *sql.DB, opts *sql.TxOptions, poolLabel string) (gorm.ConnPool, error) {
 	conn, err := pool.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -37,7 +37,8 @@ func beginGuardedTransaction(ctx context.Context, pool *sql.DB, opts *sql.TxOpti
 		discardTransactionConnection(conn)
 		return nil, err
 	}
-	guard := &guardedTx{Tx: tx, conn: conn}
+	// Cancellation can run Rollback as soon as AfterFunc is registered.
+	guard := &guardedTx{Tx: tx, conn: conn, poolLabel: poolLabel}
 	guard.mu.Lock()
 	// database/sql may roll back on cancellation without a caller completing
 	// this wrapper. Release the separately acquired pin in that case as well.

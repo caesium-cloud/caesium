@@ -44,6 +44,7 @@ case "$MODE" in
     BENCHTIME="${CAESIUM_PERF_BENCHTIME:-1s}"
     mkdir -p "$OUT_DIR"
     OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+    rm -f "$OUT_DIR/summary.json"
 
     docker run --rm --platform "$PLATFORM" \
       ${cache_args[@]+"${cache_args[@]}"} \
@@ -60,7 +61,12 @@ case "$MODE" in
         mkdir -p ui/dist && touch ui/dist/index.html
         go test -run="^$" -bench="$PATTERN" -benchmem -benchtime="$BENCHTIME" \
           -cpuprofile=/out/cpu.pb.gz -memprofile=/out/mem.pb.gz -memprofilerate=1 \
-          "$PKG" | tee /out/bench.txt
+          -o /out/bench.test "$PKG" > /out/bench.txt 2>&1 || {
+            status=$?
+            cat /out/bench.txt >&2
+            exit "$status"
+          }
+        cat /out/bench.txt
         go tool pprof -top -nodecount=30 /out/cpu.pb.gz >/out/cpu-top.txt
         go tool pprof -top -cum -nodecount=30 -hide="runtime\.|testing\.|syscall\." /out/cpu.pb.gz >/out/cpu-cum-app.txt
         go tool pprof -top -alloc_space -nodecount=30 /out/mem.pb.gz >/out/alloc-space-top.txt
@@ -92,6 +98,7 @@ PY
     BLOCK_RATE="${CAESIUM_PERF_BLOCK_RATE:-0}"
     mkdir -p "$OUT_DIR"
     OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+    rm -f "$OUT_DIR/summary.json"
 
     # Build server binary and load driver once in /out/bin (no -overlay needed;
     # uses the built-in CAESIUM_PPROF_ADDR listener).
@@ -180,9 +187,14 @@ PY
       -image "$TASK_IMAGE" \
       -resource-container "$CTR" \
       -json-output /out/workload.json \
-      2>"$OUT_DIR/workload.stderr" || true
+      2>"$OUT_DIR/workload.stderr" || {
+        status=$?
+        cat "$OUT_DIR/workload.stderr" >&2
+        wait "$prof_pid" || true
+        exit "$status"
+      }
 
-    wait "$prof_pid" || true
+    wait "$prof_pid"
     fetch "http://${PPROF_ADDR}/debug/pprof/heap?gc=1" "workload-after.heap.pb.gz"
     fetch "http://${PPROF_ADDR}/debug/pprof/mutex" "workload.mutex.pb.gz"
     fetch "http://${PPROF_ADDR}/debug/pprof/block" "workload.block.pb.gz"
@@ -191,10 +203,10 @@ PY
 
     docker run --rm --platform "$PLATFORM" -v "$OUT_DIR:/out" --entrypoint sh "$BUILDER_IMAGE" -c '
       set -eu
-      go tool pprof -top -nodecount=30 /out/workload.cpu.pb.gz >/out/workload-cpu-top.txt 2>&1 || true
-      go tool pprof -top -alloc_space -diff_base=/out/workload-before.heap.pb.gz -nodecount=30 /out/workload-after.heap.pb.gz >/out/workload-alloc-diff.txt 2>&1 || true
-      go tool pprof -top -nodecount=25 /out/workload.goroutine.pb.gz >/out/workload-goroutine-top.txt 2>&1 || true
-      go tool pprof -top -nodecount=25 /out/workload.mutex.pb.gz >/out/workload-mutex-top.txt 2>&1 || true
+      go tool pprof -top -nodecount=30 /out/workload.cpu.pb.gz >/out/workload-cpu-top.txt 2>&1
+      go tool pprof -top -alloc_space -diff_base=/out/workload-before.heap.pb.gz -nodecount=30 /out/workload-after.heap.pb.gz >/out/workload-alloc-diff.txt 2>&1
+      go tool pprof -top -nodecount=25 /out/workload.goroutine.pb.gz >/out/workload-goroutine-top.txt 2>&1
+      go tool pprof -top -nodecount=25 /out/workload.mutex.pb.gz >/out/workload-mutex-top.txt 2>&1
     '
 
     python3 - "$OUT_DIR" "$WORKLOAD" "$TASK_IMAGE" "$PROF_SECS" "$IDLE_SECS" <<'PY'

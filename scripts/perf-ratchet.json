@@ -213,6 +213,11 @@
           "to": 80
         }
       }
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Include effective metric policy in the digest. All limits and tightening rules are unchanged.",
+      "values_sha256": "f27bfcd3f0adcb1c87c173ea8f109e775e85b38c5a6101614aff54308754185c"
     }
   ]
 }

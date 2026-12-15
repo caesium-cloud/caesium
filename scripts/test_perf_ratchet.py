@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import tempfile
@@ -21,15 +22,7 @@ spec.loader.exec_module(mod)
 
 
 def make_ratchet(ceilings: dict, changes: list | None = None) -> dict:
-    if changes is None:
-        changes = [
-            {
-                "date": "2026-12-15",
-                "rationale": "initial baseline",
-                "values_sha256": mod.ceilings_sha256(ceilings),
-            }
-        ]
-    return {
+    doc = {
         "schema_version": 1,
         "benchmarks": {
             "packages": ["./pkg/example"],
@@ -43,8 +36,15 @@ def make_ratchet(ceilings: dict, changes: list | None = None) -> dict:
             "sql_writes/op": {"slack_pct": 0, "tighten_min_drop": 1, "integer": False},
         },
         "ceilings": ceilings,
-        "changes": changes,
     }
+    doc["changes"] = changes if changes is not None else [
+        {
+            "date": "2026-12-15",
+            "rationale": "initial baseline",
+            "values_sha256": mod.values_sha256(doc),
+        }
+    ]
+    return doc
 
 
 SAMPLE_BENCH = """\
@@ -207,6 +207,33 @@ class PerfRatchetTests(unittest.TestCase):
             ratchet.write_text(json.dumps(doc))
             self.assertEqual(mod.main(["--ratchet", str(ratchet), "--validate-only"]), 1)
 
+    def test_policy_edits_require_new_history_and_reason(self) -> None:
+        base = make_ratchet({"BenchmarkFoo.allocs/op": 10})
+        for field, value in (("slack_pct", 100), ("tighten_pct", 80), ("integer", False)):
+            with self.subTest(field=field):
+                curr = copy.deepcopy(base)
+                curr["metric_policy"]["allocs/op"][field] = value
+                with self.assertRaisesRegex(mod.RatchetError, "digest mismatch"):
+                    mod.validate_ratchet(curr)
+                entry = {"values_sha256": mod.values_sha256(curr), "rationale": "approved policy change"}
+                curr["changes"] = [entry]
+                mod.validate_ratchet(curr)
+                with self.assertRaisesRegex(mod.RatchetError, "rewritten"):
+                    mod.check_base_ratchet(base, curr)
+                curr["changes"] = [*base["changes"], entry]
+                mod.validate_ratchet(curr)
+                mod.check_base_ratchet(base, curr)
+                entry["rationale"] = "  "
+                with self.assertRaisesRegex(mod.RatchetError, "rationale"):
+                    mod.validate_ratchet(curr)
+
+    def test_invalid_slack_fails_closed(self) -> None:
+        for value in ("NaN", float("inf"), True, -1):
+            doc = make_ratchet({"BenchmarkFoo.allocs/op": 10})
+            doc["metric_policy"]["allocs/op"]["slack_pct"] = value
+            with self.assertRaisesRegex(mod.RatchetError, "invalid metric_policy"):
+                mod.validate_ratchet(doc)
+
     def test_base_ratchet_blocks_unrecorded_relaxation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -227,7 +254,7 @@ class PerfRatchetTests(unittest.TestCase):
                 {
                     "date": "2026-12-16",
                     "rationale": "added tracing field",
-                    "values_sha256": mod.ceilings_sha256(new_ceilings),
+                    "values_sha256": mod.values_sha256(base_doc),
                 }
             )
             curr.write_text(json.dumps(base_doc))

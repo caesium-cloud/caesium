@@ -120,40 +120,28 @@ func (s *Store) Put(entry *Entry) error {
 		return err
 	}
 
-	if err := s.db.Clauses(clause.OnConflict{
+	return s.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "hash"}},
 		DoUpdates: clause.AssignmentColumns([]string{"job_id", "task_name", "result", "output", "branch_selections", "run_id", "task_run_id", "resolved_image_digest", "hash_input_blob", "partitions", "created_at", "expires_at"}),
-	}).Create(model).Error; err != nil {
-		return err
-	}
-	s.syncEntriesMetric()
-	return nil
+	}).Create(model).Error
 }
 
-// Count returns the current number of persisted task cache entries.
-func (s *Store) Count() (int64, error) {
-	var count int64
-	if err := s.db.Model(&models.TaskCache{}).Count(&count).Error; err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
-func (s *Store) syncEntriesMetric() {
-	if count, err := s.Count(); err == nil {
-		metrics.TaskCacheEntries.Set(float64(count))
-	}
-}
-
-// SyncEntriesMetric publishes caesium_task_cache_entries from persisted state
-// at startup so restarts reflect existing rows immediately.
-func SyncEntriesMetric(ctx context.Context, conn *gorm.DB) {
-	if conn == nil {
-		return
-	}
-	var count int64
-	if err := conn.WithContext(ctx).Model(&models.TaskCache{}).Count(&count).Error; err == nil {
-		metrics.TaskCacheEntries.Set(float64(count))
+// RefreshEntriesMetric samples persisted rows at startup and periodically so
+// cache upserts and evictions never wait on a full-table count. Keep the last
+// successful sample if the database is temporarily unavailable.
+func RefreshEntriesMetric(ctx context.Context, conn *gorm.DB, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		var count int64
+		if err := conn.WithContext(ctx).Model(&models.TaskCache{}).Count(&count).Error; err == nil {
+			metrics.TaskCacheEntries.Set(float64(count))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -220,25 +208,13 @@ func (s *Store) PriorEntriesByTask(jobID uuid.UUID, taskName, excludeHash string
 func (s *Store) Invalidate(jobID uuid.UUID, taskName string) error {
 	res := s.db.Where("job_id = ? AND task_name = ?", jobID, taskName).
 		Delete(&models.TaskCache{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected > 0 {
-		s.syncEntriesMetric()
-	}
-	return nil
+	return res.Error
 }
 
 // InvalidateJob removes all cache entries for a job.
 func (s *Store) InvalidateJob(jobID uuid.UUID) error {
 	res := s.db.Where("job_id = ?", jobID).Delete(&models.TaskCache{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected > 0 {
-		s.syncEntriesMetric()
-	}
-	return nil
+	return res.Error
 }
 
 // ListByJob returns all cache entries for a job.
@@ -287,9 +263,6 @@ func (s *Store) Prune() (int, error) {
 		Delete(&models.TaskCache{})
 	if result.Error != nil {
 		return 0, result.Error
-	}
-	if result.RowsAffected > 0 {
-		s.syncEntriesMetric()
 	}
 	return int(result.RowsAffected), nil
 }

@@ -48,8 +48,14 @@ class RatchetError(Exception):
         self.exit_code = exit_code
 
 
-def ceilings_sha256(ceilings: dict[str, Any]) -> str:
-    payload = json.dumps(ceilings, sort_keys=True, separators=(",", ":")).encode("utf-8")
+def values_sha256(doc: dict[str, Any]) -> str:
+    # Hash the rules actually applied, including defaults and omitted overrides.
+    metrics = {split_series_key(key)[1] for key in doc["ceilings"]}
+    values = {
+        "ceilings": doc["ceilings"],
+        "metric_policy": {metric: metric_policy_for(doc, metric) for metric in metrics},
+    }
+    payload = json.dumps(values, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -92,6 +98,15 @@ def validate_ratchet(doc: Any, label: str = "ratchet") -> None:
     policy = doc.get("metric_policy", {})
     if not isinstance(policy, dict):
         raise RatchetError(f"{label}: metric_policy must be an object", 1)
+    for metric, rules in policy.items():
+        if not isinstance(rules, dict):
+            raise RatchetError(f"{label}: metric_policy.{metric} must be an object")
+        for key, value in rules.items():
+            if key == "integer" and isinstance(value, bool):
+                continue
+            if key in ("slack_pct", "tighten_pct", "tighten_min_drop") and is_number(value) and value >= 0:
+                continue
+            raise RatchetError(f"{label}: invalid metric_policy.{metric}.{key}: {value!r}")
     changes = doc.get("changes")
     if not isinstance(changes, list) or not changes:
         raise RatchetError(f"{label}: changes must be a non-empty list", 1)
@@ -103,34 +118,22 @@ def validate_ratchet(doc: Any, label: str = "ratchet") -> None:
         sha = entry.get("values_sha256")
         if not isinstance(sha, str) or not SHA256_RE.match(sha):
             raise RatchetError(f"{label}: changes[{idx}].values_sha256 must be a 64-char hex sha256", 1)
-    expected_sha = ceilings_sha256(ceilings)
+    expected_sha = values_sha256(doc)
     actual_sha = changes[-1]["values_sha256"]
     if actual_sha != expected_sha:
         raise RatchetError(
-            f"{label}: ceilings digest mismatch: changes[-1].values_sha256={actual_sha} "
-            f"!= actual {expected_sha} (record every ceiling edit in changes[])",
+            f"{label}: ceilings or policy digest mismatch: changes[-1].values_sha256={actual_sha} "
+            f"!= actual {expected_sha} (record every ceiling or policy edit in changes[])",
             1,
         )
 
 
 def check_base_ratchet(base: dict[str, Any], current: dict[str, Any]) -> None:
-    base_ceilings = base["ceilings"]
-    curr_ceilings = current["ceilings"]
-    relaxed: list[str] = []
-    removed: list[str] = []
-    for key, old_val in sorted(base_ceilings.items()):
-        if key not in curr_ceilings:
-            removed.append(key)
-        elif curr_ceilings[key] > old_val:
-            relaxed.append(f"{key}: {old_val} -> {curr_ceilings[key]}")
-    if not relaxed and not removed:
-        return
-    if len(current["changes"]) <= len(base["changes"]):
-        detail = ", ".join(relaxed + [f"removed {k}" for k in removed])
-        raise RatchetError(
-            f"ratchet ceiling relaxed/removed without appending a new changes[] entry: {detail}",
-            1,
-        )
+    history = base["changes"]
+    if current["changes"][:len(history)] != history:
+        raise RatchetError("ratchet history was rewritten; append a new changes[] entry")
+    if values_sha256(base) != values_sha256(current) and len(current["changes"]) == len(history):
+        raise RatchetError("ceilings or effective policy changed without a new changes[] entry")
 
 
 def parse_bench_output(text: str) -> dict[str, dict[str, list[float]]]:
@@ -308,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     report = {
         "schema_version": 1,
         "ratchet": str(args.ratchet),
-        "values_sha256": ceilings_sha256(doc["ceilings"]),
+        "values_sha256": values_sha256(doc),
         "tracked": len(rows) + len(missing),
         "missing": missing,
         "regressions": regressions,
@@ -355,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
                 "rationale": args.reason.strip(),
-                "values_sha256": ceilings_sha256(updated["ceilings"]),
+                "values_sha256": values_sha256(updated),
                 "updates": updates,
             }
         )

@@ -533,7 +533,9 @@ func start(cmd *cobra.Command, args []string) error {
 		run.SyncDatasetHoldsActive(ctx, db.Connection())
 	}
 	if vars.CacheEnabled {
-		cache.SyncEntriesMetric(ctx, db.Connection())
+		runAsync(func() {
+			cache.RefreshEntriesMetric(ctx, db.Connection(), 15*time.Second)
+		})
 	}
 	if vars.RateLimitPrunerEnabled {
 		runAsync(func() {

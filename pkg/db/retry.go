@@ -245,16 +245,13 @@ func (p *retryConnPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.
 		return nil, err
 	}
 	var tx gorm.ConnPool
+	label := p.label()
 	start := time.Now()
 	err = p.retry(ctx, func() error {
 		var beginErr error
-		tx, beginErr = beginGuardedTransaction(ctx, pool, opts)
+		tx, beginErr = beginGuardedTransaction(ctx, pool, opts, label)
 		return beginErr
 	})
-	label := p.label()
-	if guard, ok := tx.(*guardedTx); ok {
-		guard.poolLabel = label
-	}
 	observeDBOp(label, "begin", time.Since(start))
 	return tx, err
 }
