@@ -42,12 +42,12 @@
     "BenchmarkDequeuerIdleDrainOnce.B/op": 3952,
     "BenchmarkDequeuerIdleDrainOnce.sql_stmts/op": 1,
     "BenchmarkDequeuerIdleDrainOnce.sql_writes/op": 0,
-    "BenchmarkListRuns20.allocs/op": 984,
-    "BenchmarkListRuns20.B/op": 56966,
-    "BenchmarkListRuns20.sql_stmts/op": 4,
-    "BenchmarkLoadRunTopologySequential32.allocs/op": 432,
-    "BenchmarkLoadRunTopologySequential32.B/op": 44454,
-    "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 3,
+    "BenchmarkListRuns20.allocs/op": 794,
+    "BenchmarkListRuns20.B/op": 41577,
+    "BenchmarkListRuns20.sql_stmts/op": 3,
+    "BenchmarkLoadRunTopologySequential32.allocs/op": 319,
+    "BenchmarkLoadRunTopologySequential32.B/op": 29464,
+    "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 2,
     "BenchmarkLogDebugAtInfoLevel.allocs/op": 0,
     "BenchmarkLogDebugAtInfoLevel.B/op": 0,
     "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 66,
@@ -575,6 +575,37 @@
         "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": {
           "from": 78,
           "to": 68
+        }
+      }
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Skip empty callback and edge reads and scan compact history and topology projections",
+      "values_sha256": "3abe7e5a04e26b881896b6a0b3c67042f5cc1d6f57dcccfee99005bc3268cf74",
+      "updates": {
+        "BenchmarkListRuns20.B/op": {
+          "from": 56966,
+          "to": 41577
+        },
+        "BenchmarkListRuns20.allocs/op": {
+          "from": 984,
+          "to": 794
+        },
+        "BenchmarkListRuns20.sql_stmts/op": {
+          "from": 4,
+          "to": 3
+        },
+        "BenchmarkLoadRunTopologySequential32.B/op": {
+          "from": 44454,
+          "to": 29464
+        },
+        "BenchmarkLoadRunTopologySequential32.allocs/op": {
+          "from": 432,
+          "to": 319
+        },
+        "BenchmarkLoadRunTopologySequential32.sql_stmts/op": {
+          "from": 3,
+          "to": 2
         }
       }
     }

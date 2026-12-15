@@ -447,3 +447,77 @@ func TestCatalogTopologySkipsTiesWithOneReader(t *testing.T) {
 	require.Equal(t, []uuid.UUID{last}, topo.Adjacency[later])
 	require.Empty(t, topo.Adjacency[last])
 }
+
+func TestStoreListLoadsCallbacksOnlyForReturnedRuns(t *testing.T) {
+	f := newListFixture(t)
+	store := NewStore(f.db)
+	older := f.addRun(t, string(StatusSucceeded))
+	newer := f.addRun(t, string(StatusSucceeded))
+	cb := models.Callback{ID: uuid.New(), JobID: f.jobID, Type: models.CallbackTypeNotification, Configuration: "{}"}
+	require.NoError(t, f.db.Create(&cb).Error)
+	now := time.Now().UTC().Truncate(time.Second)
+	for i := range 2 {
+		ts := now.Add(time.Duration(i) * time.Second)
+		row := models.CallbackRun{
+			ID: uuid.New(), CallbackID: cb.ID, JobID: f.jobID, JobRunID: older,
+			Status: models.CallbackRunStatusFailed, Error: "failed", HTTPStatus: 500,
+			ResponseBody: "unavailable", RetryCount: i, StartedAt: ts, CompletedAt: &ts,
+		}
+		require.NoError(t, f.db.Create(&row).Error)
+		if i == 1 {
+			require.NoError(t, f.db.Model(&row).Updates(map[string]any{
+				"error": nil, "response_body": nil, "completed_at": nil, "status": models.CallbackRunStatusPending,
+			}).Error)
+		}
+	}
+	detail, err := store.loadCallbackRunsWithDB(f.db, older)
+	require.NoError(t, err)
+	require.Len(t, detail, 2)
+	var lookups [][]any
+	require.NoError(t, f.db.Callback().Row().After("gorm:row").Register("test:callback_page", func(tx *gorm.DB) {
+		if tx.Statement.Table == "callback_runs" {
+			lookups = append(lookups, append([]any(nil), tx.Statement.Vars...))
+		}
+	}))
+	// The extra row used to determine continuation has callbacks. It must
+	// not trigger a detail query for the callback-free first page.
+	page, _, more, err := store.List(f.jobID, 1, 0)
+	require.NoError(t, err)
+	require.True(t, more)
+	require.Equal(t, []uuid.UUID{newer}, runIDs(page))
+	require.Equal(t, []*CallbackRun{}, page[0].Callbacks)
+	require.Empty(t, lookups)
+
+	page, _, more, err = store.List(f.jobID, 2, 0)
+	require.NoError(t, err)
+	require.False(t, more)
+	require.Equal(t, []uuid.UUID{newer, older}, runIDs(page))
+	require.Equal(t, [][]any{{older.String()}}, lookups)
+	require.Equal(t, detail, page[1].Callbacks)
+}
+
+func TestCatalogTopologySourceAndScope(t *testing.T) {
+	f := newListFixture(t)
+	store := NewStore(f.db)
+	_, err := store.LoadRunTopology(uuid.New())
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	id := f.addRun(t, string(StatusRunning))
+	edge := models.TaskEdge{ID: uuid.New(), JobID: f.jobID, FromTaskID: f.taskBeta, ToTaskID: f.taskAlpha}
+	require.NoError(t, f.db.Create(&edge).Error)
+	require.NoError(t, f.db.Delete(&edge).Error)
+	require.NoError(t, f.db.Delete(&models.Task{ID: f.taskBeta}).Error)
+
+	current, err := store.LoadRunTopology(id)
+	require.NoError(t, err)
+	require.Len(t, current.Order, 1)
+	require.Contains(t, current.Order, f.taskAlpha)
+	all, err := NewStore(f.db.Unscoped()).LoadRunTopology(id)
+	require.NoError(t, err)
+	require.Len(t, all.Order, 2)
+	require.Equal(t, []uuid.UUID{f.taskAlpha}, all.Adjacency[f.taskBeta])
+
+	require.NoError(t, f.db.Delete(&models.Task{ID: f.taskAlpha}).Error)
+	empty, err := store.LoadRunTopology(id)
+	require.NoError(t, err)
+	require.Empty(t, empty.Order)
+}
