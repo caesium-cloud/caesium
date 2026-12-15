@@ -10,6 +10,7 @@ import (
 	jobdefschema "github.com/caesium-cloud/caesium/pkg/jobdef"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // topologyNode is one resolved DAG node: its task ID, its trigger rule, and its
@@ -85,19 +86,26 @@ func buildRunTopology(nodes []topologyNode) RunTopology {
 // The two sources differ ONLY in how they enumerate nodes and edges; both feed
 // the same buildRunTopology.
 func (s *Store) LoadRunTopology(runID uuid.UUID) (RunTopology, error) {
-	var jobRun models.JobRun
-	if err := s.db.Select("job_id", "quarantine").First(&jobRun, "id = ?", runID).Error; err != nil {
-		return RunTopology{}, fmt.Errorf("run topology: job run %s: %w", runID, err)
+	var run struct {
+		JobID      uuid.UUID
+		Quarantine bool
+	}
+	result := s.db.Raw("SELECT job_id, quarantine FROM job_runs WHERE id = ?", runID).Scan(&run)
+	if result.Error != nil {
+		return RunTopology{}, fmt.Errorf("run topology: job run %s: %w", runID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return RunTopology{}, fmt.Errorf("run topology: job run %s: %w", runID, gorm.ErrRecordNotFound)
 	}
 
 	var (
 		nodes []topologyNode
 		err   error
 	)
-	if jobRun.Quarantine {
+	if run.Quarantine {
 		nodes, err = s.replayTopologyNodes(runID)
 	} else {
-		nodes, err = s.catalogTopologyNodes(jobRun.JobID)
+		nodes, err = s.catalogTopologyNodes(run.JobID)
 	}
 	if err != nil {
 		return RunTopology{}, err
@@ -112,55 +120,71 @@ type catalogTask struct {
 	triggerRule string
 }
 
+// The task list, edge probe and edge fetch must all use the same catalog
+// scope. Both catalog tables are soft-deleted.
+func (s *Store) catalogFilter() string {
+	if s.db.Statement.Unscoped {
+		return " WHERE job_id = ?"
+	}
+	return " WHERE job_id = ? AND deleted_at IS NULL"
+}
+
 // Close the task cursor before loading edges, even with a single reader.
-// Keep the model scope on both queries to exclude soft-deleted rows.
-func (s *Store) catalogTasks(jobID uuid.UUID) ([]catalogTask, error) {
-	rows, err := s.db.Model(&models.Task{}).
-		Select("id", "position", "created_at", "trigger_rule").
-		Where("job_id = ?", jobID).
-		Order("position asc").
-		Order("created_at asc").Rows()
+func (s *Store) catalogTasks(jobID uuid.UUID) ([]catalogTask, bool, error) {
+	// The uncorrelated subquery checks once, against the same snapshot as
+	// the tasks. Implicit chains need no second trip for an empty edge list.
+	filter := s.catalogFilter()
+	rows, err := s.db.Raw("SELECT id, position, created_at, trigger_rule, "+
+		"EXISTS (SELECT 1 FROM task_edges"+filter+") FROM tasks"+filter+
+		" ORDER BY position ASC, created_at ASC", jobID, jobID).Rows()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
 	var tasks []catalogTask
 	var task catalogTask
+	var hasEdges bool
 	for rows.Next() {
-		if err := rows.Scan(&task.id, &task.position, &task.createdAt, &task.triggerRule); err != nil {
-			return nil, err
+		if err := rows.Scan(&task.id, &task.position, &task.createdAt, &task.triggerRule, &hasEdges); err != nil {
+			return nil, false, err
 		}
 		tasks = append(tasks, task)
 	}
-	return tasks, rows.Err()
+	return tasks, hasEdges, rows.Err()
 }
 
-// catalogTopologyNodes enumerates the live job catalog in dispatch order.
-func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
-	tasks, err := s.catalogTasks(jobID)
-	if err != nil || len(tasks) == 0 {
-		return nil, err
-	}
-	rows, err := s.db.Model(&models.TaskEdge{}).
-		Select("from_task_id", "to_task_id").
-		Where("job_id = ?", jobID).Rows()
+func (s *Store) catalogEdges(jobID uuid.UUID, taskCount int) (map[uuid.UUID][]uuid.UUID, error) {
+	var edgesByFrom map[uuid.UUID][]uuid.UUID
+	rows, err := s.db.Raw("SELECT from_task_id, to_task_id FROM task_edges"+s.catalogFilter(), jobID).Rows()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var edgesByFrom map[uuid.UUID][]uuid.UUID
 	var from, to uuid.UUID
 	for rows.Next() {
 		if err := rows.Scan(&from, &to); err != nil {
 			return nil, err
 		}
 		if edgesByFrom == nil {
-			edgesByFrom = make(map[uuid.UUID][]uuid.UUID, len(tasks))
+			edgesByFrom = make(map[uuid.UUID][]uuid.UUID, taskCount)
 		}
 		edgesByFrom[from] = append(edgesByFrom[from], to)
 	}
-	if err := rows.Err(); err != nil {
+	return edgesByFrom, rows.Err()
+}
+
+// catalogTopologyNodes enumerates the live job catalog in dispatch order.
+func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
+	tasks, hasEdges, err := s.catalogTasks(jobID)
+	if err != nil || len(tasks) == 0 {
 		return nil, err
+	}
+	var edgesByFrom map[uuid.UUID][]uuid.UUID
+	if hasEdges {
+		edgesByFrom, err = s.catalogEdges(jobID, len(tasks))
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	nodes := make([]topologyNode, len(tasks))
