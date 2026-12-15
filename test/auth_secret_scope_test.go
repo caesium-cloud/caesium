@@ -36,7 +36,7 @@ type secretScopeIncident struct {
 func secretScopeDefinition(alias, namespace, ref, engine string) schema.Definition {
 	step := schema.Step{
 		Name:    "use",
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: []string{"sh", "-c", `test -n "$TOKEN" && echo token-present`},
 		Spec:    container.Spec{Env: map[string]string{"TOKEN": ref}},
 	}
@@ -127,7 +127,7 @@ func (s *IntegrationTestSuite) postSecretScopeLint(body string) []string {
 func omittedNamespaceLintBody(alias, ref string) string {
 	return fmt.Sprintf(`{"definitions":[{"apiVersion":"v1","kind":"Job","metadata":{"alias":%q},`+
 		`"trigger":{"type":"cron","configuration":{"cron":"0 0 31 2 *"}},`+
-		`"steps":[{"name":"use","image":"alpine:3.23","env":{"TOKEN":%q}}]}]}`, alias, ref)
+		`"steps":[{"name":"use","image":"alpine:3.25","env":{"TOKEN":%q}}]}]}`, alias, ref)
 }
 
 func (s *IntegrationTestSuite) awaitConfigIncident(jobID string) secretScopeIncident {

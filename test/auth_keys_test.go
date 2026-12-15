@@ -423,7 +423,7 @@ trigger:
     cron: "0 2 * * *"
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo apply-ok"]
 `, alias)
 

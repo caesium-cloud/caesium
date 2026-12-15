@@ -73,7 +73,7 @@ func seedAffinityRun(t *testing.T, store *run.Store, steps []affinityStep) (uuid
 		raw, err := json.Marshal(container.Spec{ResolvedVolumeMounts: step.mounts})
 		require.NoError(t, err)
 		atom := &models.Atom{
-			ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.36.1",
+			ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.38.0",
 			Command: `["sh","-c","echo hi"]`, Spec: datatypes.JSON(raw),
 			CreatedAt: now, UpdatedAt: now,
 		}
@@ -106,7 +106,7 @@ func seedAffinityRun(t *testing.T, store *run.Store, steps []affinityStep) (uuid
 		}
 		tr := &models.TaskRun{
 			ID: uuid.New(), JobRunID: jobRun.ID, TaskID: taskID, AtomID: atom.ID,
-			Engine: models.AtomEngineDocker, Image: "busybox:1.36.1",
+			Engine: models.AtomEngineDocker, Image: "busybox:1.38.0",
 			Command: `["sh","-c","echo hi"]`, Status: status, ClaimedBy: step.claimedBy,
 			Attempt: 1, MaxAttempts: 1, OutstandingPredecessors: 0,
 			PartitionIndex: step.partitionIndex, PartitionCount: step.partitionCount,

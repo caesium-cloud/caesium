@@ -110,7 +110,7 @@ func (s *StoreMetricsSuite) TestRegisterTasksObservesBatchSize() {
 	atomID := uuid.New()
 	taskA := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atomID}
 	taskB := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atomID}
-	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	s.Require().NoError(s.db.Create([]*models.Task{taskA, taskB}).Error)
 	s.Require().NoError(s.db.Create(atom).Error)
 
@@ -142,7 +142,7 @@ func (s *StoreMetricsSuite) TestCompleteTaskRecordsMetrics() {
 	taskID := uuid.New()
 	atomID := uuid.New()
 	task := &models.Task{ID: taskID, JobID: jobID, AtomID: atomID}
-	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	s.Require().NoError(s.db.Create(task).Error)
 	s.Require().NoError(s.db.Create(atom).Error)
 	s.Require().NoError(s.store.RegisterTask(run.ID, task, atom, 0))
@@ -172,7 +172,7 @@ func (s *StoreMetricsSuite) TestFailTaskRecordsMetrics() {
 	taskID := uuid.New()
 	atomID := uuid.New()
 	task := &models.Task{ID: taskID, JobID: jobID, AtomID: atomID}
-	atom := &models.Atom{ID: atomID, Engine: models.AtomEnginePodman, Image: "alpine:3.23"}
+	atom := &models.Atom{ID: atomID, Engine: models.AtomEnginePodman, Image: "alpine:3.25"}
 	s.Require().NoError(s.db.Create(task).Error)
 	s.Require().NoError(s.db.Create(atom).Error)
 	s.Require().NoError(s.store.RegisterTask(run.ID, task, atom, 0))
@@ -230,7 +230,7 @@ func (s *StoreMetricsSuite) TestDBWritesTotalIncrements() {
 	atomID := uuid.New()
 	taskID := uuid.New()
 	task := &models.Task{ID: taskID, JobID: jobID, AtomID: atomID}
-	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	s.Require().NoError(s.db.Create(task).Error)
 	s.Require().NoError(s.db.Create(atom).Error)
 
@@ -258,7 +258,7 @@ func (s *StoreMetricsSuite) TestDBWritesTotalFailTask() {
 	atomID := uuid.New()
 	taskID := uuid.New()
 	task := &models.Task{ID: taskID, JobID: jobID, AtomID: atomID}
-	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	s.Require().NoError(s.db.Create(task).Error)
 	s.Require().NoError(s.db.Create(atom).Error)
 	s.Require().NoError(s.store.RegisterTask(run.ID, task, atom, 0))
@@ -281,7 +281,7 @@ func (s *StoreMetricsSuite) TestFanOutCompletionWriteCounts() {
 	s.Require().NoError(err)
 
 	atomID := uuid.New()
-	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	s.Require().NoError(s.db.Create(atom).Error)
 
 	root := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atomID, Name: "root"}
@@ -343,7 +343,7 @@ func (s *StoreMetricsSuite) TestCacheHitCompletionWriteCounts() {
 	s.Require().NoError(err)
 
 	atomID := uuid.New()
-	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := &models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	s.Require().NoError(s.db.Create(atom).Error)
 
 	root := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atomID, Name: "root"}

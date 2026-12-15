@@ -26,9 +26,9 @@ import (
 //   - Placeholder/fixture images used in unit tests (e.g. "example", "etl:latest")
 //   - The deliberate bad-image used for error-handling tests
 var pinnedImages = map[string]string{
-	"alpine":          "alpine:3.23",
-	"busybox":         "busybox:1.36.1",
-	"curlimages/curl": "curlimages/curl:8.12.1",
+	"alpine":          "alpine:3.25",
+	"busybox":         "busybox:1.38.0",
+	"curlimages/curl": "curlimages/curl:8.24.0",
 }
 
 // scanDirs is the set of subtrees checked for image version consistency.
@@ -42,7 +42,7 @@ var scanDirs = []string{
 // exemptPatterns matches lines that should not be checked:
 //   - The deliberate bad image in the error-handling test
 //   - Dynamic image tags built at CI time
-//   - Lines that reference alpine only as part of a compound image tag (e.g. golang:1.25-alpine3.23, docker:29-alpine3.23)
+//   - Lines that reference alpine only as part of a compound image tag (e.g. golang:1.27.5-alpine3.25, docker:29-alpine3.25)
 var exemptPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`this-image-definitely-does-not-exist`),
 	regexp.MustCompile(`caesiumcloud/`),
@@ -54,14 +54,14 @@ var exemptPatterns = []*regexp.Regexp{
 	// The musl variant of the pinned busybox is the statically linked one that
 	// `caesium reproduce --shell-image` copies into shell-less containers; the
 	// default (glibc) variant is dynamically linked and cannot be injected.
-	regexp.MustCompile(`busybox:1\.36\.1-musl`),
+	regexp.MustCompile(`busybox:1\.38\.0-musl`),
 }
 
 func TestPinnedContainerImageVersionsAreConsistent(t *testing.T) {
 	root := repoRoot(t)
 
 	// imageRef matches any occurrence of a pinned image name followed by an
-	// optional tag, e.g. `alpine`, `alpine:3.23`, `busybox:1.36.1`.
+	// optional tag, e.g. `alpine`, `alpine:3.25`, `busybox:1.38.0`.
 	imageRef := regexp.MustCompile(`(alpine|busybox|curlimages/curl)(?::[\w.\-]+)?`)
 
 	type violation struct {

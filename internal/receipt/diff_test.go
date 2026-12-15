@@ -99,7 +99,7 @@ func TestDiffImageAndCommandFields(t *testing.T) {
 	committed := makeReceipt("g", "m", []TaskEntry{base})
 
 	changed := base
-	changed.Image = "busybox:1.36.1"
+	changed.Image = "busybox:1.38.0"
 	changed.Command = `["echo","new"]`
 	rederived := makeReceipt("g", "m", []TaskEntry{changed})
 	drifts := diff(committed, rederived)

@@ -191,7 +191,7 @@ trigger:
     path: /hooks/%s
 %ssteps:
   - name: step
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]%s%s
 `, alias, kubeMappedTenancy, alias, volumes, script, env, mounts)
 }

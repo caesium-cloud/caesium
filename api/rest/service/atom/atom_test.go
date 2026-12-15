@@ -53,7 +53,7 @@ func (s *AtomSuite) TestListEmpty() {
 }
 
 func (s *AtomSuite) TestListWithEngineFilter() {
-	s.createAtom("docker", "alpine:3.23", []string{"echo", "hello"})
+	s.createAtom("docker", "alpine:3.25", []string{"echo", "hello"})
 	s.createAtom("kubernetes", "nginx:latest", []string{"nginx"})
 
 	atoms, err := s.svc().List(&ListRequest{Engine: "docker"})
@@ -64,7 +64,7 @@ func (s *AtomSuite) TestListWithEngineFilter() {
 
 func (s *AtomSuite) TestListWithPagination() {
 	for range 5 {
-		s.createAtom("docker", "alpine:3.23", []string{"echo"})
+		s.createAtom("docker", "alpine:3.25", []string{"echo"})
 	}
 
 	atoms, err := s.svc().List(&ListRequest{Limit: 2, Offset: 1})
@@ -75,13 +75,13 @@ func (s *AtomSuite) TestListWithPagination() {
 // --- Get ---
 
 func (s *AtomSuite) TestGetFound() {
-	created := s.createAtom("docker", "alpine:3.23", []string{"echo", "hi"})
+	created := s.createAtom("docker", "alpine:3.25", []string{"echo", "hi"})
 
 	atom, err := s.svc().Get(created.ID)
 	s.Require().NoError(err)
 	s.Equal(created.ID, atom.ID)
 	s.Equal(models.AtomEngine("docker"), atom.Engine)
-	s.Equal("alpine:3.23", atom.Image)
+	s.Equal("alpine:3.25", atom.Image)
 }
 
 func (s *AtomSuite) TestGetNotFound() {
@@ -94,19 +94,19 @@ func (s *AtomSuite) TestGetNotFound() {
 func (s *AtomSuite) TestCreateBasic() {
 	atom, err := s.svc().Create(&CreateRequest{
 		Engine:  "docker",
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: []string{"echo", "hello"},
 	})
 	s.Require().NoError(err)
 	s.NotEqual(uuid.Nil, atom.ID)
 	s.Equal(models.AtomEngine("docker"), atom.Engine)
-	s.Equal("alpine:3.23", atom.Image)
+	s.Equal("alpine:3.25", atom.Image)
 }
 
 func (s *AtomSuite) TestCreateWithSpec() {
 	atom, err := s.svc().Create(&CreateRequest{
 		Engine:  "docker",
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: []string{"echo"},
 		Spec: container.Spec{
 			Env:     map[string]string{"FOO": "bar"},
@@ -127,7 +127,7 @@ func (s *AtomSuite) TestCreateWithSpec() {
 // --- Delete ---
 
 func (s *AtomSuite) TestDelete() {
-	atom := s.createAtom("docker", "alpine:3.23", []string{"echo"})
+	atom := s.createAtom("docker", "alpine:3.25", []string{"echo"})
 
 	err := s.svc().Delete(atom.ID)
 	s.Require().NoError(err)

@@ -378,9 +378,9 @@ func (s *IntegrationTestSuite) maintenanceDockerPrerequisite() (*client.Client, 
 	s.T().Cleanup(func() { s.NoError(cli.Close()) })
 	ctx, cancel := context.WithTimeout(s.T().Context(), 5*time.Second)
 	defer cancel()
-	image, err := cli.ImageInspect(ctx, "alpine:3.23")
+	image, err := cli.ImageInspect(ctx, "alpine:3.25")
 	if errdefs.IsNotFound(err) {
-		s.maintenanceMissingPrerequisite("preloaded alpine:3.23; no implicit pull")
+		s.maintenanceMissingPrerequisite("preloaded alpine:3.25; no implicit pull")
 	}
 	s.Require().NoError(err, "unexpected Docker prerequisite observation failure")
 	return cli, image.ID
@@ -458,7 +458,7 @@ metadata:
     catchup: false
 steps:
   - name: gate
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 %s`, alias, metadata, cron, command, step)
 }

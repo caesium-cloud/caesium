@@ -119,7 +119,7 @@ trigger:
     cron: "0 2 * * *"
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     env:
       DAY: "${CAESIUM_PARAM_DATE}"
@@ -148,7 +148,7 @@ func TestLocalRunRejectsNonMapConfigurationDefaultParams(t *testing.T) {
 			Name:    "extract",
 			Type:    schema.StepTypeTask,
 			Engine:  "docker",
-			Image:   "alpine:3.23",
+			Image:   "alpine:3.25",
 			Command: []string{"true"},
 		}},
 	}
@@ -175,7 +175,7 @@ trigger:
   type: cron
 ` + configuration + defaults + `steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     env:
       DAY: "${CAESIUM_PARAM_DATE}"

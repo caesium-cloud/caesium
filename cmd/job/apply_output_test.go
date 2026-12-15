@@ -28,7 +28,7 @@ trigger:
     cron: "0 2 * * *"
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "ok"]
 `)
 	require.NoError(t, os.WriteFile(path, manifest, 0o644))

@@ -31,7 +31,7 @@ func seedFanOutRun(t *testing.T, db *gorm.DB, jobID, runID uuid.UUID) uuid.UUID 
 	for i, value := range []string{"a", "b", "c"} {
 		require.NoError(t, db.Create(&models.TaskRun{
 			ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "echo",
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "echo",
 			Status: "succeeded",
 			// Distinct identity hashes: that IS the point — each partition is a
 			// different unit of work with its own cache key.
@@ -111,17 +111,17 @@ func TestTerminalAttempts_KeyIsTaskPlusPartition(t *testing.T) {
 // stays at 1.
 func TestCanonicalTaskLine_UnfannedBytesUnchanged(t *testing.T) {
 	entry := TaskEntry{
-		TaskName: "extract", IdentityHash: "abc", Image: "alpine:3.23",
+		TaskName: "extract", IdentityHash: "abc", Image: "alpine:3.25",
 		ResolvedImageDigest: "sha256:deadbeef", DigestPinned: true,
 	}
 	require.Equal(t,
-		"task\x00extract\x00hash\x00abc\x00image\x00alpine:3.23\x00digest\x00sha256:deadbeef\x00pinned\x00true\n",
+		"task\x00extract\x00hash\x00abc\x00image\x00alpine:3.25\x00digest\x00sha256:deadbeef\x00pinned\x00true\n",
 		canonicalTaskLine(entry))
 
 	fanned := entry
 	fanned.Partition = "a"
 	require.Equal(t,
-		"task\x00extract\x00hash\x00abc\x00image\x00alpine:3.23\x00digest\x00sha256:deadbeef\x00pinned\x00true\x00partition\x00a\n",
+		"task\x00extract\x00hash\x00abc\x00image\x00alpine:3.25\x00digest\x00sha256:deadbeef\x00pinned\x00true\x00partition\x00a\n",
 		canonicalTaskLine(fanned))
 	require.Equal(t, 1, Version, "adding an omit-when-empty segment must not bump the schema version")
 }

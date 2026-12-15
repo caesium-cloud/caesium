@@ -75,7 +75,7 @@ func namespaceProbeDefinition(alias, namespace string) schema.Definition {
 		Kind:       "Job",
 		Metadata:   schema.Metadata{Alias: alias, Namespace: namespace},
 		Trigger:    schema.Trigger{Type: "cron", Configuration: map[string]any{"cron": "0 0 31 2 *"}},
-		Steps:      []schema.Step{{Name: "ok", Image: "busybox:1.36.1", Command: []string{"sh", "-c", "echo b2"}}},
+		Steps:      []schema.Step{{Name: "ok", Image: "busybox:1.38.0", Command: []string{"sh", "-c", "echo b2"}}},
 	}
 }
 
@@ -188,7 +188,7 @@ func (s *IntegrationTestSuite) TestJobdefNamespaceApplyRejectsUndeclared() {
 		"alias":    legacy,
 		"metadata": map[string]any{"namespace": undeclared},
 		"trigger":  map[string]any{"type": "cron", "configuration": map[string]any{"cron": "0 0 1 1 *"}},
-		"tasks":    []any{map[string]any{"atom": map[string]any{"engine": s.engineType, "image": "busybox:1.36.1", "command": []string{"sh", "-c", "echo b2"}}}},
+		"tasks":    []any{map[string]any{"atom": map[string]any{"engine": s.engineType, "image": "busybox:1.38.0", "command": []string{"sh", "-c", "echo b2"}}}},
 	})
 	s.Require().Equal(http.StatusBadRequest, status, body)
 	s.Contains(body, jsonEscaped(undeclaredNamespaceMessage(legacy, undeclared)))

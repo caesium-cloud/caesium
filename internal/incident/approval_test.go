@@ -524,7 +524,7 @@ func remediationPatch(alias string, remediation *schema.MetadataRemediation) jso
 			Type:          "cron",
 			Configuration: map[string]any{"cron": "0 * * * *"},
 		},
-		Steps: []schema.Step{{Name: "gate", Image: "busybox:1.36.1"}},
+		Steps: []schema.Step{{Name: "gate", Image: "busybox:1.38.0"}},
 	}
 	encoded, err := json.Marshal(def)
 	if err != nil {

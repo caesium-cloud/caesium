@@ -193,7 +193,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: produce
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"wm\":\"%d\"}'"]
     datasets:
       produces:
@@ -232,7 +232,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: consume
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "sleep %d; echo '##caesium::output {\"wm\":\"consumed\"}'"]
     datasets:
       consumes:
@@ -257,7 +257,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: consume
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo consuming"]
     datasets:
       consumes:

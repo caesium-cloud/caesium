@@ -420,7 +420,7 @@ fi
             "url": "git://coverage-git-run-1:9418/coverage.git",
             "ref": "main",
             "path": "jobs/imported.job.yaml",
-            "image": "alpine:3.23",
+            "image": "alpine:3.25",
             "initial_commit": "1" * 40,
             "git_version": "git version 2.47.0",
         }
@@ -454,7 +454,7 @@ fi
             "url": "git://coverage-git-run-1:9418/coverage.git",
             "ref": "main",
             "path": "jobs/imported.job.yaml",
-            "image": "alpine:3.23",
+            "image": "alpine:3.25",
             "initial_commit": "1" * 40,
             "git_version": "git version 2.47.0",
         }

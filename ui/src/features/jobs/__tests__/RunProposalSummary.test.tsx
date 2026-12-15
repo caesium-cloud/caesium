@@ -9,7 +9,7 @@ function makeTask(overrides: Partial<TaskRun> & { task_id: string }): TaskRun {
     job_run_id: "run-1",
     atom_id: "atom-1",
     engine: "docker",
-    image: "alpine:3.23",
+    image: "alpine:3.25",
     command: [],
     status: "succeeded",
     created_at: "2026-08-27T00:00:00Z",

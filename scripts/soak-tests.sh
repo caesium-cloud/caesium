@@ -33,8 +33,8 @@
 #                           (one episode of every family) always runs.
 #   CAESIUM_SOAK_ID         kind cluster + namespace name (DNS-1123, <= 40
 #                           chars); default soak-<random>. Must not exist.
-#   CAESIUM_SOAK_KIND_IMAGE default kindest/node:v1.36.1 (B3's).
-#   CAESIUM_SOAK_TASK_IMAGE default alpine:3.23.
+#   CAESIUM_SOAK_KIND_IMAGE default kindest/node:v1.37.0 (B3's).
+#   CAESIUM_SOAK_TASK_IMAGE default alpine:3.25.
 #   CAESIUM_SOAK_QUEUE_MAX_DEPTH  server CAESIUM_RUN_QUEUE_MAX_DEPTH (default 5).
 #   CAESIUM_SOAK_REUSE_IMAGES=1   use pre-built caesiumcloud/caesium{,-robustness}:<sha>
 #                           instead of building them (provenance: supplied).
@@ -117,8 +117,8 @@ SOAK_ID="${CAESIUM_SOAK_ID:-soak-$(python3 -c 'import secrets;print(secrets.toke
 PROFILE="${CAESIUM_SOAK_PROFILE:-short}"
 resolve_seed || { log "ERROR: could not resolve CAESIUM_SOAK_SEED"; exit 2; }
 DURATION="${CAESIUM_SOAK_DURATION:-}"
-KIND_IMAGE="${CAESIUM_SOAK_KIND_IMAGE:-kindest/node:v1.36.1}"
-TASK_IMAGE_SRC="${CAESIUM_SOAK_TASK_IMAGE:-alpine:3.23}"
+KIND_IMAGE="${CAESIUM_SOAK_KIND_IMAGE:-kindest/node:v1.37.0}"
+TASK_IMAGE_SRC="${CAESIUM_SOAK_TASK_IMAGE:-alpine:3.25}"
 QUEUE_DEPTH="${CAESIUM_SOAK_QUEUE_MAX_DEPTH:-5}"
 ALLOW_UNVERIFIED="${CAESIUM_SOAK_ALLOW_UNVERIFIED_IMAGE:-0}"
 REUSE_IMAGES="${CAESIUM_SOAK_REUSE_IMAGES:-0}"

@@ -257,7 +257,7 @@ trigger deliberate, and its status honest.
 ### Stream C — DAG canvas & node legibility
 
 The DAG renders cleanly left-to-right, but the node design fights the operator's
-scan: the node's *largest* text is the image (`alpine:3.23`) while the task name
+scan: the node's *largest* text is the image (`alpine:3.25`) while the task name
 — the primary identifier — is small, `shortId`-truncated, and hard-cut mid-word
 ("bootstra", "process-", "emit-liv"). Single-task DAGs waste the whole canvas
 (one node floats in a huge empty grid because auto-fit doesn't scale it up) and

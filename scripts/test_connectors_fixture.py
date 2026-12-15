@@ -83,7 +83,7 @@ elif args[0]=='exec':
  if args[-1].endswith('/evidence'):
   if os.environ.get('MOCK_INVALID_MISSING_RPC_PROOF'): print('{"ready":true}')
   else: print(json.dumps([{'kind':'provider_rpc'}] if os.environ.get('MOCK_INVALID_RPC') and (state/'invalid-started').exists() else []))
- else: print('{"ready":true,"sdk":"1.49.0","cli":"1.9.1","server":"1.32.0"}')
+ else: print('{"ready":true,"sdk":"1.53.0","cli":"1.9.1","server":"1.32.0"}')
 elif args[0]=='cp': Path(args[-1]).write_text('fixture CLI')
 elif args[0] in ['build','rm']: pass
 else: raise SystemExit('unexpected mock engine command: '+repr(args))
@@ -366,7 +366,7 @@ class ConnectorFixtureOrchestrationTests(unittest.TestCase):
         self.assertEqual(startup['provider_rpc_before'], startup['provider_rpc_after'])
         self.assertTrue(startup['log_canary_absent'])
         self.assertTrue(startup['strict_parser_error_observed'])
-        self.assertEqual(startup['sdk'], '1.49.0')
+        self.assertEqual(startup['sdk'], '1.53.0')
         self.assertNotIn('fixture-invalid-inline-credential-canary', (self.artifacts/'invalid-startup.log').read_text())
         config = (self.artifacts/'http-connections.yaml').read_text()
         self.assertIn('maxUnreferencedSnapshots: 4', config)
@@ -386,7 +386,7 @@ class ConnectorFixtureOrchestrationTests(unittest.TestCase):
         self.assertEqual(anchor[anchor.index('--user')+1], f'{os.getuid()}:{os.getgid()}')
         self.assertIn('USER=caesium-fixture', anchor)
         self.assertIn('HOME=/tmp', anchor)
-        self.assertEqual(anchor[-3:], ['busybox:1.36.1', 'sleep', '2147483647'])
+        self.assertEqual(anchor[-3:], ['busybox:1.38.0', 'sleep', '2147483647'])
         for call in calls:
             if call != anchor:
                 self.assertIn('--network=container:'+'6'*64, call)

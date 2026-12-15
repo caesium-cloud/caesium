@@ -88,7 +88,7 @@ steps:
 	// only it uses, and `job apply` does not run that lint.
 	for i := 1; i <= volumeRaceConsumers; i++ {
 		manifest += fmt.Sprintf(`  - name: consume-%[1]d
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo marker-%[1]d > /data/marker-%[1]d.txt"]
     volumeMounts:
       - volume: shared
@@ -98,7 +98,7 @@ steps:
 	}
 
 	manifest += `  - name: verify
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [`
 	for i := 1; i <= volumeRaceConsumers; i++ {
 		if i > 1 {

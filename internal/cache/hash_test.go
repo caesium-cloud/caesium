@@ -19,7 +19,7 @@ func baseInput() HashInput {
 	return HashInput{
 		JobAlias: "my-job",
 		TaskName: "my-task",
-		Image:    "alpine:3.23",
+		Image:    "alpine:3.25",
 		Command:  []string{"echo", "hello"},
 		Env:      map[string]string{"FOO": "bar", "BAZ": "qux"},
 		WorkDir:  "/app",
@@ -657,7 +657,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extract"]
 `
 	jobLevel := `
@@ -671,7 +671,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extract"]
 `
 	stepLevel := `
@@ -685,7 +685,7 @@ trigger:
 steps:
   - name: extract
     replaySafe: true
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extract"]
 `
 
@@ -715,7 +715,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extract"]
     rateLimit:
       resource: warehouse-api
@@ -739,7 +739,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extract"]
     rateLimit:
       resource: database
@@ -761,7 +761,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extract"]
     outputSchema:
       type: object
@@ -783,7 +783,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extract"]
     outputSchema:
       type: object
@@ -1391,7 +1391,7 @@ func partitionSkipInput(key, fingerprint, predHash, predOutput, chain string) Ha
 	in := HashInput{
 		JobAlias:             "fanout-job",
 		TaskName:             "process",
-		Image:                "alpine:3.23",
+		Image:                "alpine:3.25",
 		Command:              []string{"sh", "-c", "echo partition=$CAESIUM_PARTITION"},
 		Chain:                chain,
 		Partition:            key,

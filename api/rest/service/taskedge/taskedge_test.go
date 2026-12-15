@@ -56,7 +56,7 @@ func (s *TaskEdgeSuite) createAtom() uuid.UUID {
 	s.Require().NoError(s.db.Create(&models.Atom{
 		ID:      id,
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hello"]`,
 	}).Error)
 	return id

@@ -62,7 +62,7 @@ func TestRunReadsSurviveTrailingAddedColumns(t *testing.T) {
 	atom := models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","ok"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -98,7 +98,7 @@ func TestRunReadsSurviveTrailingAddedColumns(t *testing.T) {
 		TaskID:    task.ID,
 		AtomID:    atom.ID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","ok"]`,
 		Status:    string(TaskStatusSucceeded),
 		CreatedAt: now,

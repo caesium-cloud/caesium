@@ -99,7 +99,7 @@ steps:
         return {key: row.get(key) for key in ("id", "task_id", "status", "cache_hit", "claim_attempt", "runtime_id", "resolved_image_digest", "output")}
 
     with tempfile.TemporaryDirectory(prefix="caesium-cache-identity-", dir=args.fixture_root) as directory:
-        Path(directory, "Dockerfile").write_text("FROM alpine:3.23\nARG QA_VERSION\nRUN printf '%s' \"$QA_VERSION\" > /qa-version\n")
+        Path(directory, "Dockerfile").write_text("FROM alpine:3.25\nARG QA_VERSION\nRUN printf '%s' \"$QA_VERSION\" > /qa-version\n")
         try:
             command("docker", "build", "--build-arg", "QA_VERSION=v1", "-t", tag, directory)
             command("kind", "load", "docker-image", tag, "--name", args.cluster)
@@ -111,7 +111,7 @@ steps:
             assert task(first, "version")["output"]["version"] == "v1", first
             # Equal-output descendants test D2 as well as direct cache lookup.
             same = 'echo \'##caesium::output {"token":"same"}\''
-            stable = apply("stable", step("stable", "alpine:3.23", same))
+            stable = apply("stable", step("stable", "alpine:3.25", same))
             _, stable_first = run(stable)
             stable_id, stable_second = run(stable)
             first_row, second_row = task(stable_first, "stable"), task(stable_second, "stable")
@@ -121,7 +121,7 @@ steps:
             assert second_row["resolved_image_digest"] == first_row["resolved_image_digest"], second_row
             assert why(stable, stable_id, "stable")["verdict"] == "CACHE_HIT"
             # Give the graph stable identity without repeating mutable-tag registry lookups.
-            stable_image = "alpine:3.23@" + first_row["resolved_image_digest"]
+            stable_image = "alpine:3.25@" + first_row["resolved_image_digest"]
             graph = step("source", tag, same, "    next: [middle, values, skipped_middle, values_middle]\n")
             graph += step("middle", stable_image, same, "    dependsOn: [source]\n    cache: false\n    next: [leaf]\n")
             graph += step("leaf", stable_image, same, "    dependsOn: [middle]\n")

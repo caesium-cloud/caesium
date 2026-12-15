@@ -193,7 +193,7 @@ func TestSecretLogRoutingIsRegisteredBeforeExecutionAndSurvivesRetryReset(t *tes
 		"CREDENTIAL": "secret://env/CAESIUM_IT_REGISTRY_CREDS",
 	}})
 	require.NoError(t, err)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Spec: datatypes.JSON(spec)}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Spec: datatypes.JSON(spec)}
 	task := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID, Name: "secret"}
 	require.NoError(t, db.Create(atom).Error)
 	require.NoError(t, db.Create(task).Error)

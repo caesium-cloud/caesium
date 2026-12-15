@@ -65,15 +65,15 @@ func TestFixtureConfigMatchesPublicationState(t *testing.T) {
 
 func TestFixtureVersionsRejectUnqualifiedObservations(t *testing.T) {
 	const official = "temporal version 1.9.1 (Server 1.32.0, UI 2.54.1)\n"
-	observed, err := validateVersions("v1.49.0", official, "1.32.0")
+	observed, err := validateVersions("v1.53.0", official, "1.32.0")
 	require.NoError(t, err)
-	require.Equal(t, versionMatrix{SDK: "1.49.0", CLI: "1.9.1", Server: "1.32.0"}, observed)
+	require.Equal(t, versionMatrix{SDK: "1.53.0", CLI: "1.9.1", Server: "1.32.0"}, observed)
 	for _, invalid := range []struct{ sdk, cli, server string }{
 		{"v1.48.0", official, "1.32.0"},
-		{"v1.49.0", "temporal version 1.9.2 (Server 1.32.0, UI 2.54.1)", "1.32.0"},
-		{"v1.49.0", official, "1.33.0"},
-		{"v1.49.0", "temporal version 1.9.1 (Server 1.33.0, UI 2.54.1)", "1.32.0"},
-		{"v1.49.0", "unrecognized CLI output", "1.32.0"},
+		{"v1.53.0", "temporal version 1.9.2 (Server 1.32.0, UI 2.54.1)", "1.32.0"},
+		{"v1.53.0", official, "1.33.0"},
+		{"v1.53.0", "temporal version 1.9.1 (Server 1.33.0, UI 2.54.1)", "1.32.0"},
+		{"v1.53.0", "unrecognized CLI output", "1.32.0"},
 	} {
 		_, err := validateVersions(invalid.sdk, invalid.cli, invalid.server)
 		require.Error(t, err, "unqualified observations must fail before readiness")

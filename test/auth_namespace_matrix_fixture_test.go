@@ -148,7 +148,7 @@ func (fx *namespaceMatrixFixture) policyBody(namespace, channel, kind string) st
 }
 
 func (fx *namespaceMatrixFixture) profileBody(namespace, kind string) string {
-	return fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.36.1"}`, namespace, fx.name(kind))
+	return fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.38.0"}`, namespace, fx.name(kind))
 }
 
 // matrixKeyVictim mints a key (namespaces: confined to them; none:

@@ -18,7 +18,7 @@ trigger:
   configuration: {path: strict-fields}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     dependsON: load
 `))
 	require.Error(t, err)
@@ -48,7 +48,7 @@ trigger:
       nested: true
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     env:
       ARBITRARY_NAME: value
     outputSchema:
@@ -78,7 +78,7 @@ metadata: {alias: strict-custom}
 trigger: {type: http, configuration: {path: strict-custom}}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     datasets:
       consumes:
         - name: source.dataset
@@ -96,7 +96,7 @@ metadata:
     schemaValidaton: fail
   alias: strict-merge
 trigger: {type: http, configuration: {path: strict-merge}}
-steps: [{name: extract, image: alpine:3.23}]
+steps: [{name: extract, image: alpine:3.25}]
 `))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `YAML path metadata.schemaValidaton (line 5)`)
@@ -109,7 +109,7 @@ metadata:
   alias: quoted-merge
   "<<": {schemaValidation: fail}
 trigger: {type: http, configuration: {path: quoted-merge}}
-steps: [{name: extract, image: alpine:3.23}]
+steps: [{name: extract, image: alpine:3.25}]
 `))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `YAML path metadata.<< (line 5): unknown field "<<"`)
@@ -125,7 +125,7 @@ metadata:
 trigger: {type: http, configuration: {path: strict-cache}}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     cache:
       pinDigest: true
 `))
@@ -143,7 +143,7 @@ metadata:
 trigger: {type: http, configuration: {path: strict-cache-valid}}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     cache: {ttl: never, chain: values, version: 2, pinDigests: true, digestTTL: 0}
 `))
 	require.NoError(t, err)
@@ -161,7 +161,7 @@ metadata:
   alias: strict-cache-type
   cache: ` + cache + `
 trigger: {type: http, configuration: {path: strict-cache-type}}
-steps: [{name: extract, image: alpine:3.23}]
+steps: [{name: extract, image: alpine:3.25}]
 `))
 			require.Error(t, err)
 			if name == "shape" {
@@ -180,7 +180,7 @@ metadata:
   alias: strict-cache-enabled
   cache: {enabled: false, ttl: 30m}
 trigger: {type: http, configuration: {path: strict-cache-enabled}}
-steps: [{name: extract, image: alpine:3.23}]
+steps: [{name: extract, image: alpine:3.25}]
 `))
 	require.NoError(t, err)
 
@@ -198,7 +198,7 @@ metadata:
   cache: &cache
     <<: ` + merge + `
 trigger: {type: http, configuration: {path: strict-cache-cycle}}
-steps: [{name: extract, image: alpine:3.23}]
+steps: [{name: extract, image: alpine:3.25}]
 `))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "contains itself")

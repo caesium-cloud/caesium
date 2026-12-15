@@ -82,7 +82,7 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: produce
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo scenario=$CAESIUM_PARAM_SCENARIO; echo '##caesium::output {\"rows\": \"100\"}'"]
 `, alias)
 	dir := s.writeJobManifest(manifest)
@@ -175,7 +175,7 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: produce
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo '##caesium::output {\"rows\": \"1\"}'"]
 `, alias)
 	dir := s.writeJobManifest(manifest)
@@ -241,10 +241,10 @@ func (s *IntegrationTestSuite) assertReceiptTaskFieldDrift(jobID, runID, receipt
 	s.Require().NotEmpty(committed.Tasks)
 	original := committed.Tasks[0]
 	s.Equal("produce", original.TaskName)
-	s.Equal("alpine:3.23", original.Image)
+	s.Equal("alpine:3.25", original.Image)
 	s.NotEmpty(original.Command, "a new receipt must record the task row's command")
 
-	const driftedImage = "busybox:1.36.1"
+	const driftedImage = "busybox:1.38.0"
 	const driftedCommand = `["sh","-c","echo drifted"]`
 	s.NotEqual(driftedCommand, original.Command)
 
@@ -338,12 +338,12 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema: { type: object, properties: { rows: { type: string } } }
     command: ["sh","-c","echo '##caesium::output {\"rows\": \"1\"}'"]
     next: transform
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     inputSchema: { extract: { properties: { rows: { type: string } } } }
     outputSchema: { type: object, properties: { clean: { type: string } } }
     command: ["sh","-c","echo got $CAESIUM_OUTPUT_EXTRACT_ROWS; echo '##caesium::output {\"clean\": \"y\"}'"]

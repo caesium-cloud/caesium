@@ -44,7 +44,7 @@ trigger:
     path: %s
 steps:
   - name: chatty
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command: ["sh", "-c", "yes '%s' | head -n %d"]
 `, alias, alias, line, lines)

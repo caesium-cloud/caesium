@@ -123,7 +123,7 @@ func TestValidate_RejectsUnknownCacheChain(t *testing.T) {
 			Trigger:    Trigger{Type: TriggerCron, Configuration: map[string]any{"cron": "* * * * *"}},
 			Steps: []Step{{
 				Name:   "only",
-				Image:  "alpine:3.23",
+				Image:  "alpine:3.25",
 				Engine: EngineDocker,
 				Type:   StepTypeTask,
 				Cache:  stepCache,
@@ -165,7 +165,7 @@ trigger:
     cron: "* * * * *"
 steps:
   - name: only
-    image: alpine:3.23
+    image: alpine:3.25
     cache:
       version: 1
       chain: values

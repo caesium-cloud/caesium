@@ -222,7 +222,7 @@ func addInstance(t *testing.T, db *gorm.DB, like uuid.UUID, partition string, in
 	require.NoError(t, db.Where("id = ?", like).First(&base).Error)
 	sibling := models.TaskRun{
 		ID: uuid.New(), JobRunID: base.JobRunID, TaskID: base.TaskID, AtomID: base.AtomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "[]",
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "[]",
 		Status: string(TaskStatusSucceeded), PartitionValue: partition, PartitionIndex: index, PartitionCount: 3,
 	}
 	if mutate != nil {

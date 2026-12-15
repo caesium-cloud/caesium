@@ -20,9 +20,9 @@ metadata:
 trigger: {type: http, configuration: {path: typo-job}}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     dependsON: extract
 `)
 	defer os.RemoveAll(dir)
@@ -56,14 +56,14 @@ apiVersion: v1
 kind: Job
 metadata: {alias: bad-duration, taskTimeout: banana}
 trigger: {type: http, configuration: {path: bad-duration}}
-steps: [{name: extract, image: alpine:3.23, command: [echo, hello]}]
+steps: [{name: extract, image: alpine:3.25, command: [echo, hello]}]
 `,
 		"command": `
 apiVersion: v1
 kind: Job
 metadata: {alias: bad-command}
 trigger: {type: http, configuration: {path: bad-command}}
-steps: [{name: extract, image: alpine:3.23, command: echo hello}]
+steps: [{name: extract, image: alpine:3.25, command: echo hello}]
 `,
 	}
 	for name, manifest := range tests {
@@ -90,13 +90,13 @@ func (s *IntegrationTestSuite) TestTestRejectsInvalidJobInMixedDirectoryAndMulti
 kind: Job
 metadata: {alias: valid-job}
 trigger: {type: http, configuration: {path: valid-job}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `
 	invalid := `apiVersion: v1
 kind: Job
 metadata: {alias: invalid-job, taskTimeout: banana}
 trigger: {type: http, configuration: {path: invalid-job}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `
 
 	dir := s.T().TempDir()
@@ -121,7 +121,7 @@ apiVersion: v1
 kind: Job
 metadata: {alias: harness-typo}
 trigger: {type: http, configuration: {path: harness-typo}}
-steps: [{name: extract, image: alpine:3.23}]
+steps: [{name: extract, image: alpine:3.25}]
 `)
 	defer os.RemoveAll(dir)
 	s.writeScenarioManifest(dir, `
@@ -170,7 +170,7 @@ func (s *IntegrationTestSuite) TestApplyPruneRejectsKindTypoAndKeepsLiveJob() {
 kind: %s
 metadata: {alias: %s}
 trigger: {type: http, configuration: {path: %s}}
-steps: [{name: run, image: alpine:3.23, command: [echo, safe]}]
+steps: [{name: run, image: alpine:3.25, command: [echo, safe]}]
 `, kind, alias, alias)
 	}
 
@@ -220,7 +220,7 @@ apiVersion: v1
 kind: Job
 metadata: {alias: caesium-mixed}
 trigger: {type: http, configuration: {path: caesium-mixed}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `
 	s.Require().NoError(os.WriteFile(path, []byte(strings.TrimSpace(s.injectEngine(manifest))), 0o644))
 
@@ -238,7 +238,7 @@ metadata:
   alias: invalid-cache-enabled
   cache: {enabled: "false"}
 trigger: {type: http, configuration: {path: invalid-cache-enabled}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 	defer os.RemoveAll(dir)
 

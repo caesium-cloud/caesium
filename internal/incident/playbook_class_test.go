@@ -346,7 +346,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: busybox:1.36.1
+    image: busybox:1.38.0
 `
 	def, err := schema.Parse([]byte(manifest))
 	require.NoError(t, err)
@@ -429,7 +429,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: busybox:1.36.1
+    image: busybox:1.38.0
 `
 	def, err := schema.Parse([]byte(manifest))
 	require.NoError(t, err)

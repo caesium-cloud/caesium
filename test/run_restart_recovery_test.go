@@ -175,7 +175,7 @@ trigger:
     path: %[1]s
 steps:
   - name: work
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo %[2]s; sleep $CAESIUM_PARAM_SLEEP"]
 `, alias, marker, concurrency, revision)
 }

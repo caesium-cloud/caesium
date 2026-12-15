@@ -42,12 +42,12 @@ func (w *lineageWorld) job(alias, namespace string) models.Job {
 // wrote outputs (OpenLineage namespace "ol").
 func (w *lineageWorld) run(job models.Job, runNamespace string, inputs, outputs []string) uuid.UUID {
 	atomID := uuid.New()
-	require.NoError(w.t, w.db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}).Error)
+	require.NoError(w.t, w.db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}).Error)
 	task := models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atomID, Name: "step-" + job.Alias}
 	require.NoError(w.t, w.db.Create(&task).Error)
 	jobRun := models.JobRun{ID: uuid.New(), JobID: job.ID, TriggerID: job.TriggerID, Namespace: runNamespace, Status: "succeeded", StartedAt: w.tick}
 	require.NoError(w.t, w.db.Create(&jobRun).Error)
-	taskRun := models.TaskRun{ID: uuid.New(), JobRunID: jobRun.ID, TaskID: task.ID, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "[]", Status: "succeeded"}
+	taskRun := models.TaskRun{ID: uuid.New(), JobRunID: jobRun.ID, TaskID: task.ID, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "[]", Status: "succeeded"}
 	require.NoError(w.t, w.db.Create(&taskRun).Error)
 	add := func(name, direction string) {
 		w.tick = w.tick.Add(time.Second)

@@ -116,7 +116,7 @@ func (s *ReceiptSuite) seedRun(alias, gitCommit, manifestHash string, specs []ta
 // pinnedSpecs is a two-task, fully-digest-pinned run.
 func pinnedSpecs() []taskSpec {
 	return []taskSpec{
-		{name: "extract", image: "alpine:3.23", hash: "hash-extract", digest: "sha256:aaa", pinRequested: true},
+		{name: "extract", image: "alpine:3.25", hash: "hash-extract", digest: "sha256:aaa", pinRequested: true},
 		{name: "load", image: "python:3.12", hash: "hash-load", digest: "sha256:bbb", pinRequested: true},
 	}
 }
@@ -172,8 +172,8 @@ func (s *ReceiptSuite) TestDeterminism() {
 // and the whole receipt is degraded.
 func (s *ReceiptSuite) TestUnpinnedDegraded() {
 	specs := []taskSpec{
-		{name: "extract", image: "alpine:3.23", hash: "h1", digest: "sha256:aaa", pinRequested: true},
-		{name: "transform", image: "busybox:1.36.1", hash: "h2", digest: "", pinRequested: true},
+		{name: "extract", image: "alpine:3.25", hash: "h1", digest: "sha256:aaa", pinRequested: true},
+		{name: "transform", image: "busybox:1.38.0", hash: "h2", digest: "", pinRequested: true},
 	}
 	runID := s.seedRun("etl", "commit-1", "manifest-1", specs)
 
@@ -187,14 +187,14 @@ func (s *ReceiptSuite) TestUnpinnedDegraded() {
 	s.False(transform.DigestPinned)
 	s.True(transform.Degraded)
 	s.Contains(transform.DegradedReason, "not digest-pinned")
-	s.Contains(transform.DegradedReason, "busybox:1.36.1")
+	s.Contains(transform.DegradedReason, "busybox:1.38.0")
 }
 
 // TestNoHashDegraded: a task with no identity hash at all (caching disabled)
 // cannot be attested and is degraded.
 func (s *ReceiptSuite) TestNoHashDegraded() {
 	specs := []taskSpec{
-		{name: "extract", image: "alpine:3.23", hash: "", digest: "sha256:aaa", pinRequested: true},
+		{name: "extract", image: "alpine:3.25", hash: "", digest: "sha256:aaa", pinRequested: true},
 	}
 	runID := s.seedRun("etl", "commit-1", "manifest-1", specs)
 
@@ -257,7 +257,7 @@ func (s *ReceiptSuite) TestVerifyDigestDrift() {
 func (s *ReceiptSuite) TestVerifyCommandDriftReadsTaskRow() {
 	runID := s.seedRun("etl", "commit-1", "manifest-1", pinnedSpecs())
 	s.Require().NoError(s.db.Model(&models.TaskRun{}).
-		Where("job_run_id = ? AND image = ?", runID, "alpine:3.23").
+		Where("job_run_id = ? AND image = ?", runID, "alpine:3.25").
 		Update("command", `["sh","-c","echo original"]`).Error)
 
 	committed, err := Build(s.ctx, s.db, runID)
@@ -265,7 +265,7 @@ func (s *ReceiptSuite) TestVerifyCommandDriftReadsTaskRow() {
 	s.Equal(`["sh","-c","echo original"]`, committed.Tasks[s.indexOf(committed, "extract")].Command)
 
 	s.Require().NoError(s.db.Model(&models.TaskRun{}).
-		Where("job_run_id = ? AND image = ?", runID, "alpine:3.23").
+		Where("job_run_id = ? AND image = ?", runID, "alpine:3.25").
 		Update("command", `["sh","-c","echo drifted"]`).Error)
 
 	result, err := Verify(s.ctx, s.db, committed)
@@ -295,8 +295,8 @@ func (s *ReceiptSuite) TestVerifyImageDriftReadsTaskRow() {
 	s.Require().NoError(err)
 
 	s.Require().NoError(s.db.Model(&models.TaskRun{}).
-		Where("job_run_id = ? AND image = ?", runID, "alpine:3.23").
-		Update("image", "busybox:1.36.1").Error)
+		Where("job_run_id = ? AND image = ?", runID, "alpine:3.25").
+		Update("image", "busybox:1.38.0").Error)
 
 	result, err := Verify(s.ctx, s.db, committed)
 	s.Require().NoError(err)
@@ -309,8 +309,8 @@ func (s *ReceiptSuite) TestVerifyImageDriftReadsTaskRow() {
 	s.True(s.hasDrift(result, DriftReceiptDigest, ""), "the image reference is part of the digest")
 	for _, d := range result.Drifts {
 		if d.Kind == DriftImage && d.Task == "extract" {
-			s.Equal("alpine:3.23", d.Expected)
-			s.Equal("busybox:1.36.1", d.Actual)
+			s.Equal("alpine:3.25", d.Expected)
+			s.Equal("busybox:1.38.0", d.Actual)
 		}
 	}
 }
@@ -357,7 +357,7 @@ func (s *ReceiptSuite) TestVerifyManifestDrift() {
 // tag could have moved without changing the tag-only digest.
 func (s *ReceiptSuite) TestVerifyDegradedNeverMatches() {
 	specs := []taskSpec{
-		{name: "extract", image: "busybox:1.36.1", hash: "h1", digest: "", pinRequested: true},
+		{name: "extract", image: "busybox:1.38.0", hash: "h1", digest: "", pinRequested: true},
 	}
 	runID := s.seedRun("etl", "commit-1", "manifest-1", specs)
 	committed, err := Build(s.ctx, s.db, runID)
@@ -402,7 +402,7 @@ func (s *ReceiptSuite) TestBuildRunNotFound() {
 // and never emits a duplicate task entry that would corrupt the Merkle digest.
 func (s *ReceiptSuite) TestRetryUsesTerminalAttempt() {
 	runID := s.seedRun("etl", "commit-1", "manifest-1", []taskSpec{
-		{name: "extract", image: "alpine:3.23", hash: "attempt-1", digest: "sha256:old", pinRequested: true},
+		{name: "extract", image: "alpine:3.25", hash: "attempt-1", digest: "sha256:old", pinRequested: true},
 	})
 
 	// Find the run's task and add a second, terminal attempt with a different
@@ -417,7 +417,7 @@ func (s *ReceiptSuite) TestRetryUsesTerminalAttempt() {
 		TaskID:              tr.TaskID,
 		AtomID:              uuid.New(),
 		Engine:              models.AtomEngineDocker,
-		Image:               "alpine:3.23",
+		Image:               "alpine:3.25",
 		Command:             "[]",
 		Status:              "succeeded",
 		Attempt:             2,
@@ -465,7 +465,7 @@ func (s *ReceiptSuite) TestSoftDeletedJobProvenancePreserved() {
 // (requires Unscoped() on the task-name load).
 func (s *ReceiptSuite) TestSoftDeletedTaskNamePreserved() {
 	runID := s.seedRun("etl", "commit-1", "manifest-1", []taskSpec{
-		{name: "extract", image: "alpine:3.23", hash: "h1", digest: "sha256:a", pinRequested: true},
+		{name: "extract", image: "alpine:3.25", hash: "h1", digest: "sha256:a", pinRequested: true},
 	})
 
 	var tr models.TaskRun

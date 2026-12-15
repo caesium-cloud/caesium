@@ -47,7 +47,7 @@ func TestIntegrationCallbackDispatchAndRetry(t *testing.T) {
 	atom := &models.Atom{
 		ID:     uuid.New(),
 		Engine: models.AtomEngineDocker,
-		Image:  "alpine:3.23",
+		Image:  "alpine:3.25",
 	}
 	cmd, err := jsonutil.MarshalSliceString([]string{"echo", "hello"})
 	require.NoError(t, err)
@@ -154,7 +154,7 @@ callbacks:
       url: %q
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo callback-ok"]
 `, alias, receiver.URL())
 
@@ -252,7 +252,7 @@ callbacks:
       url: %q
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo callback-detail-ok"]
 `, alias, receiver.URL())
 

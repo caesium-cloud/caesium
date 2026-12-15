@@ -43,7 +43,7 @@ func newBranchFixture(t *testing.T, quarantine bool, taskType string, successorN
 	require.NoError(t, db.Model(&models.JobRun{}).Where("id = ?", runRecord.ID).
 		Update("quarantine", quarantine).Error)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","hi"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","hi"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	branch := &models.Task{

@@ -416,7 +416,7 @@ func (s *IntegrationTestSuite) TestConnectorsActions() {
 	var health map[string]any
 	connectorReadHTTP(s.T(), connectorFixtureControlURL(), "", http.MethodGet, "/health", nil, &health)
 	s.Require().Equal(true, health["ready"])
-	s.Require().Equal("1.49.0", health["sdk"])
+	s.Require().Equal("1.53.0", health["sdk"])
 	s.Require().Equal("1.9.1", health["cli"])
 	s.Require().Equal("1.32.0", health["server"])
 	configRaw, err := os.ReadFile(filepath.Join(artifacts, "http-connections.yaml"))
@@ -468,7 +468,7 @@ trigger:
     cron: '0 0 1 1 *'
 steps:
   - name: work
-    image: alpine:3.23
+    image: alpine:3.25
 %s    command: [sh, -c, 'echo connector-http-approval']
 `, alias, gate)
 		dir := s.writeJobManifest(manifest)

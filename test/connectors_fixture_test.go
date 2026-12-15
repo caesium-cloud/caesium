@@ -190,7 +190,7 @@ func (s *IntegrationTestSuite) TestConnectorsFixture() {
 	var ready map[string]any
 	s.fixtureRequest(http.MethodGet, "/health", nil, &ready)
 	s.Require().Equal(true, ready["ready"])
-	s.Require().Equal("1.49.0", ready["sdk"])
+	s.Require().Equal("1.53.0", ready["sdk"])
 	certs := []string{filepath.Join(artifacts, "tls/ca.crt"), filepath.Join(artifacts, "tls/tls.crt"), filepath.Join(artifacts, "tls/tls.key")}
 	ctx, cancel := context.WithTimeout(s.T().Context(), 5*time.Second)
 	defer cancel()
@@ -219,7 +219,7 @@ func (s *IntegrationTestSuite) TestConnectorsFixture() {
 	aliases := make([]string, 2)
 	for i := range jobs {
 		alias := fmt.Sprintf("connector-fixture-%d-%d", i, time.Now().UnixNano())
-		manifest := fmt.Sprintf("apiVersion: v1\nkind: Job\nmetadata:\n  alias: %s\ntrigger:\n  type: cron\n  configuration:\n    cron: '0 0 1 1 *'\nsteps:\n  - name: work\n    image: alpine:3.23\n    command: [sh, -c, 'sleep 1; echo fixture-work']\n", alias)
+		manifest := fmt.Sprintf("apiVersion: v1\nkind: Job\nmetadata:\n  alias: %s\ntrigger:\n  type: cron\n  configuration:\n    cron: '0 0 1 1 *'\nsteps:\n  - name: work\n    image: alpine:3.25\n    command: [sh, -c, 'sleep 1; echo fixture-work']\n", alias)
 		dir := s.writeJobManifest(manifest)
 		defer os.RemoveAll(dir)
 		s.runCLI("job", "apply", "--path", dir, "--server", s.caesiumURL)

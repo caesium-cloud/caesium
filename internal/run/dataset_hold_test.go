@@ -61,7 +61,7 @@ func seedTaskRunForJob(t *testing.T, db *gorm.DB, jobID uuid.UUID, stepName, sta
 	taskRunID = uuid.New()
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: taskRunID, JobRunID: runID, TaskID: task.ID, AtomID: task.AtomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "[]",
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "[]",
 		Status: status,
 	}).Error)
 	return runID, task.ID, taskRunID, stepName
@@ -382,7 +382,7 @@ func seedInstanceForRun(t *testing.T, db *gorm.DB, runID, taskID uuid.UUID, part
 	instanceID := uuid.New()
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: instanceID, JobRunID: runID, TaskID: taskID, AtomID: task.AtomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "[]",
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "[]",
 		Status: string(TaskStatusRunning), PartitionIndex: partition,
 	}).Error)
 	return instanceID

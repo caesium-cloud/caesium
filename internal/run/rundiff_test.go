@@ -26,8 +26,8 @@ func TestDiffRuns_RunParamChangeSurfacesOnTask(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, time.Now().UTC(), "cron", "nightly", map[string]string{"region": "us"})
 	rightRunID := seedRunDiffRun(t, db, jobID, time.Now().UTC().Add(time.Hour), "cron", "nightly", map[string]string{"region": "eu"})
 
-	leftHI := cache.HashInput{TaskName: "load", Image: "alpine:3.23", Command: []string{"echo", "${CAESIUM_PARAM_REGION}"}, RunParams: map[string]string{"region": "us"}}
-	rightHI := cache.HashInput{TaskName: "load", Image: "alpine:3.23", Command: []string{"echo", "${CAESIUM_PARAM_REGION}"}, RunParams: map[string]string{"region": "eu"}}
+	leftHI := cache.HashInput{TaskName: "load", Image: "alpine:3.25", Command: []string{"echo", "${CAESIUM_PARAM_REGION}"}, RunParams: map[string]string{"region": "us"}}
+	rightHI := cache.HashInput{TaskName: "load", Image: "alpine:3.25", Command: []string{"echo", "${CAESIUM_PARAM_REGION}"}, RunParams: map[string]string{"region": "eu"}}
 	seedRunDiffTaskRun(t, db, leftRunID, taskID, 1, leftHI, string(TaskStatusSucceeded), nil)
 	seedRunDiffTaskRun(t, db, rightRunID, taskID, 1, rightHI, string(TaskStatusSucceeded), nil)
 
@@ -60,10 +60,10 @@ func TestDiffRuns_IdenticalInputsWouldCacheHit(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "manual", "", map[string]string{"batch": "42"})
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "", map[string]string{"batch": "42"})
 
-	extractHI := cache.HashInput{TaskName: "extract", Image: "alpine:3.23", RunParams: map[string]string{"batch": "42"}}
+	extractHI := cache.HashInput{TaskName: "extract", Image: "alpine:3.25", RunParams: map[string]string{"batch": "42"}}
 	loadHI := cache.HashInput{
 		TaskName: "load",
-		Image:    "alpine:3.23",
+		Image:    "alpine:3.25",
 		PredecessorOutputs: map[string]map[string]string{
 			"extract": {"rows": "10"},
 		},
@@ -102,9 +102,9 @@ func TestDiffRuns_TasksAddedAndRemoved(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "manual", "", nil)
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "", nil)
 
-	sharedHI := cache.HashInput{TaskName: "shared", Image: "alpine:3.23"}
-	oldHI := cache.HashInput{TaskName: "old", Image: "alpine:3.23"}
-	newHI := cache.HashInput{TaskName: "new", Image: "alpine:3.23"}
+	sharedHI := cache.HashInput{TaskName: "shared", Image: "alpine:3.25"}
+	oldHI := cache.HashInput{TaskName: "old", Image: "alpine:3.25"}
+	newHI := cache.HashInput{TaskName: "new", Image: "alpine:3.25"}
 	seedRunDiffTaskRun(t, db, leftRunID, sharedID, 1, sharedHI, string(TaskStatusSucceeded), nil)
 	seedRunDiffTaskRun(t, db, rightRunID, sharedID, 1, sharedHI, string(TaskStatusSucceeded), nil)
 	seedRunDiffTaskRun(t, db, leftRunID, oldID, 1, oldHI, string(TaskStatusSucceeded), nil)
@@ -131,8 +131,8 @@ func TestDiffRuns_DegradedBlobDoesNotStopRestOfDiff(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "manual", "", nil)
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "", nil)
 
-	goodHI := cache.HashInput{TaskName: "good", Image: "alpine:3.23"}
-	degradedHI := cache.HashInput{TaskName: "degraded", Image: "alpine:3.23"}
+	goodHI := cache.HashInput{TaskName: "good", Image: "alpine:3.25"}
+	degradedHI := cache.HashInput{TaskName: "degraded", Image: "alpine:3.25"}
 	versionMismatchBlob := withBlobVersion(t, blobBytes(t, degradedHI), 999)
 
 	seedRunDiffTaskRun(t, db, leftRunID, goodID, 1, goodHI, string(TaskStatusSucceeded), nil)
@@ -166,8 +166,8 @@ func TestDiffRuns_UsesLatestTerminalAttemptByTaskName(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "manual", "", nil)
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "", nil)
 
-	oldAttemptHI := cache.HashInput{TaskName: "retrying", Image: "busybox:1.36.1"}
-	latestHI := cache.HashInput{TaskName: "retrying", Image: "alpine:3.23"}
+	oldAttemptHI := cache.HashInput{TaskName: "retrying", Image: "busybox:1.38.0"}
+	latestHI := cache.HashInput{TaskName: "retrying", Image: "alpine:3.25"}
 	seedRunDiffTaskRun(t, db, leftRunID, taskID, 1, latestHI, string(TaskStatusSucceeded), nil)
 	seedRunDiffTaskRun(t, db, rightRunID, taskID, 1, oldAttemptHI, string(TaskStatusFailed), nil)
 	seedRunDiffTaskRun(t, db, rightRunID, taskID, 2, latestHI, string(TaskStatusSucceeded), nil)
@@ -192,8 +192,8 @@ func TestDiffRuns_CorruptBlobDegradesOnlyThatTask(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "manual", "", nil)
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "", nil)
 
-	goodHI := cache.HashInput{TaskName: "good", Image: "alpine:3.23"}
-	corruptHI := cache.HashInput{TaskName: "corrupt", Image: "alpine:3.23"}
+	goodHI := cache.HashInput{TaskName: "good", Image: "alpine:3.25"}
+	corruptHI := cache.HashInput{TaskName: "corrupt", Image: "alpine:3.25"}
 
 	seedRunDiffTaskRun(t, db, leftRunID, goodID, 1, goodHI, string(TaskStatusSucceeded), nil)
 	seedRunDiffTaskRun(t, db, rightRunID, goodID, 1, goodHI, string(TaskStatusSucceeded), nil)
@@ -229,7 +229,7 @@ func TestDiffRuns_TriggerChangeSurfaces(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "cron", "nightly", nil)
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "adhoc", nil)
 
-	hi := cache.HashInput{TaskName: "load", Image: "alpine:3.23"}
+	hi := cache.HashInput{TaskName: "load", Image: "alpine:3.25"}
 	seedRunDiffTaskRun(t, db, leftRunID, taskID, 1, hi, string(TaskStatusSucceeded), nil)
 	seedRunDiffTaskRun(t, db, rightRunID, taskID, 1, hi, string(TaskStatusSucceeded), nil)
 
@@ -388,8 +388,8 @@ func TestDiffRuns_InstanceKeyDoesNotCollideAcrossNameAndPartition(t *testing.T) 
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "manual", "", nil)
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "", nil)
 
-	plainHI := cache.HashInput{TaskName: "a", Image: "alpine:3.23", Partition: "b:c"}
-	colonHI := cache.HashInput{TaskName: "a:b", Image: "alpine:3.23", Partition: "c"}
+	plainHI := cache.HashInput{TaskName: "a", Image: "alpine:3.25", Partition: "b:c"}
+	colonHI := cache.HashInput{TaskName: "a:b", Image: "alpine:3.25", Partition: "c"}
 
 	for _, runID := range []uuid.UUID{leftRunID, rightRunID} {
 		seedRunDiffPartitionTaskRun(t, db, runID, plainID, "b:c", 0, 1, plainHI, string(TaskStatusSucceeded))
@@ -432,9 +432,9 @@ func TestDiffRuns_PartitionAddedRemovedStillPaired(t *testing.T) {
 	leftRunID := seedRunDiffRun(t, db, jobID, base, "manual", "", nil)
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "manual", "", nil)
 
-	shared := cache.HashInput{TaskName: "process", Image: "alpine:3.23", Partition: "p1"}
-	onlyLeft := cache.HashInput{TaskName: "process", Image: "alpine:3.23", Partition: "p0"}
-	onlyRight := cache.HashInput{TaskName: "process", Image: "alpine:3.23", Partition: "p2"}
+	shared := cache.HashInput{TaskName: "process", Image: "alpine:3.25", Partition: "p1"}
+	onlyLeft := cache.HashInput{TaskName: "process", Image: "alpine:3.25", Partition: "p0"}
+	onlyRight := cache.HashInput{TaskName: "process", Image: "alpine:3.25", Partition: "p2"}
 
 	seedRunDiffPartitionTaskRun(t, db, leftRunID, taskID, "p0", 0, 2, onlyLeft, string(TaskStatusSucceeded))
 	seedRunDiffPartitionTaskRun(t, db, leftRunID, taskID, "p1", 1, 2, shared, string(TaskStatusSucceeded))

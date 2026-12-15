@@ -68,8 +68,8 @@ describe("ReceiptPanel", () => {
         {
           kind: "image_changed",
           task: "extract",
-          expected: "busybox:1.36.1",
-          actual: "alpine:3.23",
+          expected: "busybox:1.38.0",
+          actual: "alpine:3.25",
           detail: "task image reference on the completed run differs from the committed receipt",
         },
         {
@@ -131,7 +131,7 @@ const degradedReceipt: Receipt = {
     {
       task_name: "extract",
       identity_hash: "identity",
-      image: "busybox:1.36.1",
+      image: "busybox:1.38.0",
       digest_pinned: false,
       degraded: true,
       degraded_reason: "image not digest-pinned",

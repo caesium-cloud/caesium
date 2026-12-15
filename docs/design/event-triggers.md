@@ -335,7 +335,7 @@ trigger:
       key: "$.detail.object.key"
 steps:
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["process.sh"]
 ```
 
@@ -358,7 +358,7 @@ trigger:
       upstream_run: "$.run_id"
 steps:
   - name: downstream-work
-    image: debian:12-slim
+    image: debian:13-slim
     command: ["continue.sh"]
 ```
 
@@ -384,6 +384,6 @@ trigger:
     environment: staging
 steps:
   - name: deploy
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["deploy.sh"]
 ```

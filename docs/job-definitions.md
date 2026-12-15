@@ -30,13 +30,13 @@ trigger:
     cadence: "nightly"
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extracting data"]
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo transforming data"]
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo loading data"]
 ```
 
@@ -62,15 +62,15 @@ callbacks:
 steps:
   - name: list
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo listing s3://demo/csv/*.csv > /out/files.json"]
   - name: convert
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo converting /in/files.json > /out/manifest.json"]
   - name: publish
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo publishing /out/manifest.json to s3://demo/parquet/"]
 ```
 
@@ -90,14 +90,14 @@ trigger:
 steps:
   - name: start
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo run"]
     next:
       - branch-a
       - branch-b
   - name: branch-a
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo task a"]
     dependsOn: start
     retries: 2
@@ -105,12 +105,12 @@ steps:
     retryBackoff: true
   - name: branch-b
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo task b"]
     dependsOn: start
   - name: join
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo join"]
     triggerRule: one_success
     dependsOn:
@@ -127,11 +127,11 @@ up to four hours for a member of the data leads group.
 ```yaml
 steps:
   - name: validate
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["echo", "validate"]
   - name: deploy
     dependsOn: [validate]
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["echo", "deploy"]
     gate:
       type: approval
@@ -173,12 +173,12 @@ The DAG shapes above are fixed when the manifest is applied. `fanOut` instead le
 ```yaml
 steps:
   - name: list-files
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"alpha\",\"bravo\",\"charlie\"]'"]
     next: [process-file]
 
   - name: process-file
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list-files]
     fanOut:
       from: list-files        # must already be a declared predecessor of this step
@@ -191,7 +191,7 @@ steps:
     next: [publish]
 
   - name: publish               # fan-in: runs once, after every instance is terminal
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [process-file]
 ```
 
@@ -366,7 +366,7 @@ metadata:
       window: 1m
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     rateLimit:
       resource: warehouse-api
       units: 2
@@ -482,7 +482,7 @@ trigger:
   configuration: {cron: "*/30 * * * *"}
 steps:
   - name: extract-orders
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "... && echo '##caesium::output {\"processed_through\": \"2026-07-04T00:00:00Z\"}'"]
     datasets:
       consumes: [raw.vendor_orders]
@@ -507,7 +507,7 @@ Declare the producer side with either an inline JSON Schema or by reusing the st
 ```yaml
 steps:
   - name: export-customers
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema:
       type: object
       required: [customer_id, row_count]
@@ -526,7 +526,7 @@ Declare the consumer side with the object form of `consumes` when the consumer h
 ```yaml
 steps:
   - name: load-customers
-    image: alpine:3.23
+    image: alpine:3.25
     datasets:
       consumes:
         - name: lake.vendor_customers
@@ -561,7 +561,7 @@ metadata:
   cache: false                       # a cache hit runs no assertion and records no sample
 steps:
   - name: load-orders
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "... && echo '##caesium::metrics {\"dataset\":\"warehouse/orders\",\"rowCount\":10400,\"max_event_time\":\"2026-07-03T01:12:00Z\"}'"]
     datasets:
       produces:
@@ -577,7 +577,7 @@ metadata:
   onUpstreamHold: skip               # skip (default) | run | park
 steps:
   - name: build-report
-    image: alpine:3.23
+    image: alpine:3.25
     datasets:
       consumes: [warehouse/orders]
 ```
@@ -700,14 +700,14 @@ volumes:
 steps:
   - name: plan
     engine: kubernetes
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     command: ["sh", "-c", "terraform plan -out=/work/tf.plan && echo '##caesium::output {\"plan\":\"/work/tf.plan\"}'"]
     volumeMounts:
       - {volume: work, path: /work}
 
   - name: apply
     engine: kubernetes
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     dependsOn: [plan]
     serviceAccountName: caesium-deployer
     volumeMounts:
@@ -866,17 +866,17 @@ trigger:
     timezone: "UTC"
 steps:
   - name: fetch-data
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo fetching data"]
     cache: true
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo transforming"]
     cache:
       ttl: "12h"
       version: 2
   - name: notify
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo sending notification"]
     cache: false
 ```

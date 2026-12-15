@@ -46,11 +46,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: seed
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo seeded"]
     next: subject
   - name: subject
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo RECIPE=%s; exit %s"]
     dependsOn: seed
 `, alias, marker, exitCode)
@@ -145,7 +145,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: emit
-    image: alpine:3.23
+    image: alpine:3.25
     command: %s
     outputSchema:
       type: object
@@ -168,7 +168,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: emit
-    image: alpine:3.23
+    image: alpine:3.25
     command: %s
 `, alias, command)
 

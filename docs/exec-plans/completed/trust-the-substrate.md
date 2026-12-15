@@ -68,7 +68,7 @@ not a substitute.
 | L12 | Master red causes (last 17 runs, 6 failures): default lane (`build-and-integration-test`) ×2 → `panic: test timed out after 10m0s` — the recipe passes **no `-timeout`**, so the suite now exceeds Go's default; helm/kind lane ×1 → `test timed out after 15m0s`; owner-memory ×2 → `TestFanOutHTTPRetryPartition` "a reset instance never ran again" (runs 33563305235, 33563129021 — pre-#384; not seen since); podman ×1 → `TestGenericUnitPipelineCachesPerUnit` "unit pipeline run … should succeed" (run 33563332037); unit-test ×1 → `no such vfs` in `TestRouterRoutePersistsEventAndMatches` / `TestRouterRouteAfterSharedTriggerJobDeleteFiresSibling` (run 33254267485). | `gh run view <id> --log` | D1/H-2 start from these, not from a fresh triage. |
 | L13 | `gh api repos/caesium-cloud/caesium/branches/master/protection` → `required_status_checks.contexts: []`, `checks: []`. | live API | D2. |
 | L14 | `helm/caesium/Chart.yaml` is already `version: 0.1.0` (only `appVersion` is `"latest"`), so E3's chart work is an `appVersion` pin, not a `version` bump. `caesiumcloud/caesium:latest` **exists** on Docker Hub, but the `publish` job has never run (no `v*` tag; `gh release list` empty) and it pushes only `${IMAGE_TAG}` (never `latest`); `helm/caesium/values.yaml` `image.tag: ""` defaults to `Chart.appVersion` = `"latest"`, so every Helm install today pulls an image CI never built. `just run` builds from source. `build/Dockerfile.build` builds with `GOOS=linux GOARCH=${TARGETARCH}` against a CGO dqlite built in the same stage — no darwin target is possible from this builder — and the result is **dynamically linked**: `build/Dockerfile`'s builder stage runs `ldd /dist/bin/caesium` to collect its `.so` closure into the image, so the executable alone is not a host binary. | justfile `run`/`push`/`push-multiarch`; `.github/workflows/ci.yml` `publish`; `helm/caesium/Chart.yaml`; `build/Dockerfile.build` | E1 is linux-only and must ship a statically linked (or lib-bundled) artifact with a bare-host smoke test; E3 pins `appVersion` to the tag. |
-| L15 | `README.md` is **not** scanned by `TestPinnedContainerImageVersionsAreConsistent` (`scanDirs` in `internal/guardrails/guardrails_test.go` lists `api build cmd docs helm internal pkg test ui .github`) — which is why its stale base-image tag (3.20) survives. `docs/` **is** scanned: this plan and every doc the plan touches must use `alpine:3.23` / `busybox:1.36.1`. | as cited | N-1 fixes the drift; all docs items obey the pin. |
+| L15 | `README.md` is **not** scanned by `TestPinnedContainerImageVersionsAreConsistent` (`scanDirs` in `internal/guardrails/guardrails_test.go` lists `api build cmd docs helm internal pkg test ui .github`) — which is why its stale base-image tag (3.20) survives. `docs/` **is** scanned: this plan and every doc the plan touches must use `alpine:3.25` / `busybox:1.38.0`. | as cited | N-1 fixes the drift; all docs items obey the pin. |
 | L16 | `docs/roadmap.md` Phase 5 table and `docs/README.md` already link `exec-plans/active/trust-the-substrate.md` — but **both describe this plan as "fix the five known bugs"** (`docs/roadmap.md` row 0 of the Phase 5 table; `docs/README.md` the `exec-plans/active/trust-the-substrate.md` bullet), which the ledger's six bugs (L1, L3, L5, L6, L7, L9) and the arc's own AC 1 ("the six ledger bugs") contradict. `docs/roadmap.md`'s Phase 5 table has **four** columns (#, Plan, Loop, Plan doc) and no status column — arc convention 7 forbids adding one. `.gitignore` has `.claude/*` (18 worktree checkouts under `.claude/worktrees` are ignored, not tracked, but **are** on disk and inside any bare `grep -r` scan set); `ui/test-results/.last-run.json` **is** tracked. | `git ls-files ui/test-results`; `git check-ignore -v .claude/worktrees`; `docs/roadmap.md` Phase 5 table; `docs/README.md` active-plans list | Two sibling-doc wording fixes are needed after all — N-4 carries them (this corrects the draft-time "no sibling doc edits needed"); D3 handles hygiene; F1's verification grep must exclude the worktree checkouts. |
 
 ## Source-Of-Truth Note
@@ -279,7 +279,7 @@ Three Opus session-limit kills cost ~6 h; cap concurrent Opus streams at 3.
   `862b4d8`. "Beyond scheduling — what you can ask Caesium" (every verb
   verified against its cobra `Use:`), Quick Start step 0 (static binary +
   `SHA256SUMS`; `just tag=v0.1.0 cli` for macOS/Docker), Codecov badge
-  dropped (no upload step exists), `alpine:3.23`. The pinned-image guardrail
+  dropped (no upload step exists), `alpine:3.25`. The pinned-image guardrail
   caught the plan note quoting the stale tag literally — reworded.
 - **ζ / N-2** — [#428](https://github.com/caesium-cloud/caesium/pull/428)
   `8146b45`. `docs/getting-started.md` (install → server → first job →
@@ -442,7 +442,7 @@ orders this stream first.
       regression guard**, not a reproduction; do not chase a red run there.
       Add
       `TestPlainFailure` to the `-run` regexes of `integration-test-distributed`
-      and `integration-test-owner-memory` in the justfile. Use `alpine:3.23`.
+      and `integration-test-owner-memory` in the justfile. Use `alpine:3.25`.
       Files: new `test/trigger_rule_failure_test.go`, `justfile`
       (`integration-test-distributed`, `integration-test-owner-memory` `-run`
       patterns). Depends on: A1 + H-1 (justfile sequencing).
@@ -1968,7 +1968,7 @@ binary to download (Ledger L14).
       `branch/develop` to `branch/master` (or drop it if Codecov is not
       wired for master — check `codecov` in `ci.yml`: today there is no
       upload step, so drop it and say why in the PR). (d) bump the Quick Start job's stale base-image tag (3.20) to the
-      canonical `alpine:3.23`. (e) Remove the GraphQL sentences
+      canonical `alpine:3.25`. (e) Remove the GraphQL sentences
       if F1 has not already (F1 runs in W1). Keep the sovereignty pitch as
       the close — the loop-led rewrite is the arc's closing wave (Tell it),
       not this item. Files: `README.md`. Depends on: E1 + E2 + F1.
@@ -1987,14 +1987,14 @@ binary to download (Ledger L14).
       per E1/E2/E4, and the gap is called out in the PR body rather than the
       README. (c) Codecov badge dropped outright (no `codecov` upload step
       in `ci.yml` at all, not just a stale branch) — reason given in the PR
-      body. (d) the stale `3.20` base-image tag → `alpine:3.23` in the Quick Start job.
+      body. (d) the stale `3.20` base-image tag → `alpine:3.25` in the Quick Start job.
       (e) `grep -niE 'graphql|/gql' README.md` was already empty (F1 had
       landed) — nothing to change. `just lint` and `just unit-test`
       (incl. `TestPinnedContainerImageVersionsAreConsistent`,
       `TestDocsREADMEIndexesEveryTopLevelDoc`) pass.
 - [x] N-2. Onboarding. New `docs/getting-started.md`: install (step 0 from
       N-1, by digest per E4) → `caesium start` in a container / `just run`
-      → first job (`docs/examples/*.job.yaml`, pinned `alpine:3.23`) with
+      → first job (`docs/examples/*.job.yaml`, pinned `alpine:3.25`) with
       `caesium dev --once` → `caesium job apply` → trigger a run →
       `caesium why <run> --task … --job-id …` and `caesium receipt get`,
       every command copy-pasteable and byte-consistent with README.
@@ -2010,7 +2010,7 @@ binary to download (Ledger L14).
       start`, docker.sock + volume mounted, matching `build/Dockerfile`'s
       release-stage `ENTRYPOINT` and `pkg/env/env.go`'s `CAESIUM_DATABASE_PATH`
       default; `just run` given as the from-source alternative) → first job
-      (`docs/examples/minimal.job.yaml`'s three-step `alpine:3.23` DAG, shown
+      (`docs/examples/minimal.job.yaml`'s three-step `alpine:3.25` DAG, shown
       inline) with `caesium dev --once --path` → `caesium job apply --path …
       --server` → trigger a run with the real verb `caesium run start --job-id
       <job-id>` (job-id looked up via `curl .../v1/jobs | jq`, since `job apply`
@@ -2207,7 +2207,7 @@ Conditional gates for this plan:
   C1 additionally `just ui-e2e-auth`.
 - `helm/**` (E3): `just helm-lint && just helm-template`.
 - Podman-affecting changes (D1(b)): `just integration-test-podman`.
-- Any doc that names an image uses `alpine:3.23` / `busybox:1.36.1`
+- Any doc that names an image uses `alpine:3.25` / `busybox:1.38.0`
   (`TestPinnedContainerImageVersionsAreConsistent` scans `docs/`); any new
   top-level `docs/*.md` is indexed in `docs/README.md` in the same PR
   (`TestDocsREADMEIndexesEveryTopLevelDoc`); `docs/job-schema-reference.md`
@@ -2313,7 +2313,7 @@ The plan is done when **all** of these hold:
    on fewer than 3; every lane passes an explicit `-timeout`.
 8. **Navigational:** `README.md` has the "Beyond scheduling" section naming
    every verb in N-1(a) with a link, an install step 0 that works without
-   cloning the repo, no `develop` badge, `alpine:3.23`; `docs/getting-started.md`
+   cloning the repo, no `develop` badge, `alpine:3.25`; `docs/getting-started.md`
    exists and is indexed; `docs/README.md` is split into Use Caesium / Design
    records and `TestDocsREADMEIndexesEveryTopLevelDoc` is green; N-3's issue
    numbers are recorded in this file.

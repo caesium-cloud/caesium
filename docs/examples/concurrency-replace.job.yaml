@@ -16,6 +16,6 @@ trigger:
     timezone: "UTC"
 steps:
   - name: refresh-cache
-    image: alpine:3.23
+    image: alpine:3.25
     # Sleeps past the 2-minute interval so the next fire supersedes this one.
     command: ["sh", "-c", "echo refreshing cache from latest inputs; sleep 150"]

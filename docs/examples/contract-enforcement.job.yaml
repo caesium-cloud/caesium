@@ -14,7 +14,7 @@ trigger:
 steps:
   - name: export-customers
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema:
       type: object
       required: [customer_id, row_count]
@@ -51,7 +51,7 @@ trigger:
 steps:
   - name: load-customers
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c

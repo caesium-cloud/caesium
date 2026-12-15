@@ -370,7 +370,7 @@ sequences **after** Stream B.
 - [x] C3. Add `--shell` interactive mode: same fetch/pull/env reconstruction, but
       `docker run -it --entrypoint <shell>` inside the exact environment instead of
       the recorded command. Distroless images without a shell fail here with a clear
-      guidance error (run mode still works); the `--shell-image` busybox:1.36.1 sidecar
+      guidance error (run mode still works); the `--shell-image` busybox:1.38.0 sidecar
       fallback (design Open Question #4) is **out of scope** — recorded as deferred.
       Files: `cmd/reproduce/reproduce.go`, `internal/reproduce/execute.go`.
       Depends on: B2.
@@ -398,7 +398,7 @@ on the shared command file — see conflicts).
       envelope, pull target, synthesized localrun step image, top-level run JSON
       (`image_pull_mode: "OVERRIDDEN"`, `image_overridden: true`), human stderr
       result labels, and the `image_content: overridden` fidelity dimension, with
-      unit coverage plus a docker-gated `--json --diff --image alpine:3.23`
+      unit coverage plus a docker-gated `--json --diff --image alpine:3.25`
       integration assertion.
 - [x] D2. Add `--resolve-secrets`: resolve `secret://` refs via the operator's
       **local** `secret.Resolver` config (never fetched from the server), and emit a
@@ -424,7 +424,7 @@ on the shared command file — see conflicts).
   retention pruner lands (`task_runs` has no pruner today, `pkg/env/env.go`). A1
   returns the generic "descriptor unavailable" → exit 2 for both cases meanwhile.
   Follow-up #406 resolved this with explicit pruning and distinct exit-2 diagnostics.
-- Design Open Question #4 (`--shell-image` busybox:1.36.1 sidecar for distroless) —
+- Design Open Question #4 (`--shell-image` busybox:1.38.0 sidecar for distroless) —
   deferred; C3 fails distroless `--shell` with guidance instead.
 - Design Open Question #5 (return the redacted `HashInputBlob` so the CLI prints an
   inline mini-`why`) — deferred as scope creep past the debug loop; `caesium why`

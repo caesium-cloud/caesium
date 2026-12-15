@@ -42,7 +42,7 @@ func newReadSurfaceFixture(t *testing.T, keys ...string) *readSurfaceFixture {
 	atomModel := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hello"]`,
 	}
 	require.NoError(t, db.Create(atomModel).Error)

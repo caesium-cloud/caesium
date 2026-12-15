@@ -196,7 +196,7 @@ trigger:
   configuration: {cron: "0 0 31 2 *"}
 steps:
   - name: consume
-    image: debian:12-slim
+    image: debian:13-slim
     command: ["sh", "-c", "echo arrival"]
     datasets:
       consumes: [%s]
@@ -226,7 +226,7 @@ trigger:
   configuration: {cron: "0 0 31 2 *"}
 steps:
   - name: consume
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo arrival-partition"]
     datasets:
       consumes: [%s]

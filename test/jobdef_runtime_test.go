@@ -37,14 +37,14 @@ volumes:
 steps:
   - name: prepare-artifact
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo prepared > /workspace/result.txt"]
     volumeMounts:
       - {volume: workspace, path: /workspace}
     next: verify-artifact
   - name: verify-artifact
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [prepare-artifact]
     command: ["sh", "-c", "test -s /workspace/result.txt"]
     volumeMounts:
@@ -70,14 +70,14 @@ volumes:
 steps:
   - name: plan-access
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo plan"]
     volumeMounts:
       - {volume: cloud-workspace, path: /workspace}
     next: write-cloud-report
   - name: write-cloud-report
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [plan-access]
     serviceAccountName: caesium-cloud-writer
     podAnnotations:

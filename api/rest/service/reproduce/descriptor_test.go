@@ -56,7 +56,7 @@ func seedDescriptorTaskRun(t *testing.T, db *gorm.DB, runID, taskID uuid.UUID, p
 		TaskID:              taskID,
 		AtomID:              uuid.New(),
 		Engine:              models.AtomEngineDocker,
-		Image:               "alpine:3.23",
+		Image:               "alpine:3.25",
 		Command:             `["echo"]`,
 		Status:              "succeeded",
 		Attempt:             1,
@@ -159,7 +159,7 @@ func TestDescriptor_MiniWhyNamesChangedFieldAndRedactsSecrets(t *testing.T) {
 	require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", priorID).Update("hash_input_blob", datatypes.JSON(`{
 		"blobVersion": 1,
 		"hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		"image": "alpine:3.23",
+		"image": "alpine:3.25",
 		"env": {
 			"LITERAL_ENV": {"redacted": {"digest": "`+literalDigest+`", "redacted": true}},
 			"SECRET_ENV": {"secret": "secret://env/CAESIUM_REPRODUCE_CLI_SECRET_ENV"}
@@ -170,7 +170,7 @@ func TestDescriptor_MiniWhyNamesChangedFieldAndRedactsSecrets(t *testing.T) {
 	require.NoError(t, db.Model(&models.TaskRun{}).Where("id = ?", subjectID).Update("hash_input_blob", datatypes.JSON(`{
 		"blobVersion": 1,
 		"hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		"image": "alpine:3.23",
+		"image": "alpine:3.25",
 		"env": {
 			"LITERAL_ENV": {"redacted": {"digest": "`+literalDigest+`", "redacted": true}},
 			"SECRET_ENV": {"secret": "secret://env/CAESIUM_REPRODUCE_CLI_SECRET_ENV"},

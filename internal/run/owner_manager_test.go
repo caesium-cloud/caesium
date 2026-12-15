@@ -29,7 +29,7 @@ func seedTwoTaskRun(t *testing.T, db *gorm.DB, store *Store, claimedBy string) (
 	require.NoError(t, db.Create(job).Error)
 	runRecord, err := store.Start(job.ID, &trigger.ID)
 	require.NoError(t, err)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","x"]`, CreatedAt: now, UpdatedAt: now}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","x"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atom).Error)
 
 	a := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "a", Position: 0, CreatedAt: now, UpdatedAt: now}

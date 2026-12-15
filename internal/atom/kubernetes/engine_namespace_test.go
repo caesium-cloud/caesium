@@ -84,7 +84,7 @@ func TestCreateRunsInTheMappedNamespaceWithServiceAccountPrecedence(t *testing.T
 			if tc.claimed {
 				spec.ResolvedVolumeMounts = []container.VolumeMount{{Name: "data", Type: container.VolumeMountTypePVC, Source: "marketing-data", Target: "/data"}}
 			}
-			created, err := engine.Create(&atom.EngineCreateRequest{Name: "step", Image: "busybox:1.36.1", Spec: spec, Target: tc.target})
+			created, err := engine.Create(&atom.EngineCreateRequest{Name: "step", Image: "busybox:1.38.0", Spec: spec, Target: tc.target})
 			require.NoError(t, err)
 			ns, name, err := resolveRuntimeID(created.ID(), "", "unused")
 			require.NoError(t, err)
@@ -195,7 +195,7 @@ func TestCreateCancelledInAMappedNamespaceCleansUpThere(t *testing.T) {
 	})
 	engine := fakeNamespacedEngine(ctx, client)
 
-	created, err := engine.Create(&atom.EngineCreateRequest{Name: "step", Image: "busybox:1.36.1", Target: atom.KubeTarget{Namespace: testMappedNamespace}})
+	created, err := engine.Create(&atom.EngineCreateRequest{Name: "step", Image: "busybox:1.38.0", Target: atom.KubeTarget{Namespace: testMappedNamespace}})
 	require.Nil(t, created)
 	require.ErrorIs(t, err, context.Canceled)
 	pods, err := client.CoreV1().Pods(testMappedNamespace).List(context.Background(), metav1.ListOptions{})
@@ -216,7 +216,7 @@ func TestCreateAmbiguousAllocationInAMappedNamespaceCleansUpThere(t *testing.T) 
 	})
 	engine := fakeNamespacedEngine(context.Background(), client)
 
-	_, err := engine.Create(&atom.EngineCreateRequest{Name: "step", Image: "busybox:1.36.1", Target: atom.KubeTarget{Namespace: testMappedNamespace}})
+	_, err := engine.Create(&atom.EngineCreateRequest{Name: "step", Image: "busybox:1.38.0", Target: atom.KubeTarget{Namespace: testMappedNamespace}})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	pods, err := client.CoreV1().Pods(testMappedNamespace).List(context.Background(), metav1.ListOptions{})
 	require.NoError(t, err)

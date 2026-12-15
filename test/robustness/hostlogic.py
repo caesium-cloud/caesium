@@ -407,7 +407,7 @@ def _self_test() -> int:
         "docker.io/library/import-2026-09-12:latest application/vnd.oci.image.manifest.v1+json sha256:"
         + ("f" * 64)
         + " 1.0MiB\n"
-        "docker.io/library/alpine:3.23 application/vnd.oci.image.manifest.v1+json sha256:"
+        "docker.io/library/alpine:3.25 application/vnd.oci.image.manifest.v1+json sha256:"
         + ("0" * 64)
         + " 1.0MiB\n"
     )

@@ -71,7 +71,7 @@ async function applyPublicationJobs(request: APIRequestContext): Promise<[Job, J
     metadata: { alias, cache: false, concurrency: { maxRuns: 1, strategy: "queue" }, datasets: { skipWhenFresh: false } },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
     steps: [{
-      name: "work", image: "alpine:3.23",
+      name: "work", image: "alpine:3.25",
       command: ["sh", "-c", index === 0
         ? `sleep 30; echo console-correlation-data; processed_through=$(date -u +%Y-%m-%dT%H:%M:%SZ); printf '##caesium::output {"rows":"42","processed_through":"%s"}\\n' "$processed_through"`
         : "echo console-publication-notified"],

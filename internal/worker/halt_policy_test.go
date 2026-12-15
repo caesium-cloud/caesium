@@ -41,7 +41,7 @@ func newHaltWorkerFixture(t *testing.T) *haltWorkerFixture {
 	require.NoError(t, db.Create(trigger).Error)
 	job := &models.Job{ID: uuid.New(), Alias: "halt-job-" + uuid.NewString()[:8], TriggerID: trigger.ID, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(job).Error)
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atomModel).Error)
 
 	mk := func(name, rule string, position int) *models.Task {

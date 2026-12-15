@@ -88,7 +88,7 @@ func fanOutManifest(j fanOutJob) string {
 	b.WriteString("steps:\n")
 
 	b.WriteString("  - name: list\n")
-	b.WriteString("    image: alpine:3.23\n")
+	b.WriteString("    image: alpine:3.25\n")
 	b.WriteString(shellCommandBlock(j.ProducerCmd, 4))
 	if j.ProducerCacheDisabled {
 		b.WriteString("    cache: false\n")
@@ -96,7 +96,7 @@ func fanOutManifest(j fanOutJob) string {
 	b.WriteString("    next: [process]\n")
 
 	b.WriteString("  - name: process\n")
-	b.WriteString("    image: alpine:3.23\n")
+	b.WriteString("    image: alpine:3.25\n")
 	b.WriteString(shellCommandBlock(j.ConsumerCmd, 4))
 	if j.ConsumerCache != "" {
 		b.WriteString("    cache:\n")
@@ -117,7 +117,7 @@ func fanOutManifest(j fanOutJob) string {
 	if j.PublishCmd != "" {
 		b.WriteString("    next: [publish]\n")
 		b.WriteString("  - name: publish\n")
-		b.WriteString("    image: alpine:3.23\n")
+		b.WriteString("    image: alpine:3.25\n")
 		b.WriteString(shellCommandBlock(j.PublishCmd, 4))
 		b.WriteString("    dependsOn: [process]\n")
 		if j.PublishTriggerRule != "" {

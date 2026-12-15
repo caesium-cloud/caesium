@@ -459,7 +459,7 @@ re-verified by W3's gate.
   `dd755ea`. `CAESIUM_DATA_ASSERTIONS_ENABLED=true` on every self-server lane
   (eight justfile recipes, the three inline CI server blocks, the kind values
   file); `requireDataAssertionsLane()` in `test/data_assertions_lane_test.go`
-  skips honestly off-lane; a reusable `alpine:3.23` metrics-emitting jobdef
+  skips honestly off-lane; a reusable `alpine:3.25` metrics-emitting jobdef
   fixture in `test/metrics_fixture_test.go` (no new image). All eleven
   self-server CI jobs green on the branch. Issue #425's pre-existing env drift
   is noted, not fixed here.
@@ -1953,7 +1953,7 @@ precedent for it is warn-mode schema validation, which publishes
       on every lane rather than one dedicated lane) plus a self-test. New
       `test/metrics_fixture_test.go` adds the metrics-emitting fixture:
       `metricsProducerStep`/`metricsProducerStepForDataset` return a `steps:`
-      YAML entry on the canonical `alpine:3.23` image whose command echoes
+      YAML entry on the canonical `alpine:3.25` image whose command echoes
       `##caesium::metrics` marker lines, for Stream A/B/C scenarios to embed.
       Pre-existing env drift on `integration-up-agent`/`integration-up-distributed`/
       `integration-up-owner-memory`/`podman-integration-test` is tracked by
@@ -1995,8 +1995,8 @@ precedent for it is warn-mode schema validation, which publishes
       same PR, and move this plan to `docs/exec-plans/completed/` repointing the
       arc's links — the arc dashboard is the single place status lives.
       (d) Any example manifest must use a **canonically pinned image**
-      (`alpine:3.23`, `busybox:1.36.1`, or a `caesiumcloud/...` image) — a guardrail
-      test scans `.md` files under `docs/` for unpinned base-image refs (the canonical pins are `alpine:3.23` and `busybox:1.36.1`).
+      (`alpine:3.25`, `busybox:1.38.0`, or a `caesiumcloud/...` image) — a guardrail
+      test scans `.md` files under `docs/` for unpinned base-image refs (the canonical pins are `alpine:3.25` and `busybox:1.38.0`).
       Files: `docs/roadmap.md`, `docs/design/data-circuit-breaker.md`,
       `internal/jobdef/report/` (generator) + the regenerated
       `docs/job-schema-reference.md`, `docs/job-definitions.md`,

@@ -25,7 +25,7 @@ trigger:
 steps:
   - name: load-orders
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -80,7 +80,7 @@ trigger:
 steps:
   - name: build-report
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo building the orders report"]
     datasets:
       consumes:

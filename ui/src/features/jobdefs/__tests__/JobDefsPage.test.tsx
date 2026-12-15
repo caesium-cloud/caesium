@@ -127,7 +127,7 @@ trigger:
     cron: "0 * * * *"
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
 `;
 }
 
@@ -225,7 +225,7 @@ trigger:
     cron: "0 * * * *"
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
 `,
       },
     });
@@ -290,7 +290,7 @@ trigger:
     cron: "0 * * * *"
 steps:
   - name: export
-    image: alpine:3.23
+    image: alpine:3.25
 `;
 
     render(<JobDefsPage />, { wrapper: createWrapper() });

@@ -689,9 +689,27 @@ function PartitionTable({
     overscan: 8,
     // Without a real layout pass (e.g. under jsdom, or before the first
     // ResizeObserver callback fires in the browser) the scroll element's
-    // measured size is 0 and no rows would render at all: seed a
-    // reasonable size so the table is never empty before it is measured.
+    // measured size is 0 and no rows would render at all. initialRect only
+    // covers the first paint; the observer then reports clientHeight 0 and
+    // clears the range. Keep the seed whenever the element has no layout.
     initialRect: { width: 640, height: 240 },
+    observeElementRect: (instance, cb) => {
+      const element = instance.scrollElement;
+      if (!element) return;
+      const targetWindow = instance.targetWindow;
+      if (!targetWindow) return;
+      const report = () => {
+        cb({
+          width: element.clientWidth || 640,
+          height: element.clientHeight || 240,
+        });
+      };
+      report();
+      if (!targetWindow.ResizeObserver) return;
+      const observer = new targetWindow.ResizeObserver(report);
+      observer.observe(element);
+      return () => observer.unobserve(element);
+    },
   });
 
   const gridTemplateColumns = showOrderingColumns

@@ -910,7 +910,7 @@ func fakeModelAtom(id uuid.UUID) *models.Atom {
 	return &models.Atom{
 		ID:      id,
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","ok"]`,
 	}
 }

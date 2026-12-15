@@ -65,7 +65,7 @@ func TestRetryRestampsRowsUnderTheCurrentPolicy(t *testing.T) {
 	t.Cleanup(func() { testutil.CloseDB(db) })
 	store := NewStore(db)
 	useAccessPolicy(t, "apiVersion: v1\nkind: AccessPolicy\nnamespaces:\n  later: {}\n")
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	job := createNamespacedJob(t, db, "iso-retry-"+uuid.NewString()[:6], "later", nil)
 	runID := seedNamespacedRun(t, db, job.ID, "later", StatusRunning, nil)
@@ -107,7 +107,7 @@ func TestIsolationFenceNeverOverwritesAMarkSetAfterItsRead(t *testing.T) {
 	t.Cleanup(func() { testutil.CloseDB(db) })
 	store := NewStore(db)
 	useAccessPolicy(t, "apiVersion: v1\nkind: AccessPolicy\nnamespaces:\n  later: {}\n")
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	job := createNamespacedJob(t, db, "fence-race-"+uuid.NewString()[:6], "later", nil)
 	runID := seedNamespacedRun(t, db, job.ID, "later", StatusRunning, nil)
@@ -149,7 +149,7 @@ func TestIsolationFenceMarksBlankReservedEntries(t *testing.T) {
 	store := NewStore(db)
 	useAccessPolicy(t, "apiVersion: v1\nkind: AccessPolicy\nnamespaces:\n  later:\n    secrets: {allow: []}\n")
 	_, want := NamespaceIsolation("later")
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	for i, blank := range []any{"", "   ", nil} {
 		job := createNamespacedJob(t, db, "fence-blank-"+uuid.NewString()[:6], "later", nil)
@@ -183,7 +183,7 @@ func TestRegistrationIsFencedUnderTheRevisionCurrentAtCommit(t *testing.T) {
 	t.Cleanup(func() { testutil.CloseDB(db) })
 	store := NewStore(db)
 	useAccessPolicy(t, "apiVersion: v1\nkind: AccessPolicy\nnamespaces:\n  later: {}\n")
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	job := createNamespacedJob(t, db, "fence-register-"+uuid.NewString()[:6], "later", nil)
 	runID := seedNamespacedRun(t, db, job.ID, "later", StatusRunning, nil)
@@ -213,7 +213,7 @@ func TestRetryIsFencedUnderTheRevisionCurrentAtCommit(t *testing.T) {
 	t.Cleanup(func() { testutil.CloseDB(db) })
 	store := NewStore(db)
 	useAccessPolicy(t, "apiVersion: v1\nkind: AccessPolicy\nnamespaces:\n  later: {}\n")
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	job := createNamespacedJob(t, db, "fence-retry-"+uuid.NewString()[:6], "later", nil)
 	runID := seedNamespacedRun(t, db, job.ID, "later", StatusRunning, nil)
@@ -262,7 +262,7 @@ func TestIsolationFenceSweepsPeriodically(t *testing.T) {
 	go func() { fence.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	job := createNamespacedJob(t, db, "fence-periodic-"+uuid.NewString()[:6], "later", nil)
 	runID := seedNamespacedRun(t, db, job.ID, "later", StatusRunning, nil)
@@ -290,7 +290,7 @@ func TestIsolationFenceDigestsEachNamespaceOncePerSweep(t *testing.T) {
 	t.Cleanup(func() { testutil.CloseDB(db) })
 	store := NewStore(db)
 	useAccessPolicy(t, "apiVersion: v1\nkind: AccessPolicy\nnamespaces:\n  later:\n    secrets: {allow: []}\n  other: {}\n")
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	seed := func(namespace string, rows int, selector datatypes.JSONMap) {
 		job := createNamespacedJob(t, db, "fence-digest-"+uuid.NewString()[:6], namespace, nil)
@@ -352,7 +352,7 @@ func TestRegisteredRowsOfIsolatedNamespacesAreMarked(t *testing.T) {
 	store := NewStore(db)
 	useAccessPolicy(t, isolationRunPolicy)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	register := func(namespace string) models.TaskRun {
 		job := createNamespacedJob(t, db, "iso-"+namespace+"-"+uuid.NewString()[:6], namespace, nil)
@@ -428,7 +428,7 @@ func TestIsolationFenceMarksRowsWhenAReloadIsolatesTheirNamespace(t *testing.T) 
 	t.Cleanup(func() { policy.SetProcessHolder(previous) })
 	policy.SetProcessHolder(holder)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 	register := func(namespace string) models.TaskRun {
 		job := createNamespacedJob(t, db, "fence-"+namespace+"-"+uuid.NewString()[:6], namespace, nil)

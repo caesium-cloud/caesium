@@ -31,7 +31,7 @@ func seedTransientInfraFailure(t *testing.T, db *gorm.DB) (jobID, runID, taskID 
 	}).Error)
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "sh",
+		Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "sh",
 		Status: "failed", Result: string(atom.StartupFailure),
 		CreatedAt: now, UpdatedAt: now,
 	}).Error)

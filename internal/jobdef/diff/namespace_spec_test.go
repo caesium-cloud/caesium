@@ -25,7 +25,7 @@ func TestCompareNamespaceOnlyChangesFromDatabase(t *testing.T) {
 			definition := schema.Definition{
 				Metadata: schema.Metadata{Alias: "namespace-diff", Namespace: tc.actual},
 				Trigger:  schema.Trigger{Type: schema.TriggerCron, Configuration: map[string]any{"cron": "0 0 31 2 *"}},
-				Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.23", Command: []string{"true"}}},
+				Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.25", Command: []string{"true"}}},
 			}
 			insertDiffDefinition(t, db, definition)
 			if tc.actual == "" {

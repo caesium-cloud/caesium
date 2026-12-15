@@ -41,7 +41,7 @@ func findChange(changes []FieldChange, field string) (FieldChange, bool) {
 func TestDiff_IdenticalBlobsHashEqualNoChanges(t *testing.T) {
 	h := cache.HashInput{
 		JobAlias: "etl", TaskName: "transform",
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: []string{"sh", "-c", "echo hi"},
 		Env:     map[string]string{"FOO": "bar"},
 	}
@@ -65,14 +65,14 @@ func TestDiff_IdenticalBlobsHashEqualNoChanges(t *testing.T) {
 func TestDiff_PredecessorOutputChangeIsHeadline(t *testing.T) {
 	base := cache.HashInput{
 		TaskName: "load",
-		Image:    "alpine:3.23",
+		Image:    "alpine:3.25",
 		PredecessorOutputs: map[string]map[string]string{
 			"extract": {"row_count": "1200000"},
 		},
 	}
 	subject := cache.HashInput{
 		TaskName: "load",
-		Image:    "alpine:3.23",
+		Image:    "alpine:3.25",
 		PredecessorOutputs: map[string]map[string]string{
 			"extract": {"row_count": "1400000"},
 		},
@@ -185,7 +185,7 @@ func TestDiff_AddedAndRemovedFields(t *testing.T) {
 func TestDiff_ScalarImageAndCommand(t *testing.T) {
 	// Two distinct canonical pinned images so the change is real but the repo
 	// image-pinning guardrail stays satisfied.
-	const baseImage, subjectImage = "alpine:3.23", "busybox:1.36.1"
+	const baseImage, subjectImage = "alpine:3.25", "busybox:1.38.0"
 	base := cache.HashInput{TaskName: "t", Image: baseImage, Command: []string{"echo", "a"}}
 	subject := cache.HashInput{TaskName: "t", Image: subjectImage, Command: []string{"echo", "b"}}
 
@@ -257,7 +257,7 @@ func TestDiff_PredecessorHashSetChange(t *testing.T) {
 }
 
 func TestDiff_MissingBaselineBlobDegrades(t *testing.T) {
-	subject := blobFor(t, cache.HashInput{TaskName: "t", Image: "alpine:3.23"})
+	subject := blobFor(t, cache.HashInput{TaskName: "t", Image: "alpine:3.25"})
 
 	d, err := DiffHashInputBlobs(subject, nil)
 	if err != nil {
@@ -284,7 +284,7 @@ func TestDiff_OversizedBlobDegrades(t *testing.T) {
 	}
 	big["step"] = huge
 	subject := blobFor(t, cache.HashInput{TaskName: "t", PredecessorOutputs: big})
-	baseline := blobFor(t, cache.HashInput{TaskName: "t", Image: "alpine:3.23"})
+	baseline := blobFor(t, cache.HashInput{TaskName: "t", Image: "alpine:3.25"})
 
 	d, err := DiffHashInputBlobs(subject, baseline)
 	if err != nil {

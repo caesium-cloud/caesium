@@ -62,7 +62,7 @@ func newOwnerIdentityFixture(t *testing.T, fanned bool) *ownerIdentityFixture {
 	runRecord, err := store.Start(job.ID, &trigger.ID)
 	require.NoError(t, err)
 
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atomModel).Error)
 
 	producer := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atomModel.ID, Name: "list", Position: 0, CreatedAt: now, UpdatedAt: now}

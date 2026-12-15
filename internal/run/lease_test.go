@@ -333,7 +333,7 @@ func TestLeaseStore_MigrationSafety(t *testing.T) {
 		TaskID:          uuid.New(),
 		AtomID:          uuid.New(),
 		Engine:          models.AtomEngineDocker,
-		Image:           "alpine:3.23",
+		Image:           "alpine:3.25",
 		Command:         `["echo","test"]`,
 		Status:          "pending",
 		OwnerGeneration: 0,

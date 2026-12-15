@@ -63,7 +63,7 @@ func seedNamespacedPendingTask(t *testing.T, db *gorm.DB, ns string, priority in
 	require.NoError(t, db.Create(&models.Atom{
 		ID:        atomID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","true"]`,
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
@@ -105,7 +105,7 @@ func seedNamespacedPendingTask(t *testing.T, db *gorm.DB, ns string, priority in
 		TaskID:                  taskID,
 		AtomID:                  atomID,
 		Engine:                  models.AtomEngineDocker,
-		Image:                   "alpine:3.23",
+		Image:                   "alpine:3.25",
 		Command:                 `["sh","-c","true"]`,
 		Status:                  string(run.TaskStatusPending),
 		Priority:                priority,

@@ -370,7 +370,7 @@ func seedPendingTaskRun(t *testing.T, store *run.Store) (uuid.UUID, uuid.UUID) {
 	job := &models.Job{ID: uuid.New(), Alias: "disp-job", TriggerID: trigger.ID, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(job).Error)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: `["sh","-c","echo hi"]`, CreatedAt: now, UpdatedAt: now}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: `["sh","-c","echo hi"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atom).Error)
 
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "step1", CreatedAt: now, UpdatedAt: now}
@@ -385,7 +385,7 @@ func seedPendingTaskRun(t *testing.T, store *run.Store) (uuid.UUID, uuid.UUID) {
 		TaskID:                  task.ID,
 		AtomID:                  atom.ID,
 		Engine:                  models.AtomEngineDocker,
-		Image:                   "busybox:1.36.1",
+		Image:                   "busybox:1.38.0",
 		Command:                 `["sh","-c","echo hi"]`,
 		Status:                  string(run.TaskStatusPending),
 		ClaimedBy:               "",

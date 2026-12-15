@@ -136,10 +136,10 @@ def write_robustness_artifacts(root, *, members=3, workers=3, claims=3,
     (art / "versions.json").write_text(json.dumps({
         "candidate_sha": SHA,
         "robustness_id": "rb-fixture",
-        "kind_image": "kindest/node:v1.36.1",
+        "kind_image": "kindest/node:v1.37.0",
         "server_image": f"caesiumcloud/caesium:{SHA}",
         "runner_image": f"caesiumcloud/caesium-robustness:{SHA}",
-        "task_image": "alpine:3.23",
+        "task_image": "alpine:3.25",
     }))
     (art / "candidate-digest.txt").write_text(DIGEST + "\n")
     (art / "internal-token.txt").write_text(TOKEN + "\n")

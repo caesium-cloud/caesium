@@ -187,7 +187,7 @@ func TestStripSensitiveRemovesEveryValueBearingField(t *testing.T) {
 	const secret = "hunter2-do-not-leak"
 	plan := &tfjson.Plan{
 		FormatVersion:    "1.2",
-		TerraformVersion: "1.15.9",
+		TerraformVersion: "1.17.3",
 		Variables:        map[string]*tfjson.PlanVariable{"password": {Value: secret}},
 		PlannedValues: &tfjson.StateValues{
 			Outputs: map[string]*tfjson.StateOutput{"token": {Sensitive: true, Value: secret}},

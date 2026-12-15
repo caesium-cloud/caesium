@@ -198,7 +198,7 @@ closed the integration-coverage gap noted above.
   `CAESIUM_AGENT_REMEDIATION_ENABLED` added to the `ui-e2e-auth` lane (justfile + CI).
 - **H-1** shipped in [#287](https://github.com/caesium-cloud/caesium/pull/287)
   (merge `00b5825`): the deterministic **fake triage-agent image**
-  (`build/Dockerfile.triage-agent`, pinned `alpine:3.23`) and a **separate**
+  (`build/Dockerfile.triage-agent`, pinned `alpine:3.25`) and a **separate**
   auth-enabled integration lane (`integration-test-agent` + a `needs: builder` CI
   job) so agent approval flows run under real `api-key` auth without 401ing the
   shared no-auth suite.

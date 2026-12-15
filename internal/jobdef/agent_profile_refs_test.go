@@ -27,7 +27,7 @@ func remediationDefinition(alias, profile string) schema.Definition {
 			Type:          schema.TriggerCron,
 			Configuration: map[string]any{"expression": "0 * * * *"},
 		},
-		Steps: []schema.Step{{Name: "extract", Image: "busybox:1.36.1"}},
+		Steps: []schema.Step{{Name: "extract", Image: "busybox:1.38.0"}},
 	}
 }
 
@@ -50,7 +50,7 @@ func TestValidateAgentProfileRefs_NoRemediationBlockIsANoOp(t *testing.T) {
 			Type:          schema.TriggerCron,
 			Configuration: map[string]any{"expression": "0 * * * *"},
 		},
-		Steps: []schema.Step{{Name: "extract", Image: "busybox:1.36.1"}},
+		Steps: []schema.Step{{Name: "extract", Image: "busybox:1.38.0"}},
 	}}
 	require.NoError(t, ValidateAgentProfileRefs(context.Background(), db, defs))
 }

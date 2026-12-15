@@ -51,16 +51,16 @@ class BackendGuards(unittest.TestCase):
         image_id = 'sha256:' + hashlib.sha256(config).hexdigest()
         path = self.root / ('task-' + arch + '.tar')
         with tarfile.open(path, 'w') as tar:
-            for name, data in [('manifest.json', json.dumps([{'Config': 'config.json', 'RepoTags': tags or ['alpine:3.23'], 'Layers': []}]).encode()), ('config.json', config)]:
+            for name, data in [('manifest.json', json.dumps([{'Config': 'config.json', 'RepoTags': tags or ['alpine:3.25'], 'Layers': []}]).encode()), ('config.json', config)]:
                 entry = tarfile.TarInfo(name)
                 entry.size = len(data)
                 tar.addfile(entry, io.BytesIO(data))
             if extra:
                 tar.addfile(extra)
         return {'schema_version': 1, 'platform': 'linux/' + arch, 'docker_socket': '/owned/docker.sock', 'task_archive': str(path), 'task_archive_sha256': b.digest(path),
-                'task_image_id': image_id, 'task_docker_image_id': INDEX, 'task_image_ref': 'alpine:3.23',
+                'task_image_id': image_id, 'task_docker_image_id': INDEX, 'task_image_ref': 'alpine:3.25',
                 'task_image_supplier_ref': b.PINNED_TASK_SUPPLIER_REF,
-                'kind_image_ref': 'kindest/node:v1.36.1',
+                'kind_image_ref': 'kindest/node:v1.37.0',
                 'kind_image_supplier_ref': b.PINNED_KIND_SUPPLIER_REF,
                 'kind_image_id': IMAGE, 'podman_service_image_id': BUILDER,
                 'podman_privileged_approved': True, '_inputs_sha256': '6' * 64}
@@ -104,14 +104,14 @@ class BackendGuards(unittest.TestCase):
                 b.validate_inputs(foreign, ['podman'])
             with self.assertRaises(b.Refused):
                 b.archive_identity(inputs['task_archive'], inputs['task_archive_sha256'], inputs['task_image_id'], inputs['task_image_ref'], 'amd64' if arch == 'arm64' else 'arm64')
-        inputs = self.archive(tags=['alpine:3.23', 'foreign:latest'])
+        inputs = self.archive(tags=['alpine:3.25', 'foreign:latest'])
         with self.assertRaises(b.Refused):
             b.validate_inputs(inputs, ['kubernetes'])
 
     def test_task_and_kind_supplier_refs_are_required_immutable_committed_pins(self):
         for field, wrong in (
-            ('task_image_supplier_ref', 'docker.io/library/alpine:3.23'),
-            ('kind_image_supplier_ref', 'kindest/node:v1.36.1'),
+            ('task_image_supplier_ref', 'docker.io/library/alpine:3.25'),
+            ('kind_image_supplier_ref', 'kindest/node:v1.37.0'),
             ('task_image_ref', 'alpine:latest'),
             ('kind_image_ref', 'kindest/node:latest'),
         ):
@@ -159,7 +159,7 @@ class BackendGuards(unittest.TestCase):
             blobs['index.json'] = json.dumps({'schemaVersion': 2, 'manifests': [index]}).encode()
             blobs['oci-layout'] = b'{"imageLayoutVersion":"1.0.0"}'
             config_path = 'blobs/sha256/' + config['digest'].removeprefix('sha256:')
-            blobs['manifest.json'] = json.dumps([{'Config': config_path, 'RepoTags': ['alpine:3.23'], 'Layers': []}]).encode()
+            blobs['manifest.json'] = json.dumps([{'Config': config_path, 'RepoTags': ['alpine:3.25'], 'Layers': []}]).encode()
             if omit == 'layer': blobs.pop('blobs/sha256/' + layer['digest'].removeprefix('sha256:'))
             if omit == 'index': blobs.pop('blobs/sha256/' + index['digest'].removeprefix('sha256:'))
             if corrupt == 'layer': blobs['blobs/sha256/' + layer['digest'].removeprefix('sha256:')] = b'corrupted task data'
@@ -172,11 +172,11 @@ class BackendGuards(unittest.TestCase):
                     tar.addfile(entry, io.BytesIO(data))
             return path, b.digest(path), config['digest']
         path, archive_hash, config_id = archive()
-        b.archive_identity(path, archive_hash, config_id, 'alpine:3.23', 'arm64')
+        b.archive_identity(path, archive_hash, config_id, 'alpine:3.25', 'arm64')
         for args in ({'omit': 'layer'}, {'omit': 'index'}, {'corrupt': 'layer'}, {'corrupt': 'same-size'}, {'wrong_platform': True}):
             path, archive_hash, config_id = archive(**args)
             with self.assertRaises(b.Refused):
-                b.archive_identity(path, archive_hash, config_id, 'alpine:3.23', 'arm64')
+                b.archive_identity(path, archive_hash, config_id, 'alpine:3.25', 'arm64')
 
     def test_missing_podman_prerequisite_refuses_before_allocation(self):
         inputs = self.archive()
@@ -292,7 +292,7 @@ class BackendGuards(unittest.TestCase):
         driver = object.__new__(b.Driver)
         driver.backend, driver.owner, driver.cluster, driver.namespace = 'kubernetes', 'owned', 'owned', 'owned'
         driver.namespace_uid = '12345678-1234-4234-8234-123456789012'
-        driver.task_ref, driver.task_image, driver.architecture = 'alpine:3.23', IMAGE, 'arm64'
+        driver.task_ref, driver.task_image, driver.architecture = 'alpine:3.25', IMAGE, 'arm64'
         driver.inputs = {'kind_image_id': BUILDER}
         node_name, node_id = 'owned-worker', 'c' * 64
         driver.nodes = {node_name: {'id': node_id, 'role': 'worker', 'image_digests': []}}
@@ -300,16 +300,16 @@ class BackendGuards(unittest.TestCase):
         # Kubernetes runtime ids are "<namespace>/<pod>" (identity-and-access C1).
         task = {'runtime_id': 'owned/' + pod_name, 'task_id': 'task'}
         alias = 'docker.io/library/import-2026-10-04@sha256:' + 'b' * 64
-        image = {'id': IMAGE, 'repoTags': ['docker.io/library/alpine:3.23'], 'repoDigests': [alias]}
+        image = {'id': IMAGE, 'repoTags': ['docker.io/library/alpine:3.25'], 'repoDigests': [alias]}
         native_id = 'd' * 64
         pod = {'metadata': {'uid': '22345678-1234-4234-8234-123456789012', 'namespace': 'owned', 'name': pod_name},
-               'spec': {'nodeName': node_name, 'containers': [{'name': 'atom', 'image': 'alpine:3.23',
+               'spec': {'nodeName': node_name, 'containers': [{'name': 'atom', 'image': 'alpine:3.25',
                         'env': [{'name': 'COVERAGE_BACKEND_OWNER', 'value': 'owned'}]}]},
-               'status': {'phase': 'Running', 'containerStatuses': [{'name': 'atom', 'image': 'docker.io/library/alpine:3.23',
+               'status': {'phase': 'Running', 'containerStatuses': [{'name': 'atom', 'image': 'docker.io/library/alpine:3.25',
                           'imageID': alias, 'containerID': 'containerd://' + native_id, 'restartCount': 0,
                           'state': {'running': {'startedAt': '2026-10-04T20:00:22Z'}}}]}}
         native = {'id': native_id, 'metadata': {'name': 'atom', 'attempt': 0}, 'state': 'CONTAINER_RUNNING',
-                  'image': {'image': 'docker.io/library/alpine:3.23'}, 'imageRef': alias,
+                  'image': {'image': 'docker.io/library/alpine:3.25'}, 'imageRef': alias,
                   'labels': {'io.kubernetes.pod.uid': pod['metadata']['uid'], 'io.kubernetes.pod.name': pod_name,
                              'io.kubernetes.pod.namespace': 'owned', 'io.kubernetes.container.name': 'atom'}}
         node = {'Id': node_id, 'Image': BUILDER, 'Config': {'Labels': {'io.x-k8s.kind.cluster': 'owned', 'io.x-k8s.kind.role': 'worker'}}}
@@ -320,14 +320,14 @@ class BackendGuards(unittest.TestCase):
             if args[2:4] == ('crictl', 'inspecti'):
                 if state['unavailable']:
                     raise b.Refused('CRI unavailable')
-                self.assertIn(args[4], (IMAGE, 'docker.io/library/alpine:3.23'))
+                self.assertIn(args[4], (IMAGE, 'docker.io/library/alpine:3.25'))
                 value = state['config_image'] if args[4] == IMAGE else state['image']
                 return subprocess.CompletedProcess(args, 0, json.dumps({'status': value}), '')
             if args[2:4] == ('crictl', 'inspect'):
                 self.assertEqual(args[4], native_id)
                 return subprocess.CompletedProcess(args, 0, json.dumps({'status': state['native']}), '')
             if args[2:] == ('ctr', '-n', 'k8s.io', 'images', 'list'):
-                return subprocess.CompletedProcess(args, 0, 'docker.io/library/alpine:3.23 manifest ' + INDEX, '')
+                return subprocess.CompletedProcess(args, 0, 'docker.io/library/alpine:3.25 manifest ' + INDEX, '')
             self.assertEqual(args[2:], ('ctr', '-n', 'k8s.io', 'content', 'get', INDEX))
             return subprocess.CompletedProcess(args, 0, json.dumps({'config': {'digest': IMAGE}}), '')
         def kubectl(*args, **kwargs):
@@ -376,7 +376,7 @@ class BackendGuards(unittest.TestCase):
             lambda st: st['pod']['status']['containerStatuses'][0].update(imageID='foreign@' + INDEX),
             lambda st: st['image'].update(repoDigests=['foreign@' + INDEX]),
             lambda st: st['image'].update(repoTags=['docker.io/library/foreign:3.23']),
-            lambda st: st['image'].update(repoTags=['docker.io/library/alpine:3.23', 'docker.io/library/alpine:other']),
+            lambda st: st['image'].update(repoTags=['docker.io/library/alpine:3.25', 'docker.io/library/alpine:other']),
             lambda st: st['image'].update(repoDigests=st['image']['repoDigests'] * 2),
             lambda st: st.update(config_image=dict(st['image'], id=INDEX)),
             lambda st: st.update(unavailable=True),
@@ -520,7 +520,7 @@ class BackendGuards(unittest.TestCase):
                         b.main()
 
     def test_normalized_containerd_reference_retains_exact_tag(self):
-        self.assertEqual(b.normalized_image_ref('alpine:3.23'), 'docker.io/library/alpine:3.23')
+        self.assertEqual(b.normalized_image_ref('alpine:3.25'), 'docker.io/library/alpine:3.25')
         self.assertEqual(b.normalized_image_ref('owned/task:version'), 'docker.io/owned/task:version')
         self.assertEqual(b.normalized_image_ref('registry.example/owned/task:v1'), 'registry.example/owned/task:v1')
 

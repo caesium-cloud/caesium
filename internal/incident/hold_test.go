@@ -71,7 +71,7 @@ func (w *holdWorld) runCompleted(namespace string, completedAt *time.Time) (runI
 	require.NoError(w.t, w.db.Create(&models.JobRun{ID: runID, JobID: w.jobID, Namespace: namespace, Status: "succeeded", StartedAt: now, CompletedAt: completedAt, CreatedAt: now, UpdatedAt: now}).Error)
 	require.NoError(w.t, w.db.Create(&models.TaskRun{
 		ID: taskRunID, JobRunID: runID, TaskID: w.taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "sh",
+		Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "sh",
 		Status: "succeeded", Result: "success", LogText: "loaded 12 rows",
 	}).Error)
 	return runID, taskRunID
@@ -147,7 +147,7 @@ func (w *holdWorld) consumer(alias, input string) {
 	now := time.Now().UTC()
 	require.NoError(w.t, w.db.Create(&models.Job{ID: jobID, Alias: alias, Namespace: "finance"}).Error)
 	require.NoError(w.t, w.db.Create(&models.JobRun{ID: runID, JobID: jobID, Namespace: "finance", Status: "succeeded", StartedAt: now, CreatedAt: now, UpdatedAt: now}).Error)
-	require.NoError(w.t, w.db.Create(&models.TaskRun{ID: taskRunID, JobRunID: runID, TaskID: uuid.New(), AtomID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "sh", Status: "succeeded"}).Error)
+	require.NoError(w.t, w.db.Create(&models.TaskRun{ID: taskRunID, JobRunID: runID, TaskID: uuid.New(), AtomID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "sh", Status: "succeeded"}).Error)
 	w.lineageRow(taskRunID, input, "input")
 	w.lineageRow(taskRunID, alias+"-out", "output")
 }

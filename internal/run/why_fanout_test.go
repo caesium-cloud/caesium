@@ -42,7 +42,7 @@ func seedFanOutWhy(t *testing.T, db *gorm.DB, jobID uuid.UUID, statuses []TaskSt
 	for i, status := range statuses {
 		started := base.Add(time.Duration(i) * time.Second)
 		completed := started.Add(10 * time.Second)
-		hi := cache.HashInput{TaskName: "process", Image: "alpine:3.23", Partition: values[i]}
+		hi := cache.HashInput{TaskName: "process", Image: "alpine:3.25", Partition: values[i]}
 		errText := ""
 		if status == TaskStatusFailed {
 			errText = "exit status 1 on partition " + values[i]
@@ -51,7 +51,7 @@ func seedFanOutWhy(t *testing.T, db *gorm.DB, jobID uuid.UUID, statuses []TaskSt
 		instanceIDs = append(instanceIDs, id)
 		require.NoError(t, db.Create(&models.TaskRun{
 			ID: id, JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 			Status: string(status), CacheEnabled: true,
 			CacheHit:      status == TaskStatusCached,
 			Hash:          hi.Compute(),
@@ -274,13 +274,13 @@ func TestWhyTask_BaselineIsScopedToTheSamePartition(t *testing.T) {
 	idx := 0
 	priorIDs := map[string]uuid.UUID{}
 	for _, value := range []string{"a", "b"} {
-		hi := cache.HashInput{TaskName: "process", Image: "alpine:3.23", Partition: value,
+		hi := cache.HashInput{TaskName: "process", Image: "alpine:3.25", Partition: value,
 			PredecessorOutputs: map[string]map[string]string{"list": {"row_count": priorRows[value]}}}
 		id := uuid.New()
 		priorIDs[value] = id
 		require.NoError(t, db.Create(&models.TaskRun{
 			ID: id, JobRunID: priorRunID, TaskID: taskID, AtomID: uuid.New(),
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 			Status: string(TaskStatusSucceeded), CacheEnabled: true,
 			Hash: hi.Compute(), HashInputBlob: datatypes.JSON(blobBytes(t, hi)),
 			PartitionValue: value, PartitionIndex: idx, PartitionCount: 2,
@@ -297,11 +297,11 @@ func TestWhyTask_BaselineIsScopedToTheSamePartition(t *testing.T) {
 	subjectRows := map[string]string{"a": "101", "b": "999"}
 	idx = 0
 	for _, value := range []string{"a", "b"} {
-		hi := cache.HashInput{TaskName: "process", Image: "alpine:3.23", Partition: value,
+		hi := cache.HashInput{TaskName: "process", Image: "alpine:3.25", Partition: value,
 			PredecessorOutputs: map[string]map[string]string{"list": {"row_count": subjectRows[value]}}}
 		require.NoError(t, db.Create(&models.TaskRun{
 			ID: uuid.New(), JobRunID: subjectRunID, TaskID: taskID, AtomID: uuid.New(),
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 			Status: string(TaskStatusSucceeded), CacheEnabled: true,
 			Hash: hi.Compute(), HashInputBlob: datatypes.JSON(blobBytes(t, hi)),
 			PartitionValue: value, PartitionIndex: idx, PartitionCount: 2,
@@ -341,10 +341,10 @@ func TestWhyTask_SinglePartitionGroupIsStillAGroup(t *testing.T) {
 		ID: runID, JobID: jobID, Status: string(StatusSucceeded), TriggerType: "cron", StartedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.Task{ID: taskID, JobID: jobID, Name: "process"}).Error)
-	hi := cache.HashInput{TaskName: "process", Image: "alpine:3.23", Partition: "only"}
+	hi := cache.HashInput{TaskName: "process", Image: "alpine:3.25", Partition: "only"}
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 		Status: string(TaskStatusSucceeded), CacheEnabled: true,
 		Hash: hi.Compute(), HashInputBlob: datatypes.JSON(blobBytes(t, hi)),
 		PartitionValue: "only", PartitionIndex: 0, PartitionCount: 1,
@@ -389,10 +389,10 @@ func seedUnfannedWhyTask(t *testing.T, db *gorm.DB, jobID, runID uuid.UUID, name
 	}).Error)
 	require.NoError(t, db.Create(&models.Task{ID: taskID, JobID: jobID, Name: name}).Error)
 
-	hi := cache.HashInput{TaskName: name, Image: "alpine:3.23"}
+	hi := cache.HashInput{TaskName: name, Image: "alpine:3.25"}
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: taskRunID, JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 		Status: string(TaskStatusSucceeded), CacheEnabled: true,
 		Hash: hi.Compute(), HashInputBlob: datatypes.JSON(blobBytes(t, hi)),
 		StartedAt: &now, CreatedAt: now, UpdatedAt: now,

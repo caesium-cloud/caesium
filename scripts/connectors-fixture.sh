@@ -244,7 +244,7 @@ cleanup() {
     # the fixture, runner and listening ports retain their network identity.
     if cleanup_id=$(created_id "$anchor_cid"); then
         python3 "$root/scripts/connectors-fixture-metadata.py" container "$cli" "$cleanup_id" >"$artifacts/network-anchor.json" 2>/dev/null || true
-        python3 "$root/scripts/connectors-fixture-metadata.py" image "$cli" busybox:1.36.1 >"$artifacts/network-anchor-image.json" 2>/dev/null || true
+        python3 "$root/scripts/connectors-fixture-metadata.py" image "$cli" busybox:1.38.0 >"$artifacts/network-anchor-image.json" 2>/dev/null || true
         "$cli" rm -f "$cleanup_id" >/dev/null 2>&1 || true
     fi
     printf '%s\n' "$result" >"$artifacts/exit-status"
@@ -283,7 +283,7 @@ if [ "$existing" = false ]; then
         fi
         "$cli" create --platform "$platform" --name "$anchor_name" --cidfile "$anchor_cid" \
             -p "${CAESIUM_PORT:-8080}:8080" "$@" --user "$host_user" \
-            -e USER=caesium-fixture -e HOME=/tmp busybox:1.36.1 sleep 2147483647 >"$artifacts/network-anchor-create.log"
+            -e USER=caesium-fixture -e HOME=/tmp busybox:1.38.0 sleep 2147483647 >"$artifacts/network-anchor-create.log"
         network_id=$(created_id "$anchor_cid")
         "$cli" start "$network_id" >"$artifacts/network-anchor-start.log"
         export CAESIUM_CONNECTORS_NETWORK_ANCHOR="$network_id"

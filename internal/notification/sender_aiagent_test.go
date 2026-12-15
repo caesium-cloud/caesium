@@ -121,7 +121,7 @@ func TestAIAgentSenderReadsFannedGroupAndPrefersFailedInstance(t *testing.T) {
 	require.NoError(t, db.Create(&models.Job{ID: jobID, Alias: "fanned-notify-job", CreatedAt: now, UpdatedAt: now}).Error)
 
 	atomID := uuid.New()
-	require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sh","-c","true"]`, CreatedAt: now, UpdatedAt: now}).Error)
+	require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sh","-c","true"]`, CreatedAt: now, UpdatedAt: now}).Error)
 
 	taskID := uuid.New()
 	require.NoError(t, db.Create(&models.Task{ID: taskID, JobID: jobID, AtomID: atomID, Name: "process", CreatedAt: now, UpdatedAt: now}).Error)

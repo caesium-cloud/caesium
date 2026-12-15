@@ -169,7 +169,7 @@ describe("TaskDetailPanel", () => {
           task_id: "task-cache",
           atom_id: "atom-1",
           engine: "docker",
-          image: "alpine:3.23",
+          image: "alpine:3.25",
           command: ["echo", "cache"],
           status: "cached",
           cache_hit: true,

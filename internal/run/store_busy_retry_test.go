@@ -209,7 +209,7 @@ func seedContentionJobAndTask(t *testing.T, db *gorm.DB) (models.Job, models.Tas
 	atom := models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","ok"]`,
 		CreatedAt: now,
 		UpdatedAt: now,

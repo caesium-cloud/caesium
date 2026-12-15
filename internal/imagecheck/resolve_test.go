@@ -37,7 +37,7 @@ func TestResolver_CachesWithinTTL(t *testing.T) {
 	r := NewResolver(WithEngineDigestFunc(models.AtomEngineDocker, fn))
 
 	for range 3 {
-		got, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", time.Minute)
+		got, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", time.Minute)
 		require.NoError(t, err)
 		assert.Equal(t, "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", got)
 	}
@@ -78,14 +78,14 @@ func TestResolver_ReresolvesAfterTTL(t *testing.T) {
 		WithClock(func() time.Time { return now }),
 	)
 
-	got, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", time.Minute)
+	got, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, "sha256:a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e", got)
 
 	// Advance the clock past the TTL: a fresh resolution must happen, and a
 	// moved tag must surface its new digest (the correctness invariant).
 	now = now.Add(2 * time.Minute)
-	got, err = r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", time.Minute)
+	got, err = r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, "sha256:16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4", got)
 	assert.Equal(t, int32(2), calls.Load())
@@ -110,7 +110,7 @@ func TestResolver_BackendErrorFallsBack(t *testing.T) {
 	}
 	r := NewResolver(WithEngineDigestFunc(models.AtomEngineDocker, fn))
 
-	_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", time.Minute)
+	_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", time.Minute)
 	assert.ErrorIs(t, err, ErrDigestUnavailable, "a backend error must surface as ErrDigestUnavailable so callers fall back to the tag")
 }
 
@@ -125,7 +125,7 @@ func TestResolver_NegativeCachingAvoidsReprobe(t *testing.T) {
 	// Several checks in quick succession must hit the backend only once: the
 	// failure is negatively cached so an unreachable registry is not hammered.
 	for range 5 {
-		_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", time.Minute)
+		_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", time.Minute)
 		assert.ErrorIs(t, err, ErrDigestUnavailable)
 	}
 	assert.Equal(t, int32(1), calls.Load(), "a failed resolution must be negatively cached, not re-probed every check")
@@ -154,18 +154,18 @@ func TestResolver_NegativeCacheExpires(t *testing.T) {
 
 	// Positive TTL 1h -> negative window caps at 1m.
 	const posTTL = time.Hour
-	_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", posTTL)
+	_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", posTTL)
 	assert.ErrorIs(t, err, ErrDigestUnavailable)
 
 	// Within the (capped) negative window: no re-probe.
 	now = now.Add(30 * time.Second)
-	_, err = r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", posTTL)
+	_, err = r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", posTTL)
 	assert.ErrorIs(t, err, ErrDigestUnavailable)
 	assert.Equal(t, int32(1), calls.Load(), "negative entry must still be valid at 30s")
 
 	// Past the 1m negative cap: re-resolve, and a recovered registry now hits.
 	now = now.Add(2 * time.Minute)
-	got, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", posTTL)
+	got, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", posTTL)
 	require.NoError(t, err)
 	assert.Equal(t, "sha256:f6e09cc89f85dcd21d987a4c4af142fe5bbb741de93d375af548f1d4f1d2063b", got)
 	assert.Equal(t, int32(2), calls.Load())
@@ -183,7 +183,7 @@ func TestResolver_NonSha256Rejected(t *testing.T) {
 	}
 	r := NewResolver(WithEngineDigestFunc(models.AtomEngineDocker, fn))
 
-	_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.23", time.Minute)
+	_, err := r.Resolve(context.Background(), models.AtomEngineDocker, "alpine:3.25", time.Minute)
 	assert.ErrorIs(t, err, ErrDigestUnavailable)
 }
 
@@ -204,11 +204,11 @@ func TestResolver_UnwiredEngineUnavailable(t *testing.T) {
 	// An engine explicitly unwired (nil DigestFunc) must report unavailable
 	// rather than panic or return an empty digest.
 	r := NewResolver(WithEngineDigestFunc(models.AtomEngineKubernetes, nil))
-	_, err := r.Resolve(context.Background(), models.AtomEngineKubernetes, "alpine:3.23", time.Minute)
+	_, err := r.Resolve(context.Background(), models.AtomEngineKubernetes, "alpine:3.25", time.Minute)
 	assert.ErrorIs(t, err, ErrDigestUnavailable)
 
 	// And an engine the resolver has never heard of.
-	_, err = r.Resolve(context.Background(), models.AtomEngine("firecracker"), "alpine:3.23", time.Minute)
+	_, err = r.Resolve(context.Background(), models.AtomEngine("firecracker"), "alpine:3.25", time.Minute)
 	assert.ErrorIs(t, err, ErrDigestUnavailable)
 }
 

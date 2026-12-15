@@ -282,14 +282,14 @@ steps:
 	// The clearing step is omitted on fresh named volumes, and not merely
 	// because there is nothing to clear: Docker populates a fresh named volume
 	// from the image of the container that mounts it FIRST, so putting the
-	// alpine:3.23 step in front of the checkout would create /src root-owned
+	// alpine:3.25 step in front of the checkout would create /src root-owned
 	// (that image has no /src) and the reagent role behind it could not write to
 	// it. Letting a reagent image touch the volume first is what makes the image's
 	// own ownership apply.
 	checkoutDeps := ""
 	if !f.freshVolumes {
 		fmt.Fprintf(b, `  - name: prepare
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command: ["sh", "-c", "find /src -mindepth 1 -delete && echo cleared"]
     volumeMounts:
@@ -1187,7 +1187,7 @@ volumes:
       %s
 steps:
   - name: prepare
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command: ["sh", "-c", "find /src -mindepth 1 -delete && echo cleared"]
     volumeMounts:

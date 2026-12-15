@@ -53,7 +53,7 @@ func newHaltFixture(t *testing.T) *haltFixture {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	f := &haltFixture{db: db, store: store, jobID: jobID, runID: runRecord.ID, atom: atom, tasks: map[string]*models.Task{}}
@@ -260,7 +260,7 @@ func TestHaltUnstartedTasksLeavesStartedFanOutGroupAlone(t *testing.T) {
 	require.NoError(t, db.Create(&models.Job{ID: jobID, Alias: "halt-group"}).Error)
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	fail := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID, Name: "fail", Position: 0, Type: "task", TriggerRule: jobdefschema.TriggerRuleAllSuccess}
@@ -311,7 +311,7 @@ func TestHaltUnstartedTasksSkipsUnexpandedTemplateOfHaltedProducer(t *testing.T)
 	require.NoError(t, db.Create(&models.Job{ID: jobID, Alias: "halt-template"}).Error)
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	fail := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID, Name: "fail", Position: 0, Type: "task", TriggerRule: jobdefschema.TriggerRuleAllSuccess}

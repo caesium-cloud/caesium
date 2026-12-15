@@ -51,7 +51,7 @@ type LineageFixture = {
   }>;
 };
 
-const shellImage = "debian:12-slim";
+const shellImage = "debian:13-slim";
 
 test("operator can inspect a dataset-keyed downstream lineage graph", async ({ page, request }) => {
   test.slow();

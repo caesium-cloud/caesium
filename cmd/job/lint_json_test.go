@@ -30,7 +30,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hi"]
 `), 0o644))
 
@@ -177,7 +177,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hi"]
 `
 }

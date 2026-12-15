@@ -159,7 +159,7 @@ trigger:
     expression: %q%s
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, alias, cronExpr, timezoneConfig, taskCmd)
 }
@@ -427,7 +427,7 @@ trigger:
     path: /webhook/%s
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hi"]
 `, alias, alias)
 

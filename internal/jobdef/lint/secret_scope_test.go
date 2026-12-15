@@ -20,7 +20,7 @@ func scopedLintDef(alias, namespace string, env map[string]string) schema.Defini
 		Kind:       schema.KindJob,
 		Metadata:   schema.Metadata{Alias: alias, Namespace: namespace},
 		Trigger:    schema.Trigger{Configuration: map[string]any{"secret": "secret://env/LINT_HOOK"}},
-		Steps:      []schema.Step{{Name: "run", Image: "alpine:3.23", Spec: container.Spec{Env: env}}},
+		Steps:      []schema.Step{{Name: "run", Image: "alpine:3.25", Spec: container.Spec{Env: env}}},
 	}
 }
 

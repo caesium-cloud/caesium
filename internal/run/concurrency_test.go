@@ -57,7 +57,7 @@ func TestCancelRunTransitionsRunTasksAndLease(t *testing.T) {
 	require.NoError(t, db.Create(&models.Atom{
 		ID:        atomID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["true"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -85,9 +85,9 @@ func TestCancelRunTransitionsRunTasksAndLease(t *testing.T) {
 		UpdatedAt: now.Add(-time.Minute),
 	}).Error)
 	for _, row := range []models.TaskRun{
-		{ID: uuid.New(), JobRunID: runID, TaskID: taskPending, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, Status: string(TaskStatusPending), CreatedAt: now, UpdatedAt: now},
-		{ID: uuid.New(), JobRunID: runID, TaskID: taskRunning, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, Status: string(TaskStatusRunning), ClaimedBy: "node-a", CreatedAt: now, UpdatedAt: now},
-		{ID: uuid.New(), JobRunID: runID, TaskID: taskSucceeded, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, Status: string(TaskStatusSucceeded), CreatedAt: now, UpdatedAt: now},
+		{ID: uuid.New(), JobRunID: runID, TaskID: taskPending, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, Status: string(TaskStatusPending), CreatedAt: now, UpdatedAt: now},
+		{ID: uuid.New(), JobRunID: runID, TaskID: taskRunning, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, Status: string(TaskStatusRunning), ClaimedBy: "node-a", CreatedAt: now, UpdatedAt: now},
+		{ID: uuid.New(), JobRunID: runID, TaskID: taskSucceeded, AtomID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, Status: string(TaskStatusSucceeded), CreatedAt: now, UpdatedAt: now},
 	} {
 		require.NoError(t, db.Create(&row).Error)
 	}

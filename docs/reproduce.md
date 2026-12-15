@@ -61,7 +61,7 @@ caesium reproduce <run-id> --job-id <job-id> --task <task> [flags]
 | `--platform string` | none | no | Platform to use when pulling the image, for example `linux/amd64`. |
 | `--diff` | `false` | no | Compare reproduced output markers against recorded output. |
 | `--shell` | `false` | no | Open an interactive `/bin/sh` shell in the reconstructed environment. |
-| `--shell-image ref` | `busybox:1.36.1-musl` | no | With `--shell`: image whose static BusyBox is injected when the target image has no `/bin/sh`. Empty disables the fallback. |
+| `--shell-image ref` | `busybox:1.38.0-musl` | no | With `--shell`: image whose static BusyBox is injected when the target image has no `/bin/sh`. Empty disables the fallback. |
 | `--image ref` | none | no | Override the image for fix testing. Marks the output `OVERRIDDEN`. |
 | `--resolve-secrets` | `false` | no | Resolve `secret://` refs via local providers. Default is omit and warn. |
 

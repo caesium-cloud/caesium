@@ -233,7 +233,7 @@ func assertPartitionUniquenessEnforced(t *testing.T, conn *gorm.DB) {
 			TaskID:         taskID,
 			AtomID:         uuid.New(),
 			Engine:         models.AtomEngineDocker,
-			Image:          "alpine:3.23",
+			Image:          "alpine:3.25",
 			Command:        `["echo","hi"]`,
 			Status:         "pending",
 			PartitionIndex: index,

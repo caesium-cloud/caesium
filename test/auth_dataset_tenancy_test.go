@@ -44,7 +44,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: load
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh","-c","echo b6"]
     datasets:
       produces:
@@ -395,7 +395,7 @@ metadata:
     expression: "0 0 31 2 *"
 steps:
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo \"##caesium::output {\\\"wm\\\":\\\"%s\\\"}\""]
     datasets:
 %s      produces:

@@ -67,7 +67,7 @@ volumes:
               password: %s
 steps:
   - name: work
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo work"]
     volumeMounts:
       - volume: data

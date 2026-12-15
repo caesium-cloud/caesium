@@ -326,7 +326,7 @@ the real surface — no unit-test-on-the-handler substitute:
    retry/backoff config be applied, or is single-shot the right debug-loop
    default (current lean)?
 4. **`--shell` on distroless images.** *Resolved:* `--shell-image`
-   (default `busybox:1.36.1`) injects a static BusyBox into a created copy of
+   (default `busybox:1.38.0`) injects a static BusyBox into a created copy of
    the target container; see [`../reproduce.md`](../reproduce.md).
 5. **Explain integration.** *Resolved:* the descriptor returns the redacted
    `hash_input_blob` and a `mini_why` naming which fields differ from the

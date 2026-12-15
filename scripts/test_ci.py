@@ -405,7 +405,7 @@ class WorkflowTests(unittest.TestCase):
                             if step.get("id") == "dependencies")
         browser = next(step for step in JOBS["ui-e2e"]["steps"]
                        if step.get("id") == "playwright")
-        self.assertEqual(setup_node["with"]["node-version"], "24")
+        self.assertEqual(setup_node["with"]["node-version"], "26")
         self.assertEqual(setup_node["with"]["cache"], "npm")
         self.assertEqual(setup_node["with"]["cache-dependency-path"], "ui/package-lock.json")
         self.assertEqual(dependencies["working-directory"], "ui")
@@ -2472,9 +2472,9 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
                       "digest": child_id, "platform": {"os": "linux", "architecture": "amd64"}}
         index = json.dumps({"schemaVersion": 2, "manifests": [descriptor] * (2 if fault == "ambiguous" else 1)}).encode()
         index_ref = "docker.io/library/alpine@sha256:" + hashlib.sha256(index).hexdigest()
-        task_supplier_ref = "docker.io/library/alpine:3.23@" + index_ref.split("@")[1]
-        production_task_supplier_ref = "docker.io/library/alpine:3.23@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0"
-        kind_supplier_ref = "kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5"
+        task_supplier_ref = "docker.io/library/alpine:3.25@" + index_ref.split("@")[1]
+        production_task_supplier_ref = "docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+        kind_supplier_ref = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
         self.assertIn("kind_image_supplier_ref = " + repr(kind_supplier_ref), code)
         self.assertEqual(code.count("task_image_supplier_ref = " + repr(production_task_supplier_ref)), 1)
         # Registry bytes are synthetic in this hermetic daemon. Rebind only
@@ -2504,11 +2504,11 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
                 if ref == podman["child_ref"]:
                     return json.dumps([{"Id": podman["config_id"], "Os": "linux", "Architecture": "amd64",
                                         "RepoDigests": [podman["index_ref"]]}])
-                self.assertIn(ref, (task_supplier_ref, "alpine:3.23", child_ref, kind_supplier_ref))
+                self.assertIn(ref, (task_supplier_ref, "alpine:3.25", child_ref, kind_supplier_ref))
                 identity = kind_id if ref == kind_supplier_ref else loaded_id if ref == child_ref else index_ref.split("@")[1]
-                if fault == "pulled-daemon" and ref in (task_supplier_ref, "alpine:3.23"):
+                if fault == "pulled-daemon" and ref in (task_supplier_ref, "alpine:3.25"):
                     identity = "sha256:" + "ef" * 32
-                if ref == "alpine:3.23":
+                if ref == "alpine:3.25":
                     alias_inspections += 1
                     if (fault == "retag" and alias_inspections == 3
                             or fault == "retag-before" and alias_inspections == 2
@@ -2516,7 +2516,7 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
                         identity = "sha256:" + "ef" * 32
                 value = [{"Id": identity, "Os": "linux", "Architecture": "arm64" if fault == "platform" else "amd64",
                           "RepoDigests": [index_ref],
-                          "RepoTags": ["alpine:3.23"] if task_alias_loaded or ref == "alpine:3.23" else []}]
+                          "RepoTags": ["alpine:3.25"] if task_alias_loaded or ref == "alpine:3.25" else []}]
                 if ref == task_supplier_ref:
                     if fault == "repo-digest":
                         value[0]["RepoDigests"] = ["alpine@sha256:" + "12" * 32]
@@ -2535,7 +2535,7 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
             podman["log"].append(("command-call", args))
             if args == ["docker", "pull", "--platform", "linux/amd64", podman["child_ref"]]:
                 return 0
-            if args == ["docker", "tag", task_supplier_ref, "alpine:3.23"]:
+            if args == ["docker", "tag", task_supplier_ref, "alpine:3.25"]:
                 self.assertFalse(task_alias_loaded)
                 tags.append(args)
                 return 0
@@ -2559,7 +2559,7 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
             self.assertEqual(args[:3], ["docker", "buildx", "build"])
             self.assertEqual(args[3:11], ["--platform", "linux/amd64", "--network", "none",
                                         "--provenance=false", "--sbom=false", "--output", args[10]])
-            self.assertEqual(args[11:], ["-t", "alpine:3.23", "-"])
+            self.assertEqual(args[11:], ["-t", "alpine:3.25", "-"])
             self.assertTrue(args[10].startswith("type=docker,dest="))
             self.assertEqual(input, "FROM docker.io/library/" + child_ref + "\n")
             self.assertTrue(text and check)
@@ -2576,7 +2576,7 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
                        "oci-layout": b'{"imageLayoutVersion":"1.0.0"}',
                        "index.json": json.dumps({"schemaVersion": 2, "manifests": [archive_descriptor]}).encode(),
                        "manifest.json": json.dumps([{"Config": config_path,
-                            "RepoTags": ["foreign:3.23" if fault == "tag" else "alpine:3.23"], "Layers": []}]).encode()}
+                            "RepoTags": ["foreign:3.23" if fault == "tag" else "alpine:3.25"], "Layers": []}]).encode()}
             if fault == "closure":
                 del entries[child_path]
             if fault == "missing-config":
@@ -2682,11 +2682,11 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
             self.assertEqual(receipt["docker_image_id"], inputs["task_docker_image_id"])
             self.assertEqual(inputs["task_image_supplier_ref"], task_supplier_ref)
             self.assertEqual(inputs["kind_image_supplier_ref"], kind_supplier_ref)
-            self.assertEqual(inputs["task_image_ref"], "alpine:3.23")
-            self.assertEqual(inputs["kind_image_ref"], "kindest/node:v1.36.1")
+            self.assertEqual(inputs["task_image_ref"], "alpine:3.25")
+            self.assertEqual(inputs["kind_image_ref"], "kindest/node:v1.37.0")
             self.assertEqual(inputs["kind_image_id"], kind_id)
             self.assertEqual(receipt["supplier_ref"], task_supplier_ref)
-            self.assertEqual(receipt["preserved_tag_alias"], "alpine:3.23")
+            self.assertEqual(receipt["preserved_tag_alias"], "alpine:3.25")
             self.assertEqual(receipt["index_ref"], index_ref)
             self.assertEqual(receipt["manifest_id"], child_id)
             self.assertEqual(receipt["config_id"], config_id)
@@ -2707,11 +2707,11 @@ class SystemSuiteLaneWiringTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             self.assertEqual(task_pulls, [["docker", "pull", "--platform", "linux/amd64", ref]
                                          for ref in (kind_supplier_ref, task_supplier_ref)])
-            self.assertEqual(tags, [] if task_alias_loaded else [["docker", "tag", task_supplier_ref, "alpine:3.23"]])
+            self.assertEqual(tags, [] if task_alias_loaded else [["docker", "tag", task_supplier_ref, "alpine:3.25"]])
             image_inspections = [entry[1][3] for entry in podman["log"]
                                  if entry[0] == "command-output" and entry[1][:3] == ["docker", "image", "inspect"]]
-            self.assertEqual(image_inspections, [podman["child_ref"], task_supplier_ref, "alpine:3.23",
-                                                child_ref, "alpine:3.23", "alpine:3.23", kind_supplier_ref])
+            self.assertEqual(image_inspections, [podman["child_ref"], task_supplier_ref, "alpine:3.25",
+                                                child_ref, "alpine:3.25", "alpine:3.25", kind_supplier_ref])
 
     def test_podman_resolution_proof_survives_later_failure(self):
         for fault in ("metadata", "export-command", "input-write"):
@@ -3493,8 +3493,8 @@ class ReleaseQualificationWiringTests(unittest.TestCase):
         for job, arch in (("images", "amd64"), ("images-arm64", "arm64")):
             runs = [step.get("run", "") for step in JOBS[job]["steps"]]
             self.assertIn(f"scripts/ci-cli-smoke.sh /tmp/caesium-linux-{arch} {arch}", runs)
-        for job, arch, runner in (("cli-darwin-arm64", "arm64", "macos-15"),
-                                  ("cli-darwin-amd64", "amd64", "macos-15-intel")):
+        for job, arch, runner in (("cli-darwin-arm64", "arm64", "macos-26"),
+                                  ("cli-darwin-amd64", "amd64", "macos-26-intel")):
             self.assertEqual(JOBS[job]["runs-on"], runner)
             runs = [step.get("run", "") for step in JOBS[job]["steps"]]
             self.assertIn(f"bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-{arch} {arch}", runs)

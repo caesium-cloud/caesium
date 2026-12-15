@@ -337,7 +337,7 @@ func newPartitionsFixture(t *testing.T, instances int) *partitionsFixture {
 		ID: jobID, Alias: "fanout-http-" + uuid.NewString()[:8], CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.Atom{
-		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23",
+		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25",
 		Command: `["echo","ok"]`, CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.Task{
@@ -352,7 +352,7 @@ func newPartitionsFixture(t *testing.T, instances int) *partitionsFixture {
 	for i := range instances {
 		rows = append(rows, models.TaskRun{
 			ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: atomID,
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`,
 			Status: "pending", Attempt: 1, MaxAttempts: 1,
 			PartitionValue: fmt.Sprintf("p-%d", i), PartitionIndex: i, PartitionCount: instances,
 			CreatedAt: now, UpdatedAt: now,

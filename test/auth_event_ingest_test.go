@@ -53,7 +53,7 @@ trigger:
       - type: %s%s
 steps:
   - name: record
-    image: busybox:1.36.1%s
+    image: busybox:1.38.0%s
     command: ["sh", "-c", "echo a6"]
 `, alias, namespace, eventType, patternExtra, s.a6EngineLine())
 }
@@ -81,7 +81,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: read
-    image: busybox:1.36.1%s
+    image: busybox:1.38.0%s
     command: ["sh", "-c", "echo a6"]
     datasets:
       consumes:

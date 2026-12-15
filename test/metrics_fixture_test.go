@@ -19,7 +19,7 @@ import (
 // TestPinnedContainerImageVersionsAreConsistent) scans this file's source
 // text for non-canonical base-image refs, so this constant is the ONLY place
 // a metrics fixture may spell the image.
-const metricsFixtureImage = "alpine:3.23"
+const metricsFixtureImage = "alpine:3.25"
 
 // metricsMarkerLine renders one ##caesium::metrics marker line exactly as it
 // would appear on a step's real stdout: the marker stem followed by a flat
@@ -96,7 +96,7 @@ func metricsProducerStepForDataset(stepName, dataset string, lines ...map[string
 
 // TestMetricsProducerStepEmitsCanonicalMarkerYAML is a pure logic self-test
 // for this fixture (no live server needed): it pins the exact marker/YAML
-// shape Stream A/B/C scenarios rely on — the canonical alpine:3.23 image, the
+// shape Stream A/B/C scenarios rely on — the canonical alpine:3.25 image, the
 // "##caesium::metrics" stem, the dataset field, and the last-write-wins
 // multi-line join — so a change to the escaping or formatting here fails
 // loudly at the fixture instead of silently corrupting every scenario that
@@ -107,7 +107,7 @@ func TestMetricsProducerStepEmitsCanonicalMarkerYAML(t *testing.T) {
 		map[string]any{"rowCount": 101},
 	)
 	require.NoError(t, err)
-	assert.Contains(t, step, "image: alpine:3.23")
+	assert.Contains(t, step, "image: alpine:3.25")
 	assert.Contains(t, step, "name: emit")
 	assert.Contains(t, step, `echo '##caesium::metrics {\"dataset\":\"orders\",\"rowCount\":100}'`)
 	assert.Contains(t, step, `echo '##caesium::metrics {\"dataset\":\"orders\",\"rowCount\":101}'`)

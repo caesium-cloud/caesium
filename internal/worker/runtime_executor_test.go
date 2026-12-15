@@ -378,7 +378,7 @@ func TestRuntimeExecutorAppliesAtomSpecSecretsParamsAndOutputs(t *testing.T) {
 			atomModel := &models.Atom{
 				ID:        uuid.New(),
 				Engine:    models.AtomEngineDocker,
-				Image:     "alpine:3.23",
+				Image:     "alpine:3.25",
 				Command:   `["sh","-c","true"]`,
 				Spec:      datatypes.JSON(specBytes),
 				CreatedAt: now,
@@ -386,7 +386,7 @@ func TestRuntimeExecutorAppliesAtomSpecSecretsParamsAndOutputs(t *testing.T) {
 			}
 			require.NoError(t, db.Create(atomModel).Error)
 
-			predAtom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+			predAtom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
 			require.NoError(t, db.Create(predAtom).Error)
 			predTask := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: predAtom.ID, Name: "extract", CreatedAt: now, UpdatedAt: now}
 			task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atomModel.ID, Name: "load", CreatedAt: now, UpdatedAt: now}
@@ -512,7 +512,7 @@ func TestRuntimeExecutorInterpolatesParamRefsInStepEnv(t *testing.T) {
 	atomModel := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","true"]`,
 		Spec:      datatypes.JSON(specBytes),
 		CreatedAt: now,
@@ -601,7 +601,7 @@ func TestRuntimeExecutorMissingParamRefFailsClosed(t *testing.T) {
 	atomModel := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","true"]`,
 		Spec:      datatypes.JSON(specBytes),
 		CreatedAt: now,
@@ -691,7 +691,7 @@ func testRuntimeExecutorQuarantinedDescriptorParamEnv(t *testing.T, interpolatio
 	atomModel := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","true"]`,
 		Spec:      datatypes.JSON(specBytes),
 		CreatedAt: now,
@@ -797,7 +797,7 @@ func seedSchemaValidationTaskRun(t *testing.T, schemaValidation string) (*models
 	atom := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","test"]`,
 		CreatedAt: now,
 		UpdatedAt: now,

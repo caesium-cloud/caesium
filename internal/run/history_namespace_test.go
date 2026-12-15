@@ -132,7 +132,7 @@ func TestWhyBaselineIgnoresUnreadableRuns(t *testing.T) {
 	started := time.Now().UTC().Add(-30 * time.Minute)
 	taskRun := func(runID uuid.UUID, status TaskStatus, mutate func(*models.TaskRun)) *models.TaskRun {
 		row := &models.TaskRun{ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(), Engine: "docker",
-			Image: "busybox:1.36.1", Command: "true", Status: string(status), HashInputBlob: blob, Hash: "h-" + runID.String(), StartedAt: &started}
+			Image: "busybox:1.38.0", Command: "true", Status: string(status), HashInputBlob: blob, Hash: "h-" + runID.String(), StartedAt: &started}
 		if mutate != nil {
 			mutate(row)
 		}

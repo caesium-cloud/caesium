@@ -27,7 +27,7 @@ volumes:
 steps:
   - name: prepare-artifact
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -41,7 +41,7 @@ steps:
 
   - name: verify-artifact
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [prepare-artifact]
     command:
       - sh
@@ -58,7 +58,7 @@ steps:
 
   - name: publish-manifest
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [verify-artifact]
     command:
       - sh

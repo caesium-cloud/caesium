@@ -140,13 +140,13 @@ func (s *IntegrationTestSuite) TestAuthSharedObjectsConfinedToNamespaces() {
 
 	// --- agent profiles ---------------------------------------------------
 	profileBody := func(namespace, n string) string {
-		return fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.36.1"}`, namespace, n)
+		return fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.38.0"}`, namespace, n)
 	}
 	finProfile := create(admin, "/v1/agentprofiles", profileBody("finance", name("prof-fin")))
 	sharedProfile := create(admin, "/v1/agentprofiles", profileBody("*", name("prof-shared")))
 	mktProfile := create(mktOperator, "/v1/agentprofiles", profileBody("marketing", name("prof-mkt")))
-	s.requireNSStatus(http.StatusOK, http.MethodPatch, "/v1/agentprofiles/"+mktProfile, mktOperator, `{"image":"busybox:1.36.1"}`)
-	s.requireNSStatus(http.StatusForbidden, http.MethodPatch, "/v1/agentprofiles/"+sharedProfile, mktOperator, `{"image":"busybox:1.36.1"}`)
+	s.requireNSStatus(http.StatusOK, http.MethodPatch, "/v1/agentprofiles/"+mktProfile, mktOperator, `{"image":"busybox:1.38.0"}`)
+	s.requireNSStatus(http.StatusForbidden, http.MethodPatch, "/v1/agentprofiles/"+sharedProfile, mktOperator, `{"image":"busybox:1.38.0"}`)
 	s.requireNSStatus(http.StatusForbidden, http.MethodDelete, "/v1/agentprofiles/"+finProfile, mktOperator, "")
 	s.requireNSStatus(http.StatusForbidden, http.MethodPost, "/v1/agentprofiles", mktOperator, profileBody("*", name("prof-denied")))
 
@@ -214,7 +214,7 @@ func (s *IntegrationTestSuite) TestSharedObjectsRejectUndeclaredNamespace() {
 	for _, call := range []struct{ path, body string }{
 		{"/v1/notifications/channels", fmt.Sprintf(`{"namespace":%q,"name":"d4-undeclared-ch-%d","type":"webhook","config":{}}`, undeclared, stamp)},
 		{"/v1/notifications/policies", fmt.Sprintf(`{"namespace":%q,"name":"d4-undeclared-pol-%d","channel_id":%q,"event_types":["run_failed"]}`, undeclared, stamp, shared)},
-		{"/v1/agentprofiles", fmt.Sprintf(`{"namespace":%q,"name":"d4-undeclared-prof-%d","image":"busybox:1.36.1"}`, undeclared, stamp)},
+		{"/v1/agentprofiles", fmt.Sprintf(`{"namespace":%q,"name":"d4-undeclared-prof-%d","image":"busybox:1.38.0"}`, undeclared, stamp)},
 	} {
 		status, out := post(call.path, call.body)
 		s.Require().Equal(http.StatusBadRequest, status, "%s: %s", call.path, out)

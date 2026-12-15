@@ -638,7 +638,7 @@ namespaces:
 	now := time.Now().UTC()
 	seedPendingTask := func(ns, alias string) (uuid.UUID, uuid.UUID) {
 		job := createNamespacedJob(t, db, alias, ns, nil)
-		atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+		atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
 		require.NoError(t, db.Create(atom).Error)
 		task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "step", CreatedAt: now, UpdatedAt: now}
 		require.NoError(t, db.Create(task).Error)
@@ -649,7 +649,7 @@ namespaces:
 			TaskID:    task.ID,
 			AtomID:    atom.ID,
 			Engine:    models.AtomEngineDocker,
-			Image:     "alpine:3.23",
+			Image:     "alpine:3.25",
 			Command:   `["true"]`,
 			Status:    string(TaskStatusPending),
 			CreatedAt: now,
@@ -703,7 +703,7 @@ namespaces:
 	targets := make([]target, total)
 	for i := range total {
 		job := createNamespacedJob(t, db, "conc-task-"+uuid.NewString()[:8], "quota-a", nil)
-		atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+		atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
 		require.NoError(t, db.Create(atom).Error)
 		task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "step", CreatedAt: now, UpdatedAt: now}
 		require.NoError(t, db.Create(task).Error)
@@ -714,7 +714,7 @@ namespaces:
 			TaskID:    task.ID,
 			AtomID:    atom.ID,
 			Engine:    models.AtomEngineDocker,
-			Image:     "alpine:3.23",
+			Image:     "alpine:3.25",
 			Command:   `["true"]`,
 			Status:    string(TaskStatusPending),
 			CreatedAt: now,

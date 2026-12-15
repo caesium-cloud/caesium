@@ -256,18 +256,18 @@ volumes:
         pvc: caesium-lint-volumes-test-rwx
 steps:
   - name: seed
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     next: [writer-one, writer-two]
   - name: writer-one
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
     volumeMounts:
       - volume: shared
         path: /data
   - name: writer-two
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
     volumeMounts:
@@ -297,14 +297,14 @@ volumes:
         pvc: caesium-lint-volumes-test-rwx
 steps:
   - name: prepare
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     next: [checkout]
     volumeMounts:
       - volume: shared
         path: /data
   - name: checkout
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [prepare]
     volumeMounts:
@@ -334,18 +334,18 @@ volumes:
         pvc: caesium-lint-volumes-test-rwx
 steps:
   - name: seed
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     next: [writer-root, writer-reports]
   - name: writer-root
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
     volumeMounts:
       - volume: shared
         path: /data
   - name: writer-reports
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
     volumeMounts:
@@ -387,12 +387,12 @@ volumes:
         pvc: caesium-lint-volumes-test-rwx
 steps:
   - name: seed
-    image: alpine:3.23
+    image: alpine:3.25
     engine: %s
     command: ["sh", "-c", "true"]
     next: [writer-a, writer-b]
   - name: writer-a
-    image: alpine:3.23
+    image: alpine:3.25
     engine: %s
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
@@ -401,7 +401,7 @@ steps:
         path: /data
         subPath: a
   - name: writer-b
-    image: alpine:3.23
+    image: alpine:3.25
     engine: %s
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
@@ -437,12 +437,12 @@ volumes:
         pvc: caesium-lint-volumes-test-rwx
 steps:
   - name: seed
-    image: alpine:3.23
+    image: alpine:3.25
     engine: docker
     command: ["sh", "-c", "true"]
     next: [writer-a, writer-b]
   - name: writer-a
-    image: alpine:3.23
+    image: alpine:3.25
     engine: docker
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
@@ -451,7 +451,7 @@ steps:
         path: /data
         subPath: shared-region
   - name: writer-b
-    image: alpine:3.23
+    image: alpine:3.25
     engine: docker
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
@@ -479,12 +479,12 @@ volumes:
         bind: /tmp/caesium-lint-volumes-podman-bind
 steps:
   - name: seed
-    image: alpine:3.23
+    image: alpine:3.25
     engine: podman
     command: ["sh", "-c", "true"]
     next: [writer-a, writer-b]
   - name: writer-a
-    image: alpine:3.23
+    image: alpine:3.25
     engine: podman
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
@@ -493,7 +493,7 @@ steps:
         path: /data
         subPath: a
   - name: writer-b
-    image: alpine:3.23
+    image: alpine:3.25
     engine: podman
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
@@ -516,11 +516,11 @@ trigger:
     expression: "0 * * * *"
 steps:
   - name: seed
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     next: [writer-one, writer-two]
   - name: writer-one
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
     mounts:
@@ -528,7 +528,7 @@ steps:
         source: caesium-lint-raw-volume-test
         target: /data
   - name: writer-two
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [seed]
     mounts:

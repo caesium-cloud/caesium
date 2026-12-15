@@ -39,7 +39,7 @@ test("many pipelines stay individually reachable through the pipeline filter", a
     kind: "Job",
     metadata: { alias: `scale-list-${batchId}-${String(i).padStart(2, "0")}` },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "noop", image: "alpine:3.23", command: ["sh", "-c", "true"] }],
+    steps: [{ name: "noop", image: "alpine:3.25", command: ["sh", "-c", "true"] }],
   })) as unknown as FixtureDefinition[];
 
   await applyDefinitions(request, ...defs);
@@ -222,7 +222,7 @@ test("long log output remains fully reachable through the log viewer's search fi
     steps: [
       {
         name: "emit",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", `i=1; while [ "$i" -le ${lineCount} ]; do echo "scale-log-line-$i"; i=$((i + 1)); done`],
       },
     ],

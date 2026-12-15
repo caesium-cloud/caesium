@@ -152,7 +152,7 @@ func TestStartAndRegisterTasksPropagatePriority(t *testing.T) {
 	atom := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","priority"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -283,7 +283,7 @@ func TestRegisterTaskPersistsInitialExecutionDescriptorEnvelope(t *testing.T) {
 	atom := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineKubernetes,
-		Image:     "busybox:1.36.1",
+		Image:     "busybox:1.38.0",
 		Command:   `["sh","-c","echo hi"]`,
 		Spec:      specJSON,
 		CreatedAt: now,
@@ -451,13 +451,13 @@ func TestStorePersistsRunState(t *testing.T) {
 	atomA := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","a"]`,
 	}
 	atomB := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","b"]`,
 	}
 	require.NoError(t, db.Create(atomA).Error)
@@ -684,7 +684,7 @@ func TestCompleteSucceedsWithRunningTaskRun(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`}
 	task := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID}
 	require.NoError(t, db.Create(atom).Error)
 	require.NoError(t, db.Create(task).Error)
@@ -714,7 +714,7 @@ func TestCompleteSucceedsWithPendingOutstandingPredecessors(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`}
 	task := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID}
 	require.NoError(t, db.Create(atom).Error)
 	require.NoError(t, db.Create(task).Error)
@@ -738,7 +738,7 @@ func TestCompleteFinalizesWhenAllTaskRunsAreTerminal(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`}
 	task := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID}
 	require.NoError(t, db.Create(atom).Error)
 	require.NoError(t, db.Create(task).Error)
@@ -769,19 +769,19 @@ func TestCompleteTaskSkipsFallbackWhenJobHasEdges(t *testing.T) {
 	atomA := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","a"]`,
 	}
 	atomB := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","b"]`,
 	}
 	atomC := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","c"]`,
 	}
 	require.NoError(t, db.Create(atomA).Error)
@@ -883,7 +883,7 @@ func TestRegisterTaskPersistsSchemaValidationConfig(t *testing.T) {
 	atom := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","test"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -943,7 +943,7 @@ func TestRegisterTaskPersistsReplaySafeSnapshot(t *testing.T) {
 	atom := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","test"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -1014,7 +1014,7 @@ func TestRegisterTasksBatchesReadyEventsAndSkipsExisting(t *testing.T) {
 	atom := &models.Atom{
 		ID:        uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["echo","batch"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -1071,7 +1071,7 @@ func TestRegisterTasksReturnsMissingJobRunError(t *testing.T) {
 
 	store := NewStore(db)
 	task := &models.Task{ID: uuid.New(), JobID: uuid.New(), AtomID: uuid.New()}
-	atom := &models.Atom{ID: task.AtomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23"}
+	atom := &models.Atom{ID: task.AtomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25"}
 
 	err := store.RegisterTasks(uuid.New(), []RegisterTaskInput{
 		{Task: task, Atom: atom, OutstandingPredecessors: 0},
@@ -1092,7 +1092,7 @@ func TestBatchEventQuarantineStampUsesRunAndTaskMarkers(t *testing.T) {
 	require.NoError(t, db.First(&jobRun, "id = ?", runID).Error)
 
 	now := time.Now().UTC()
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","b"]`, CreatedAt: now, UpdatedAt: now}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","b"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atom).Error)
 	taskB := &models.Task{ID: uuid.New(), JobID: jobRun.JobID, AtomID: atom.ID, Name: "batch-b", CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(taskB).Error)
@@ -1169,7 +1169,7 @@ func TestClaimAwareTaskLifecycleMethods(t *testing.T) {
 	atom := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","a"]`,
 	}
 	require.NoError(t, db.Create(atom).Error)
@@ -1234,7 +1234,7 @@ func TestCompleteTaskWithOutput(t *testing.T) {
 	atomModel := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hello"]`,
 	}
 	require.NoError(t, db.Create(atomModel).Error)
@@ -1288,7 +1288,7 @@ func TestCompleteTaskWithNilOutput(t *testing.T) {
 	atomModel := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hello"]`,
 	}
 	require.NoError(t, db.Create(atomModel).Error)
@@ -1333,7 +1333,7 @@ func TestRetryTaskClearsPreviousExecutionArtifacts(t *testing.T) {
 	atomModel := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hello"]`,
 	}
 	require.NoError(t, db.Create(atomModel).Error)
@@ -1397,13 +1397,13 @@ func TestPredecessorOutputs(t *testing.T) {
 	atomA := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","a"]`,
 	}
 	atomB := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","b"]`,
 	}
 	require.NoError(t, db.Create(atomA).Error)
@@ -1479,13 +1479,13 @@ func TestPredecessorHashes(t *testing.T) {
 	atomA := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","a"]`,
 	}
 	atomB := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","b"]`,
 	}
 	require.NoError(t, db.Create(atomA).Error)
@@ -1546,8 +1546,8 @@ func TestPredecessorHashesUsesEffectiveHash(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atomA := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","a"]`}
-	atomB := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","b"]`}
+	atomA := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","a"]`}
+	atomB := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","b"]`}
 	require.NoError(t, db.Create(atomA).Error)
 	require.NoError(t, db.Create(atomB).Error)
 
@@ -1595,13 +1595,13 @@ func TestPredecessorHashesIncludesCachedPredecessors(t *testing.T) {
 	atomA := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","a"]`,
 	}
 	atomB := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","b"]`,
 	}
 	require.NoError(t, db.Create(atomA).Error)
@@ -1681,7 +1681,7 @@ func TestRegisterTaskSnapshotsResolvedCacheConfig(t *testing.T) {
 	atom := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","cache"]`,
 	}
 	require.NoError(t, db.Create(atom).Error)
@@ -1722,7 +1722,7 @@ func TestCompleteTaskWithBranchSkipLeavesOneSuccessJoinRunnable(t *testing.T) {
 	atom := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","ok"]`,
 	}
 	require.NoError(t, db.Create(atom).Error)
@@ -1796,7 +1796,7 @@ func TestCompleteTaskWithBranchSkipSkipsAllSuccessJoin(t *testing.T) {
 	atom := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","ok"]`,
 	}
 	require.NoError(t, db.Create(atom).Error)
@@ -1859,7 +1859,7 @@ func seedClaimedTaskRun(t *testing.T, store *Store, nodeID string) uuid.UUID {
 		TaskID:         uuid.New(),
 		AtomID:         uuid.New(),
 		Engine:         models.AtomEngineDocker,
-		Image:          "alpine:3.23",
+		Image:          "alpine:3.25",
 		Status:         string(TaskStatusRunning),
 		ClaimedBy:      nodeID,
 		ClaimExpiresAt: &expires,
@@ -1955,7 +1955,7 @@ func TestBatchedPredecessorDecrement(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	root := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID, Name: "root"}
@@ -2023,7 +2023,7 @@ func TestBatchedPredecessorDecrement_TriggerRuleFilter(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	// Two predecessors feeding a join with triggerRule=one_success.
@@ -2079,7 +2079,7 @@ func TestSkipPropagation_MultiLevel(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	// DAG: root --(branch)--> branchA --> midA --> tail
@@ -2147,7 +2147,7 @@ func registerSingleTaskRun(t *testing.T, store *Store, db *gorm.DB) (runID, task
 	atom := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hi"]`,
 	}
 	require.NoError(t, db.Create(atom).Error)
@@ -2174,7 +2174,7 @@ func TestSetTaskHashWithBlobPersistsBlobAndDigest(t *testing.T) {
 
 	runID, taskID := registerSingleTaskRun(t, store, db)
 
-	blob := datatypes.JSON(`{"blobVersion":1,"hash":"abc","image":"alpine:3.23"}`)
+	blob := datatypes.JSON(`{"blobVersion":1,"hash":"abc","image":"alpine:3.25"}`)
 	require.NoError(t, store.SetTaskHashWithBlob(runID, taskID, "abc", "sha256:deadbeef", blob))
 
 	var got models.TaskRun

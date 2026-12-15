@@ -31,7 +31,7 @@ func TestQuarantineColumnsDefaultFalse(t *testing.T) {
 		TaskID:    taskID,
 		AtomID:    uuid.New(),
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["true"]`,
 		Status:    "pending",
 		CreatedAt: now,

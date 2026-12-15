@@ -56,7 +56,7 @@ func newTenancyFixture(t *testing.T) *tenancyFixture {
 	f.mktJob = f.job(t, "mkt-producer", "marketing")
 	f.finJob = f.job(t, "fin-producer", "finance")
 	f.atom = uuid.New()
-	require.NoError(t, conn.Create(&models.Atom{ID: f.atom, Engine: models.AtomEngineDocker, Image: "alpine:3.23"}).Error)
+	require.NoError(t, conn.Create(&models.Atom{ID: f.atom, Engine: models.AtomEngineDocker, Image: "alpine:3.25"}).Error)
 	f.mktTask, f.finTask = uuid.New(), uuid.New()
 	require.NoError(t, conn.Create(&models.Task{ID: f.mktTask, JobID: f.mktJob, AtomID: f.atom, Name: "load"}).Error)
 	require.NoError(t, conn.Create(&models.Task{ID: f.finTask, JobID: f.finJob, AtomID: f.atom, Name: "load"}).Error)
@@ -294,7 +294,7 @@ func TestTenancyUnrestrictedBodiesAreUnchanged(t *testing.T) {
 func (f *tenancyFixture) metricSample(t *testing.T, runID, taskID uuid.UUID, value float64, at time.Duration) uuid.UUID {
 	t.Helper()
 	taskRun := models.TaskRun{ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: f.atom, Engine: models.AtomEngineDocker,
-		Image: "alpine:3.23", Command: "[]", Status: "succeeded"}
+		Image: "alpine:3.25", Command: "[]", Status: "succeeded"}
 	// task_runs is unique on (job_run_id, task_id): one task run per sample
 	// needs its own task row.
 	task := models.Task{ID: uuid.New(), JobID: f.mktJob, AtomID: f.atom, Name: "load-" + uuid.NewString()}

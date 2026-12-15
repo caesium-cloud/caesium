@@ -22,7 +22,7 @@ trigger:
 steps:
   - name: list-files
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -32,7 +32,7 @@ steps:
 
   - name: process-file
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema:
       type: object
       properties:
@@ -56,7 +56,7 @@ steps:
 
   - name: publish
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     inputSchema:
       process-file:
         required: [file]

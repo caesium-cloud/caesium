@@ -36,7 +36,7 @@ type BlameFixture = {
   }>;
 };
 
-const neutralShellImage = "debian:12-slim";
+const neutralShellImage = "debian:13-slim";
 const firstCommit = "1111111111111111111111111111111111111111";
 const secondCommit = "2222222222222222222222222222222222222222";
 

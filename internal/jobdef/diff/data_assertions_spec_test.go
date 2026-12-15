@@ -37,7 +37,7 @@ func assertionsDefinition(onViolation, release, onUpstreamHold string) schema.De
 		Steps: []schema.Step{{
 			Name:    "load",
 			Engine:  schema.EngineDocker,
-			Image:   "alpine:3.23",
+			Image:   "alpine:3.25",
 			Command: []string{"sh", "-c", "echo load"},
 			Datasets: &schema.StepDatasets{
 				Produces: []schema.ProducedDataset{{

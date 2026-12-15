@@ -34,8 +34,8 @@ import uuid
 MODULE = 'github.com/caesium-cloud/caesium'
 IMAGE_RE = re.compile(r'sha256:[0-9a-f]{64}')
 HASH_RE = re.compile(r'[0-9a-f]{64}')
-PINNED_TASK_SUPPLIER_REF = 'docker.io/library/alpine:3.23@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0'
-PINNED_KIND_SUPPLIER_REF = 'kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5'
+PINNED_TASK_SUPPLIER_REF = 'docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc'
+PINNED_KIND_SUPPLIER_REF = 'kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5'
 LABEL_OWNER = 'caesium.coverage.owner'
 LABEL_RUN = 'caesium.coverage.run'
 
@@ -1324,9 +1324,9 @@ def validate_inputs(inputs, selected):
     require(inputs.get('platform') in ('linux/amd64', 'linux/arm64'), 'explicit supported input platform required')
     if 'task_docker_image_id' in inputs:
         require(IMAGE_RE.fullmatch(inputs['task_docker_image_id']), 'invalid separate task Docker index identity')
-    require(inputs.get('task_image_ref') == 'alpine:3.23',
+    require(inputs.get('task_image_ref') == 'alpine:3.25',
             'task image must retain the serialized Alpine archive alias')
-    require(inputs.get('kind_image_ref') == 'kindest/node:v1.36.1',
+    require(inputs.get('kind_image_ref') == 'kindest/node:v1.37.0',
             'kind image must retain the serialized node archive alias')
     require(inputs.get('task_image_supplier_ref') == PINNED_TASK_SUPPLIER_REF,
             'task supplier must use the committed immutable Alpine index identity')

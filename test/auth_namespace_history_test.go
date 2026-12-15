@@ -810,7 +810,7 @@ func (s *IntegrationTestSuite) legacyFanoutWhyDefinition(alias, namespace string
 		return schema.Step{
 			Name:    name,
 			Engine:  engine,
-			Image:   "busybox:1.36.1",
+			Image:   "busybox:1.38.0",
 			Command: []string{"sh", "-c", command},
 		}
 	}

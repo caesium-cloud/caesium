@@ -19,7 +19,7 @@ export function holdDefinition(
     steps: [
       {
         name: "produce",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         engine: "docker",
         command: [
           "sh",
@@ -58,7 +58,7 @@ export function consumerDefinition(
     steps: [
       {
         name: "consume",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         engine: "docker",
         command: ["sh", "-c", "echo consumed"],
         datasets: { consumes: [source], produces: [{ name: output }] },

@@ -57,34 +57,34 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: fail
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo fail failing; exit 1"]
     next: [cleanup, strict, gate]
   - name: independent
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo independent ran"]
   - name: cleanup
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo cleanup ran"]
     dependsOn: [fail]
     triggerRule: all_done
   - name: strict
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo strict ran"]
     dependsOn: [fail]
   - name: gate
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo gate ran"]
     dependsOn: [fail]
     triggerRule: all_done
     next: [after-gate]
   - name: after-gate
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo after-gate ran"]
     dependsOn: [gate]
     next: [late-cleanup]
   - name: late-cleanup
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo late cleanup ran"]
     dependsOn: [after-gate]
     triggerRule: all_done

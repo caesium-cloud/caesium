@@ -19,7 +19,7 @@ main server, run this executable in an owned builder container:
 ```sh
 /fixture-bin/git-source init --repo /fixture/coverage.git \
   --alias "coverage-git-$ID" --source-id "coverage-git-$ID" \
-  --image alpine:3.23 --url "git://$GIT_ALIAS:9418/coverage.git"
+  --image alpine:3.25 --url "git://$GIT_ALIAS:9418/coverage.git"
 ```
 
 The image reference must already exist in the parent-validated task inventory.

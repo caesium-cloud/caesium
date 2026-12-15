@@ -231,11 +231,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: head
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","exit 1"]
     next: [tail]
   - name: tail
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo never"]
 `, alias)
 	dir := s.writeJobManifest(manifest)

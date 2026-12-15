@@ -253,7 +253,7 @@ func seedMetricTaskRun(t *testing.T, conn *gorm.DB, status string, quarantine bo
 	require.NoError(t, conn.Create(&trigger).Error)
 	job := models.Job{ID: uuid.New(), Alias: "metrics-" + uuid.NewString(), TriggerID: trigger.ID}
 	require.NoError(t, conn.Create(&job).Error)
-	atom := models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23"}
+	atom := models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25"}
 	require.NoError(t, conn.Create(&atom).Error)
 	task := models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "load"}
 	require.NoError(t, conn.Create(&task).Error)

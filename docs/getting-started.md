@@ -119,7 +119,7 @@ local image store. Override the socket or CLI if your setup differs:
 
 ## 2. Write your first job
 
-Save this as `nightly-etl.job.yaml` — it's [`docs/examples/minimal.job.yaml`](examples/minimal.job.yaml) in the repo, three sequential steps on the pinned `alpine:3.23` image:
+Save this as `nightly-etl.job.yaml` — it's [`docs/examples/minimal.job.yaml`](examples/minimal.job.yaml) in the repo, three sequential steps on the pinned `alpine:3.25` image:
 
 ```yaml
 apiVersion: v1
@@ -133,13 +133,13 @@ trigger:
     timezone: "UTC"
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extracting data"]
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo transforming data"]
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo loading data"]
 ```
 

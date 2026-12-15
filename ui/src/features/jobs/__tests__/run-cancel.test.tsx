@@ -31,7 +31,7 @@ function task(partial: Partial<TaskRun> & Pick<TaskRun, "id" | "status">): TaskR
     task_id: partial.id,
     atom_id: "atom-1",
     engine: "docker",
-    image: "alpine:3.23",
+    image: "alpine:3.25",
     command: ["true"],
     created_at: stamp,
     updated_at: stamp,

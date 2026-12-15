@@ -236,7 +236,7 @@ func (s *IntegrationTestSuite) TestConnectorsRead() {
 	s.Require().Equal(*startup.ProviderRPCBefore, *startup.ProviderRPCAfter)
 	s.Require().True(startup.LogCanaryAbsent)
 	s.Require().True(startup.StrictParserErrorObserved)
-	s.Require().Equal("1.49.0", startup.SDK)
+	s.Require().Equal("1.53.0", startup.SDK)
 	s.Require().Equal("1.9.1", startup.CLI)
 	s.Require().Equal("1.32.0", startup.Server)
 	s.Require().Equal(ready["sdk"], startup.SDK)
@@ -491,7 +491,7 @@ func mustConnectorJSON(t *testing.T, value any) []byte {
 func (s *IntegrationTestSuite) connectorReadCorrelation(viewer, scoped createdAPIKey) {
 	s.T().Helper()
 	for _, alias := range []string{"connector-fixture-publish", "connector-fixture-notify"} {
-		manifest := fmt.Sprintf("apiVersion: v1\nkind: Job\nmetadata:\n  alias: %s\n  concurrency:\n    maxRuns: 1\n    strategy: queue\ntrigger:\n  type: cron\n  configuration:\n    cron: '0 0 1 1 *'\nsteps:\n  - name: work\n    image: alpine:3.23\n    command: [sh, -c, 'sleep 8; echo connector-http']\n", alias)
+		manifest := fmt.Sprintf("apiVersion: v1\nkind: Job\nmetadata:\n  alias: %s\n  concurrency:\n    maxRuns: 1\n    strategy: queue\ntrigger:\n  type: cron\n  configuration:\n    cron: '0 0 1 1 *'\nsteps:\n  - name: work\n    image: alpine:3.25\n    command: [sh, -c, 'sleep 8; echo connector-http']\n", alias)
 		dir := s.writeJobManifest(manifest)
 		defer os.RemoveAll(dir)
 		s.runCLI("job", "apply", "--path", dir, "--server", s.caesiumURL)

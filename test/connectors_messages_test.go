@@ -186,7 +186,7 @@ func (s *IntegrationTestSuite) TestConnectorsMessages() {
 	var readiness map[string]any
 	s.messageFixtureControl(http.MethodGet, "/health", nil, &readiness)
 	s.Require().Equal(true, readiness["ready"], "Temporal server alone is not a ready fixture")
-	s.Require().Equal("1.49.0", readiness["sdk"])
+	s.Require().Equal("1.53.0", readiness["sdk"])
 	s.Require().Equal("1.32.0", readiness["server"])
 	configPath := os.Getenv("CAESIUM_CONNECTORS_FIXTURE_CONFIG")
 	if configPath == "" {

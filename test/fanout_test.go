@@ -108,11 +108,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"a\",\"b\",\"c\"]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo partition=$CAESIUM_PARTITION && echo json=$CAESIUM_PARTITION_JSON && echo '##caesium::output {\"saw\": \"'$CAESIUM_PARTITION'\"}'"]
     dependsOn: [list]
     fanOut:
@@ -121,7 +121,7 @@ steps:
       onEmpty: fail
     next: [publish]
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo done"]
     dependsOn: [process]
 `, alias)
@@ -189,11 +189,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo no-partitions"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo should-not-run"]
     dependsOn: [list]
     fanOut:
@@ -202,7 +202,7 @@ steps:
       onEmpty: skip
     next: [publish]
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo still-ran"]
     dependsOn: [process]
     triggerRule: all_done
@@ -234,11 +234,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [%s]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo x"]
     dependsOn: [list]
     fanOut:
@@ -270,7 +270,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -278,7 +278,7 @@ steps:
         echo '##caesium::partitions [{"key":"a","dependsOn":["b"]},{"key":"b","dependsOn":["a"]}]'
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo x"]
     dependsOn: [list]
     fanOut:
@@ -311,11 +311,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo no-partitions"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo should-not-run"]
     dependsOn: [list]
     fanOut:
@@ -346,7 +346,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -354,7 +354,7 @@ steps:
         echo '##caesium::partitions [{"key":"a"},{"key":"b","dependsOn":["a"]},{"key":"c","dependsOn":["b"]}]'
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo partition=$CAESIUM_PARTITION"]
     dependsOn: [list]
     fanOut:
@@ -391,7 +391,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -399,7 +399,7 @@ steps:
         echo '##caesium::partitions [{"key":"ok"},{"key":"bad"},{"key":"dep","dependsOn":["bad"]}]'
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "if [ \"$CAESIUM_PARTITION\" = bad ]; then exit 1; fi; echo ok"]
     dependsOn: [list]
     fanOut:
@@ -407,7 +407,7 @@ steps:
       maxPartitions: 8
       failurePolicy: continue
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo done"]
     dependsOn: [process]
     triggerRule: all_done
@@ -496,11 +496,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"keep\",\"fail\"]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "if [ \"$CAESIUM_PARTITION\" = fail ]; then exit 1; fi; echo ok"]
     dependsOn: [list]
     fanOut:
@@ -509,7 +509,7 @@ steps:
       failurePolicy: continue
     next: [publish]
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo done"]
     dependsOn: [process]
     triggerRule: all_done
@@ -590,11 +590,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [{\"key\":\"b\",\"dependsOn\":[\"a\"]},{\"key\":\"a\"}]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "if [ \"$CAESIUM_PARTITION\" = a ]; then exit 1; fi; echo ok"]
     dependsOn: [list]
     fanOut:
@@ -693,11 +693,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"a\",\"b\",\"c\"]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo partition=$CAESIUM_PARTITION"]
     dependsOn: [list]
     fanOut:
@@ -1475,7 +1475,7 @@ func (s *IntegrationTestSuite) TestFanOutOrderedGroupRetryDrivesDependents() {
 		// `continue`, not fail_fast: the independent sibling must be allowed to
 		// finish so the retry can prove it is NOT re-executed.
 		FanOutOpts: []string{"failurePolicy: continue"},
-		// `date +%s` is epoch seconds in alpine:3.23's shell, and containers
+		// `date +%s` is epoch seconds in alpine:3.25's shell, and containers
 		// share the host clock, so this compares against the same clock the
 		// test waits on below.
 		ConsumerCmd: fmt.Sprintf(`if [ "$CAESIUM_PARTITION" = a ] && [ "$(date +%%s)" -lt %d ]; then

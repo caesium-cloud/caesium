@@ -231,7 +231,7 @@ func seedPostgresDeadlineFixture(t *testing.T, db *gorm.DB, caseName string) pos
 	require.NoError(t, db.Create(runRecord).Error)
 
 	atomModel := &models.Atom{
-		ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23",
+		ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25",
 		Command: `["true"]`, CreatedAt: now, UpdatedAt: now,
 	}
 	require.NoError(t, db.Create(atomModel).Error)

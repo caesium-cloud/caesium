@@ -154,7 +154,7 @@ curl http://localhost:8080/health
 
 The console is at [http://localhost:8080](http://localhost:8080). From a clone, `just run` builds and starts the same thing from source.
 
-**3. Run a job locally, then apply it.** Start with [docs/examples/minimal.job.yaml](docs/examples/minimal.job.yaml), three sequential steps on the public `alpine:3.23` image. The Acme pipeline above needs images you build yourself.
+**3. Run a job locally, then apply it.** Start with [docs/examples/minimal.job.yaml](docs/examples/minimal.job.yaml), three sequential steps on the public `alpine:3.25` image. The Acme pipeline above needs images you build yourself.
 
 ```bash
 curl -LO https://raw.githubusercontent.com/caesium-cloud/caesium/master/docs/examples/minimal.job.yaml

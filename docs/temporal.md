@@ -3,7 +3,7 @@
 > Status: Operator guide. Uses the shipped `POST /v1/jobs/:id/run` idempotency
 > contract ([job-definitions.md](job-definitions.md#starting-runs-from-other-systems-outcomes-and-idempotency))
 > and event triggers ([design/event-triggers.md](design/event-triggers.md)).
-> The optional connector adapter compiles `go.temporal.io/sdk` v1.49.0.
+> The optional connector adapter compiles `go.temporal.io/sdk` v1.53.0.
 > With `CAESIUM_CONNECTORS_ENABLED` left at its default false, the process dials
 > no Temporal server, starts no worker, and needs no Temporal credentials.
 > The patterns below are not a plugin; they are how the two fit together over
@@ -366,7 +366,7 @@ trigger:
       order_id: "$.order_id"
 steps:
   - name: refresh
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo refreshing facts for order $CAESIUM_PARAM_ORDER_ID"]
 ```
 

@@ -149,7 +149,7 @@ RUN set -eu; \
 # Runtime: release-shaped alpine image with the instrumented binary. No dockerd,
 # no published port, no testfault tag, no performance driver.
 # ---------------------------------------------------------------------------
-FROM alpine:3.23 AS coverage
+FROM alpine:3.25 AS coverage
 ARG CAESIUM_REVISION=""
 LABEL org.opencontainers.image.revision="${CAESIUM_REVISION}"
 RUN apk add --no-cache ca-certificates libuv lz4-libs sqlite-libs tzdata wget && \

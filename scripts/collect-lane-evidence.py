@@ -1151,7 +1151,7 @@ CONNECTORS_BROWSER = (
     "real queued delegation promotes one admission and joins existing run data, receipt and scoped evidence to typed workflow relationships",
     "opaque external-only work has no inferred Caesium runs, receipts, lineage or freshness",
 )
-CONNECTORS_PINS = {"sdk": "1.49.0", "cli": "1.9.1", "server": "1.32.0"}
+CONNECTORS_PINS = {"sdk": "1.53.0", "cli": "1.9.1", "server": "1.32.0"}
 CONNECTORS_FLAGS = {"CAESIUM_CONNECTORS_ENABLED": "true", "CAESIUM_AUTH_MODE": "api-key",
                     "CAESIUM_RUN_QUEUE_ENABLED": "true", "CAESIUM_RUN_QUEUE_DEQUEUER_ENABLED": "true"}
 CONNECTORS_SAFE_FLAGS = set(CONNECTORS_FLAGS) | {

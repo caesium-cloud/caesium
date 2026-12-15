@@ -86,7 +86,7 @@ func seedFanOutTaskRun(t *testing.T, alias string, fanOutConfig string, part pkg
 	job := &models.Job{ID: uuid.New(), Alias: alias, TriggerID: trigger.ID, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(job).Error)
 
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sh","-c","true"]`, CreatedAt: now, UpdatedAt: now}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sh","-c","true"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atomModel).Error)
 
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atomModel.ID, Name: "shard", CreatedAt: now, UpdatedAt: now}
@@ -274,7 +274,7 @@ func seedProducerTaskRun(t *testing.T, alias string) fanOutTaskRunFixture {
 	job := &models.Job{ID: uuid.New(), Alias: alias, TriggerID: trigger.ID, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(job).Error)
 
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sh","-c","true"]`, CreatedAt: now, UpdatedAt: now}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sh","-c","true"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atomModel).Error)
 
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atomModel.ID, Name: "list", CreatedAt: now, UpdatedAt: now}
@@ -308,7 +308,7 @@ func seedProducerWithConsumer(t *testing.T, alias string) fanOutTaskRunFixture {
 	foJSON, err := json.Marshal(jobdefschema.FanOut{From: f.task.Name, MaxPartitions: 16})
 	require.NoError(t, err)
 
-	consumerAtom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sh","-c","true"]`}
+	consumerAtom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sh","-c","true"]`}
 	require.NoError(t, f.db.Create(consumerAtom).Error)
 	consumer := &models.Task{
 		ID: uuid.New(), JobID: f.task.JobID, AtomID: consumerAtom.ID, Name: "process",

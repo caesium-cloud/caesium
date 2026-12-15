@@ -19,7 +19,7 @@ const DefaultShell = "/bin/sh"
 
 // DefaultShellImage is the image whose static BusyBox is injected when the
 // target image has no usable shell (see --shell-image).
-const DefaultShellImage = "busybox:1.36.1-musl"
+const DefaultShellImage = "busybox:1.38.0-musl"
 
 // Puller pulls the image reference selected for local reproduction.
 type Puller interface {

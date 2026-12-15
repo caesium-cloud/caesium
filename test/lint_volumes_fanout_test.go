@@ -173,11 +173,11 @@ volumes:
         %s
 steps:
   - name: discover
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"a\",\"b\"]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     dependsOn: [discover]
     fanOut:

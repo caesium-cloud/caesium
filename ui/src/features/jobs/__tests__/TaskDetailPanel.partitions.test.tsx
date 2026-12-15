@@ -122,7 +122,7 @@ const runTask: TaskRun = {
   task_id: "task-fanned",
   atom_id: "atom-1",
   engine: "docker",
-  image: "alpine:3.23",
+  image: "alpine:3.25",
   command: ["echo", "partition"],
   status: "succeeded",
   partition_count: 3,

@@ -266,7 +266,7 @@ trigger:
       item_id: $.item.id
 steps:
   - name: record
-    image: debian:12-slim
+    image: debian:13-slim
     command: ["sh", "-c", "echo event-cli"]
 `, alias, eventType, source)
 }

@@ -123,18 +123,18 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo extract"]
     next: [load]
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     env:
       MODE: "${CAESIUM_PARAM_MODE}"
     command: ["sh","-c","echo load"]
     dependsOn: [extract]
     next: [publish]
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo publish"]
     dependsOn: [load]
 `, alias))
@@ -321,7 +321,7 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: deploy
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo deploy ${CAESIUM_PARAM_MODE}"]
 `, alias, replaySafeLine)
 }

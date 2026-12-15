@@ -83,7 +83,7 @@ func TestExecutionWritesAddressOneFanOutInstance(t *testing.T) {
 	atomModel := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hello"]`,
 	}
 	require.NoError(t, db.Create(atomModel).Error)
@@ -174,7 +174,7 @@ func TestTaskRunsForTaskAndFailureAttribution(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","hi"]`}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","hi"]`}
 	require.NoError(t, db.Create(atomModel).Error)
 	task := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atomModel.ID, Name: "process"}
 	require.NoError(t, db.Create(task).Error)

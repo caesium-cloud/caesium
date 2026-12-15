@@ -26,7 +26,7 @@ trigger:
     cron: "0 2 * * *"
 steps:
   - name: emit
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo %s"]
 `, alias, marker)
 	dir := s.writeJobManifest(manifest)

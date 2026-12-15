@@ -165,7 +165,7 @@ load_image() {
 # Recheck after cluster startup, immediately before import; no changed tag can
 # enter this topology under an earlier receipt.
 if [[ "${CAESIUM_CONNECTORS_REUSE_IMAGES:-false}" == true ]]; then verify_reuse_images; fi
-for ref in "$server_image" "$fixture_image" "$runner_image" busybox:1.36.1; do
+for ref in "$server_image" "$fixture_image" "$runner_image" busybox:1.38.0; do
   docker image inspect "$ref" >/dev/null 2>&1 || docker pull "$ref"
   load_image "$ref"
 done

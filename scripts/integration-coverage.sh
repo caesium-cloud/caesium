@@ -413,7 +413,7 @@ trigger:
     cron: "0 0 31 2 *"
 steps:
   - name: sample
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema: { type: object, properties: { rows: { type: string } } }
     command: ["sh", "-c", "sleep 2; echo coverage-task-log; echo '##caesium::output {\"rows\": \"1\"}'"]
 YAML

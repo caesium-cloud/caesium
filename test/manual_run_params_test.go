@@ -48,7 +48,7 @@ metadata: {alias: %s}
 trigger: {type: http, configuration: {path: %s}}
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: [echo, safe]
 `, alias, alias))
 	defer os.RemoveAll(dir)

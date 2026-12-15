@@ -90,7 +90,7 @@ activities because it is the platform they have. Two things follow:
   `POST /v1/jobs/:id/run` accepts an `Idempotency-Key` and reports queued and
   skipped starts instead of an empty `202`. The operator recipe is
   [`temporal.md`](../temporal.md). The optional connector adapter compiles
-  `go.temporal.io/sdk` v1.49.0. With `CAESIUM_CONNECTORS_ENABLED` left at its
+  `go.temporal.io/sdk` v1.53.0. With `CAESIUM_CONNECTORS_ENABLED` left at its
   default false, the process dials no Temporal server, starts no worker, and
   needs no Temporal credentials.
 

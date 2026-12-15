@@ -262,13 +262,13 @@ jobs:
           echo /tmp/actionlint-bin >> "$GITHUB_PATH"
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: '3.15'
       - name: Install kubectl for wrapper contract tests
         run: |
           mkdir -p "$RUNNER_TEMP/wrapper-kubectl"
           cd "$RUNNER_TEMP/wrapper-kubectl"
-          curl -fsSLO --retry 3 https://dl.k8s.io/release/v1.37.1/bin/linux/amd64/kubectl
-          curl -fsSLO --retry 3 https://dl.k8s.io/release/v1.37.1/bin/linux/amd64/kubectl.sha256
+          curl -fsSLO --retry 3 https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl
+          curl -fsSLO --retry 3 https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl.sha256
           echo "$(cat kubectl.sha256)  kubectl" | sha256sum -c -
           chmod +x kubectl
           echo "$RUNNER_TEMP/wrapper-kubectl" >> "$GITHUB_PATH"
@@ -532,13 +532,13 @@ jobs:
   # Native macOS CLI binaries (#418). Canonical's embedded libdqlite is
   # Linux-only, so darwin builds compile via a separate native macOS toolchain
   # path (Apple Clang + mattn/go-sqlite3, no embedded dqlite) and smoke-test
-  # natively on Apple Silicon (macos-15) and Intel (macos-15-intel).
+  # natively on Apple Silicon (macos-26) and Intel (macos-26-intel).
   cli-darwin-arm64:
     permissions:
       contents: read
     needs: [changes]
     if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -548,7 +548,7 @@ jobs:
           cache: true
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Build console UI bundle
@@ -575,7 +575,7 @@ jobs:
       contents: read
     needs: [changes]
     if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.ci == 'true'
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -585,7 +585,7 @@ jobs:
           cache: true
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Build console UI bundle
@@ -781,7 +781,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: UI lint, unit tests, and production build
@@ -937,7 +937,7 @@ jobs:
           name: product-amd64
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Restore Playwright browser cache
@@ -954,8 +954,8 @@ jobs:
       - name: Pre-pull job images
         id: job-images
         run: |
-          docker pull alpine:3.23
-          docker pull debian:12-slim
+          docker pull alpine:3.25
+          docker pull debian:13-slim
       - name: Start Caesium server
         id: server
         run: |
@@ -1206,7 +1206,7 @@ jobs:
           name: product-amd64
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Restore Playwright browser cache
@@ -1223,7 +1223,7 @@ jobs:
       - name: Pre-pull job images
         id: job-images
         run: |
-          docker pull alpine:3.23
+          docker pull alpine:3.25
       - name: Start auth-enabled Caesium server
         id: server
         run: |
@@ -1436,7 +1436,7 @@ jobs:
         run: command -v zstd >/dev/null || sudo apt-get install -y zstd
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Restore Playwright browser cache
@@ -1506,7 +1506,7 @@ jobs:
           name: product-amd64
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Restore Playwright browser cache
@@ -1738,8 +1738,8 @@ jobs:
             kind load image-archive "$RUNNER_TEMP/kind-image.tar"
             rm -f "$RUNNER_TEMP/kind-image.tar"
           }
-          docker pull alpine:3.23
-          kind_load alpine:3.23
+          docker pull alpine:3.25
+          kind_load alpine:3.25
           kind_load caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64
           if [[ "${{ matrix.shard }}" == 4 ]]; then
             for role in git-source tf-discover tf-warm tf-runner; do
@@ -2038,14 +2038,14 @@ jobs:
         with:
           version: v3.22.0
       - name: Pre-pull the task image
-        run: docker pull alpine:3.23
+        run: docker pull alpine:3.25
       - name: Replace every replica on retained volumes
         env:
           CAESIUM_REPLACEMENT_ID: rp-${{ github.run_id }}
           CAESIUM_REPLACEMENT_ARTIFACTS: ${{ github.workspace }}/.tmp/pod-replacement
           CAESIUM_REPLACEMENT_IMAGE: caesiumcloud/caesium:${{ env.IMAGE_TAG }}-amd64
-          CAESIUM_REPLACEMENT_KIND_IMAGE: kindest/node:v1.36.1
-          CAESIUM_REPLACEMENT_TASK_IMAGE: alpine:3.23
+          CAESIUM_REPLACEMENT_KIND_IMAGE: kindest/node:v1.37.0
+          CAESIUM_REPLACEMENT_TASK_IMAGE: alpine:3.25
         run: bash scripts/helm-pod-replacement.sh
       - name: Upload pod-replacement artifacts
         if: always()
@@ -2289,7 +2289,7 @@ jobs:
       - uses: taiki-e/install-action@just
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Restore Playwright browser cache
@@ -2381,10 +2381,10 @@ jobs:
           archive = root / 'task.tar'
           proof = root / 'proof'
           proof.mkdir()
-          kind_image_ref = 'kindest/node:v1.36.1'
-          kind_image_supplier_ref = 'kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5'
-          task_image_ref = 'alpine:3.23'
-          task_image_supplier_ref = 'docker.io/library/alpine:3.23@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0'
+          kind_image_ref = 'kindest/node:v1.37.0'
+          kind_image_supplier_ref = 'kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5'
+          task_image_ref = 'alpine:3.25'
+          task_image_supplier_ref = 'docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc'
           def image(ref, observed=None):
               images = json.loads(subprocess.check_output(['docker', 'image', 'inspect', ref], text=True))
               if observed is not None:
@@ -2845,7 +2845,7 @@ jobs:
             docker save "caesiumcloud/${role}:${{ env.IMAGE_TAG }}-amd64" | podman load
             podman image inspect "caesiumcloud/${role}:${{ env.IMAGE_TAG }}-amd64" >/dev/null
           done
-          podman pull alpine:3.23
+          podman pull alpine:3.25
       - name: Verify real OOM evidence through Podman
         run: bash build/stress/smoke.sh podman caesiumcloud/resource-stress:${{ env.IMAGE_TAG }}-amd64
       - name: Start Caesium with Podman engine
@@ -3476,7 +3476,7 @@ jobs:
 
           Each binary was smoke-tested **natively on its own platform and
           architecture's runner** (\`ubuntu-26.04\` / \`ubuntu-26.04-arm\` in a
-          plain \`ubuntu:24.04\` container, and \`macos-15\` / \`macos-15-intel\`
+          plain \`ubuntu:24.04\` container, and \`macos-26\` / \`macos-26-intel\`
           on bare macOS, no emulation).
 
           ### Container image

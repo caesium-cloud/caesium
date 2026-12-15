@@ -76,7 +76,7 @@ func (s *IntegrationTestSuite) postStart(jobID string) startResponse {
 // quotaDefinition is a policy-free marketing job whose single step runs
 // command. Its cron never fires.
 func (s *IntegrationTestSuite) quotaDefinition(alias, namespace, command string) schema.Definition {
-	step := schema.Step{Name: "work", Image: "alpine:3.23", Command: []string{"sh", "-c", command}}
+	step := schema.Step{Name: "work", Image: "alpine:3.25", Command: []string{"sh", "-c", command}}
 	if s.engineType != "" && s.engineType != "docker" {
 		step.Engine = s.engineType
 	}
@@ -349,11 +349,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"keep\",\"fail\"]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "if [ \"$CAESIUM_PARTITION\" = fail ]; then exit 1; fi; echo ok"]
     dependsOn: [list]
     fanOut:

@@ -25,7 +25,7 @@ const persistedRun: JobRun = {
     task_id: "task-1",
     atom_id: "atom-1",
     engine: "docker",
-    image: "alpine:3.23",
+    image: "alpine:3.25",
     command: ["true"],
     status: "running",
     created_at: "2026-09-14T00:00:00Z",

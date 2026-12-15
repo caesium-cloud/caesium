@@ -9,7 +9,7 @@ test("recovery reads the status of each real run history row before and after re
   await applyDefinitions(request, {
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "history", engine: process.env.CAESIUM_E2E_ENGINE || "docker", image: "alpine:3.23", cache: false, command: ["sh", "-c", 'test "$CAESIUM_PARAM_OUTCOME" = succeeded'] }],
+    steps: [{ name: "history", engine: process.env.CAESIUM_E2E_ENGINE || "docker", image: "alpine:3.25", cache: false, command: ["sh", "-c", 'test "$CAESIUM_PARAM_OUTCOME" = succeeded'] }],
   } as FixtureDefinition);
   const job = await findJobByAlias(request, alias);
   await triggerJob(request, job.id, { params: { OUTCOME: "succeeded" } });

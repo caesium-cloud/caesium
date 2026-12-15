@@ -20,7 +20,7 @@ func chainInput(chain, predHash, predOutput string) cache.HashInput {
 	return cache.HashInput{
 		JobAlias:           "chain-job",
 		TaskName:           "mid",
-		Image:              "alpine:3.23",
+		Image:              "alpine:3.25",
 		Command:            []string{"sh", "-c", "true"},
 		PredecessorHashes:  []string{predHash},
 		PredecessorOutputs: map[string]map[string]string{"upstream": {"token": predOutput}},

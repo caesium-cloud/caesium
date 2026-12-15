@@ -37,7 +37,7 @@ func seedSnap(t *testing.T, db *gorm.DB, jobID uuid.UUID, hash, commit string, a
 		JobID:       jobID,
 		ContentHash: hash,
 		GitCommit:   commit,
-		Tasks:       datatypes.JSON([]byte(`[{"name":"step1","image":"busybox:1.36.1"}]`)),
+		Tasks:       datatypes.JSON([]byte(`[{"name":"step1","image":"busybox:1.38.0"}]`)),
 		Edges:       datatypes.JSON([]byte(`[]`)),
 		CreatedAt:   at,
 	}

@@ -39,7 +39,7 @@ type nsRoutesFixture struct {
 func (s *IntegrationTestSuite) namespacedJobDefinition(alias, namespace string) schema.Definition {
 	step := schema.Step{
 		Name:    "ok",
-		Image:   "busybox:1.36.1",
+		Image:   "busybox:1.38.0",
 		Command: []string{"sh", "-c", "echo namespaced-route-ok"},
 	}
 	if s.engineType != "" && s.engineType != "docker" {
@@ -303,12 +303,12 @@ func (s *IntegrationTestSuite) TestAuthNamespacedSharedObjectsAndTriggers() {
 	// Agent profiles (D4): the object's namespace decides; an incident
 	// resolves only a profile in its own namespace or "*".
 	profileBody := func(namespace, suffix string) string {
-		return fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.36.1"}`, namespace, name("prof-"+suffix))
+		return fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.38.0"}`, namespace, name("prof-"+suffix))
 	}
 	s.requireNSStatus(http.StatusForbidden, http.MethodPost, "/v1/agentprofiles", mktOperator, profileBody("finance", "fin-denied"))
 	mktProfile := decodeID(s, s.requireNSStatus(http.StatusCreated, http.MethodPost, "/v1/agentprofiles", mktOperator, profileBody("marketing", "mkt")))
 	deleteAfter("/v1/agentprofiles/" + mktProfile)
-	s.requireNSStatus(http.StatusOK, http.MethodPatch, "/v1/agentprofiles/"+mktProfile, mktOperator, `{"image":"busybox:1.36.1"}`)
+	s.requireNSStatus(http.StatusOK, http.MethodPatch, "/v1/agentprofiles/"+mktProfile, mktOperator, `{"image":"busybox:1.38.0"}`)
 	finProfile := decodeID(s, s.requireNSStatus(http.StatusCreated, http.MethodPost, "/v1/agentprofiles", admin, profileBody("finance", "fin")))
 	deleteAfter("/v1/agentprofiles/" + finProfile)
 	sharedProfile := decodeID(s, s.requireNSStatus(http.StatusCreated, http.MethodPost, "/v1/agentprofiles", admin, profileBody("*", "shared")))
@@ -316,7 +316,7 @@ func (s *IntegrationTestSuite) TestAuthNamespacedSharedObjectsAndTriggers() {
 	s.requireNSStatus(http.StatusOK, http.MethodGet, "/v1/agentprofiles/"+mktProfile, mktOperator, "")
 	s.requireNSStatus(http.StatusOK, http.MethodGet, "/v1/agentprofiles/"+sharedProfile, mktOperator, "")
 	s.requireNSStatus(http.StatusForbidden, http.MethodGet, "/v1/agentprofiles/"+finProfile, mktOperator, "")
-	s.requireNSStatus(http.StatusForbidden, http.MethodPatch, "/v1/agentprofiles/"+sharedProfile, mktOperator, `{"image":"busybox:1.36.1"}`)
+	s.requireNSStatus(http.StatusForbidden, http.MethodPatch, "/v1/agentprofiles/"+sharedProfile, mktOperator, `{"image":"busybox:1.38.0"}`)
 	s.requireNSStatus(http.StatusForbidden, http.MethodDelete, "/v1/agentprofiles/"+finProfile, mktOperator, "")
 	s.requireNSStatus(http.StatusForbidden, http.MethodDelete, "/v1/agentprofiles/"+sharedProfile, mktOperator, "")
 	s.requireNSStatus(http.StatusOK, http.MethodGet, "/v1/agentprofiles/"+mktProfile, admin, "")

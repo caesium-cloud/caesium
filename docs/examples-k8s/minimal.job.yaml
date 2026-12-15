@@ -16,13 +16,13 @@ trigger:
 steps:
   - name: extract
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extracting data"]
   - name: transform
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo transforming data"]
   - name: load
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo loading data"]

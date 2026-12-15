@@ -1742,7 +1742,7 @@ export const api = {
     const runs: JobRun[] = [];
     const seenIDs = new Set<string>();
     let offset = 0;
-    let total = 0;
+    let total: number;
     let truncated = false;
 
     for (;;) {

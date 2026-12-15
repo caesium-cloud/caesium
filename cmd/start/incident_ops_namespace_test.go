@@ -22,7 +22,7 @@ func patchDefinition(alias, namespace string) schema.Definition {
 		Kind:       schema.KindJob,
 		Metadata:   schema.Metadata{Alias: alias, Namespace: namespace},
 		Trigger:    schema.Trigger{Type: schema.TriggerCron, Configuration: map[string]any{"cron": "0 0 31 2 *"}},
-		Steps:      []schema.Step{{Name: "ok", Engine: schema.EngineDocker, Image: "busybox:1.36.1", Command: []string{"true"}}},
+		Steps:      []schema.Step{{Name: "ok", Engine: schema.EngineDocker, Image: "busybox:1.38.0", Command: []string{"true"}}},
 	}
 }
 

@@ -122,7 +122,7 @@ func (s *WorkerStatusSuite) seedTaskRun(in taskRunSeed) {
 		TaskID:                  uuid.New(),
 		AtomID:                  uuid.New(),
 		Engine:                  models.AtomEngineDocker,
-		Image:                   "alpine:3.23",
+		Image:                   "alpine:3.25",
 		Command:                 `["echo","ok"]`,
 		Status:                  in.status,
 		ClaimedBy:               in.claimedBy,

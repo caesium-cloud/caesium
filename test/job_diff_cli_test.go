@@ -275,7 +275,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: a
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo a"]
     retries: %d
     triggerRule: %s
@@ -284,11 +284,11 @@ steps:
       TOKEN: %q
     next: [%q]
   - name: b
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo b"]
     triggerRule: all_success%s
   - name: c
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo c"]
     triggerRule: all_success
 `, alias, schemaValidation, retries, triggerRule, plain, token, aNext, bEdge)
@@ -305,7 +305,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, alias, command)
 }

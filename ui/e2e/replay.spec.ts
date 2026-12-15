@@ -41,7 +41,7 @@ type ReplayFixture = FixtureDefinition & {
   }>;
 };
 
-const shellImage = "alpine:3.23";
+const shellImage = "alpine:3.25";
 
 test("operator can launch cache-hit replay and sees typed refusals inline", async ({ page, request }) => {
   test.slow();

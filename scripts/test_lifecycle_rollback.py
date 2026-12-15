@@ -47,7 +47,7 @@ printf '%064d  ./info.yaml\\n' 0
 PRELUDE = r"""
 set -euo pipefail
 export PATH="$ART/bin:$PATH"
-LC_ID=lifecycle-rbtest LC_ART="$ART" LC_KUBE="$ART/kubeconfig" LC_TASK=alpine:3.23
+LC_ID=lifecycle-rbtest LC_ART="$ART" LC_KUBE="$ART/kubeconfig" LC_TASK=alpine:3.25
 LC_RUNNER=runner:test LC_PREV=caesiumcloud/caesium:v0.1.0 LC_VALUES=/dev/null LC_CAND_ID=cand ROOT="$ART/root"
 mkdir -p "$ART/cluster-logs"
 lc_case() {

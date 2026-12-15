@@ -101,7 +101,7 @@ func TestListWithholdsUnownedBaselineLastError(t *testing.T) {
 		t.Helper()
 		require.NoError(t, db.Create(&models.TaskRun{
 			ID: uuid.New(), JobRunID: runID, TaskID: task, AtomID: uuid.New(),
-			Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: `["echo"]`,
+			Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: `["echo"]`,
 			Status: "failed", Attempt: 1, DataViolations: datatypes.JSON(violations),
 			CreatedAt: now, UpdatedAt: now,
 		}).Error)

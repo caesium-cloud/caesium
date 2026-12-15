@@ -445,7 +445,7 @@ func seedTaskRun(t *testing.T, db *gorm.DB, in seedTaskRunInput) *models.TaskRun
 		TaskID:                  uuid.New(),
 		AtomID:                  uuid.New(),
 		Engine:                  models.AtomEngineDocker,
-		Image:                   "alpine:3.23",
+		Image:                   "alpine:3.25",
 		Command:                 `["echo","ok"]`,
 		Status:                  in.status,
 		Priority:                in.priority,

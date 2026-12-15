@@ -740,7 +740,7 @@ Full text preserved; checkbox kept; **excluded from Acceptance Criteria**.
       `TestGeneratedSchemaReferenceIsCurrent` rejects hand edits — plus
       `docs/job-definitions.md` and `docs/caesium-job-llm-reference.md` by
       hand; add a `window`-trigger example under `docs/examples/`
-      (`window-deadline.job.yaml`, image pinned to `alpine:3.23`, and referenced
+      (`window-deadline.job.yaml`, image pinned to `alpine:3.25`, and referenced
       from `docs/job-definitions.md` — `TestJobDefinitionsDocReferencesEveryExampleManifest`
       requires it); write **`docs/tour-time-loop.md`** — the 10-minute
       walkthrough: enable the flag, apply the example with a seconds-scale
@@ -918,7 +918,7 @@ Per-stream additions:
   `TestDocsREADMEIndexesEveryTopLevelDoc`,
   `TestPlanningAndHistoricalDocsCarryStatusBanner`, and
   `TestPinnedContainerImageVersionsAreConsistent` (the example uses
-  `alpine:3.23`).
+  `alpine:3.25`).
 - **This plan's checkbox ticked**, the active-wave `## Progress` bullet appended,
   and any cross-linked doc (roadmap/schema/design banner/arc dashboard)
   refreshed in the same PR.

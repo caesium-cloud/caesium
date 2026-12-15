@@ -46,21 +46,21 @@ volumes:
         volume: %[1]s-vol
 steps:
   - name: write-a
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo from-a > /data/marker.txt"]
     volumeMounts:
       - volume: shared
         path: /data
         subPath: a
   - name: write-b
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo from-b > /data/marker.txt"]
     volumeMounts:
       - volume: shared
         path: /data
         subPath: b
   - name: verify-a
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [write-a, write-b]
     command: ["sh", "-c", 'content=$(cat /data/marker.txt 2>/dev/null || echo MISSING); echo "##caesium::output {\"content\": \"$content\"}"']
     volumeMounts:
@@ -69,7 +69,7 @@ steps:
         subPath: a
         readOnly: true
   - name: verify-b
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [write-a, write-b]
     command: ["sh", "-c", 'content=$(cat /data/marker.txt 2>/dev/null || echo MISSING); echo "##caesium::output {\"content\": \"$content\"}"']
     volumeMounts:
@@ -110,7 +110,7 @@ steps:
 // volume used to come up root:root 0755 — a non-root step writing into that
 // same subPath (any image that does not already bake the mount target with
 // its own ownership, e.g. a "prepare"-style step running the stock
-// alpine:3.23 image, per docs/infrastructure-deployment.md's "Volume
+// alpine:3.25 image, per docs/infrastructure-deployment.md's "Volume
 // ownership" section) got EACCES. The fix chmods a NEWLY created
 // sub-directory 0777.
 //
@@ -123,7 +123,7 @@ steps:
 // documented for PVCs) or any package install at run time: unlike an
 // arbitrary uid such as 10001, "nobody" already resolves in Alpine's
 // /etc/passwd, so `su` accepts it with no extra network dependency beyond
-// the alpine:3.23 pull every other scenario in this suite already needs.
+// the alpine:3.25 pull every other scenario in this suite already needs.
 func (s *IntegrationTestSuite) TestDockerVolumeSubPathHelperCreatedDirIsWorldWritable() {
 	if s.engineType != "docker" {
 		s.T().Skipf("docker VolumeMount.SubPath regression test targets the docker engine; engine=%s", s.engineType)
@@ -146,7 +146,7 @@ volumes:
         volume: %[1]s-vol
 steps:
   - name: write-nonroot
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", 'set -e; su nobody -s /bin/sh -c "echo from-nonroot > /data/marker.txt"; content=$(cat /data/marker.txt); echo "##caesium::output {\"content\": \"$content\"}"']
     volumeMounts:
       - volume: fresh

@@ -20,7 +20,7 @@ trigger:
     cron: "* * * * *"
 steps:
 - name: step
-  image: alpine:3.23
+  image: alpine:3.25
 `
 
 	dir := t.TempDir()
@@ -47,7 +47,7 @@ trigger:
     cron: "* * * * *"
 steps:
 - name: step
-  image: alpine:3.23
+  image: alpine:3.25
 `
 	dir := t.TempDir()
 	p1 := filepath.Join(dir, "one.yaml")

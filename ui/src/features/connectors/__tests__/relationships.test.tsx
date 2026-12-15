@@ -203,7 +203,7 @@ describe("local run external links and data evidence", () => {
     if (namespaceOnly) Object.assign(principal, { kind: "user", role: null });
     vi.mocked(api.getSystemFeatures).mockRejectedValue(new ApiError(403, "insufficient permissions", "insufficient_access"));
     vi.spyOn(api, "getJob").mockResolvedValue({ id: "job-1", alias: "publish", labels: {}, annotations: {}, trigger_id: "trigger-1", paused: false, created_at: baseline.created_at, updated_at: baseline.updated_at });
-    vi.spyOn(api, "getJobRun").mockResolvedValue({ ...baseline, tasks: [{ id: "task-run-1", job_run_id: baseline.id, task_id: "task-1", atom_id: "atom-1", engine: "docker", image: "alpine:3.23", command: "echo", status: "succeeded", created_at: baseline.created_at, updated_at: baseline.updated_at, output: { rows: "42", processed_through: "2026-10-17T12:00:00Z" } }] });
+    vi.spyOn(api, "getJobRun").mockResolvedValue({ ...baseline, tasks: [{ id: "task-run-1", job_run_id: baseline.id, task_id: "task-1", atom_id: "atom-1", engine: "docker", image: "alpine:3.25", command: "echo", status: "succeeded", created_at: baseline.created_at, updated_at: baseline.updated_at, output: { rows: "42", processed_through: "2026-10-17T12:00:00Z" } }] });
     vi.spyOn(api, "getReceipt").mockRejectedValue(new Error("No receipt"));
     vi.spyOn(api, "getJobDAG").mockResolvedValue({ job_id: "job-1", nodes: [{ id: "task-1", atom_id: "atom-1" }], edges: [] });
     vi.spyOn(api, "getJobTasks").mockResolvedValue([{ id: "task-1", job_id: "job-1", atom_id: "atom-1", name: "work", retries: 0, retry_delay: 0, retry_backoff: false, trigger_rule: "all_success", created_at: baseline.created_at, updated_at: baseline.updated_at }]);
@@ -213,7 +213,7 @@ describe("local run external links and data evidence", () => {
     // while waiting for a denial, or even issue the global request.
     if (namespaceOnly) vi.mocked(api.getAtoms).mockImplementation(() => new Promise(() => {}));
     show(<RunDetailPage />, client => {
-      if (warmCatalog) client.setQueryData(["atoms"], [{ id: "atom-1", engine: "docker", image: "alpine:3.23", command: "retained-global-command-secret", spec: { token: "retained-global-spec-secret" }, created_at: baseline.created_at, updated_at: baseline.updated_at }]);
+      if (warmCatalog) client.setQueryData(["atoms"], [{ id: "atom-1", engine: "docker", image: "alpine:3.25", command: "retained-global-command-secret", spec: { token: "retained-global-spec-secret" }, created_at: baseline.created_at, updated_at: baseline.updated_at }]);
     });
     const evidence = await screen.findByTestId("run-data-evidence");
     expect(await within(evidence).findByText("publish · produces · publication.output")).toBeVisible();

@@ -10,9 +10,9 @@ test("live execution advances between clock ticks and stops without reloading", 
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
     steps: [
-      { name: "prepare", image: "alpine:3.23", engine: process.env.CAESIUM_E2E_ENGINE || "docker", cache: false, command: ["echo", "ready"] },
-      { name: "process", image: "alpine:3.23", engine: process.env.CAESIUM_E2E_ENGINE || "docker", cache: false, command: ["sh", "-c", "sleep 24; echo done"] },
-      { name: "finish", image: "alpine:3.23", engine: process.env.CAESIUM_E2E_ENGINE || "docker", cache: false, command: ["echo", "finished"] },
+      { name: "prepare", image: "alpine:3.25", engine: process.env.CAESIUM_E2E_ENGINE || "docker", cache: false, command: ["echo", "ready"] },
+      { name: "process", image: "alpine:3.25", engine: process.env.CAESIUM_E2E_ENGINE || "docker", cache: false, command: ["sh", "-c", "sleep 24; echo done"] },
+      { name: "finish", image: "alpine:3.25", engine: process.env.CAESIUM_E2E_ENGINE || "docker", cache: false, command: ["echo", "finished"] },
     ],
   });
   const job = await findJobByAlias(request, alias);

@@ -115,7 +115,7 @@ test("mobile live overlay wraps all counters beside a long pipeline name", async
   await applyDefinitions(request, {
     metadata: { alias }, apiVersion: "v1", kind: "Job",
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "wait-for-inspection", image: "alpine:3.23", cache: false, command: ["sh", "-c", "sleep 12"] }],
+    steps: [{ name: "wait-for-inspection", image: "alpine:3.25", cache: false, command: ["sh", "-c", "sleep 12"] }],
   });
   const job = await findJobByAlias(request, alias);
   await triggerJob(request, job.id);

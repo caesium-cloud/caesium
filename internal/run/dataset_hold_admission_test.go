@@ -35,7 +35,7 @@ func seedConsumerJob(t *testing.T, db *gorm.DB, alias, dataset, onUpstreamHold s
 
 	atomID := uuid.New()
 	require.NoError(t, db.Create(&models.Atom{
-		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`,
 	}).Error)
 
 	now := time.Now().UTC()

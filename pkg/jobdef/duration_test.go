@@ -151,7 +151,7 @@ func TestStepUnmarshalJSONDurationString(t *testing.T) {
 	t.Parallel()
 
 	var step Step
-	err := json.Unmarshal([]byte(`{"name":"extract","image":"alpine:3.23","retryDelay":"1s"}`), &step)
+	err := json.Unmarshal([]byte(`{"name":"extract","image":"alpine:3.25","retryDelay":"1s"}`), &step)
 	require.NoError(t, err)
 	require.Equal(t, time.Second, step.RetryDelay)
 }
@@ -160,7 +160,7 @@ func TestStepUnmarshalJSONDurationNanoseconds(t *testing.T) {
 	t.Parallel()
 
 	var step Step
-	err := json.Unmarshal([]byte(`{"name":"extract","image":"alpine:3.23","retryDelay":1000000000}`), &step)
+	err := json.Unmarshal([]byte(`{"name":"extract","image":"alpine:3.25","retryDelay":1000000000}`), &step)
 	require.NoError(t, err)
 	require.Equal(t, time.Second, step.RetryDelay)
 }
@@ -169,7 +169,7 @@ func TestStepUnmarshalJSONInvalidDurationNamesField(t *testing.T) {
 	t.Parallel()
 
 	var step Step
-	err := json.Unmarshal([]byte(`{"name":"extract","image":"alpine:3.23","retryDelay":"bogus"}`), &step)
+	err := json.Unmarshal([]byte(`{"name":"extract","image":"alpine:3.25","retryDelay":"bogus"}`), &step)
 	require.Error(t, err)
 	require.EqualError(t, err, "retryDelay must be a duration string (e.g. 1s, 30s) or integer nanoseconds")
 	require.NotContains(t, err.Error(), "cannot unmarshal")
@@ -255,7 +255,7 @@ func TestDefinitionJSONDurationRoundTrip(t *testing.T) {
 		},
 		Steps: []Step{{
 			Name:       "extract",
-			Image:      "alpine:3.23",
+			Image:      "alpine:3.25",
 			RetryDelay: time.Second,
 		}},
 	}
@@ -287,7 +287,7 @@ func TestDefinitionJSONDurationStrings(t *testing.T) {
 			"sla": {"duration": "5m"}
 		},
 		"trigger": {"type": "cron", "configuration": {"cron": "0 0 1 1 *"}},
-		"steps": [{"name": "extract", "image": "alpine:3.23", "retries": 1, "retryDelay": "1s"}]
+		"steps": [{"name": "extract", "image": "alpine:3.25", "retries": 1, "retryDelay": "1s"}]
 	}`)
 
 	var def Definition
@@ -317,7 +317,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     retries: 1
     retryDelay: 1s
 `
@@ -338,7 +338,7 @@ func TestDefinitionJSONInvalidDurationDoesNotLeakDecoderInternals(t *testing.T) 
 		"kind": "Job",
 		"metadata": {"alias": "qa-duration-bad"},
 		"trigger": {"type": "cron", "configuration": {"cron": "0 0 1 1 *"}},
-		"steps": [{"name": "extract", "image": "alpine:3.23", "retryDelay": "nope"}]
+		"steps": [{"name": "extract", "image": "alpine:3.25", "retryDelay": "nope"}]
 	}`)
 	var def Definition
 	err := json.Unmarshal(raw, &def)

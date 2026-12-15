@@ -953,7 +953,7 @@ just integration-up
 just integration-test
 ```
 
-It applies a 2-step sequential `alpine:3.23` HTTP job through the CLI, waits for
+It applies a 2-step sequential `alpine:3.25` HTTP job through the CLI, waits for
 the server to go quiet, starts the run with `run start` (stdout captured apart
 from stderr so the run UUID parses), waits on HTTP until the run and both tasks
 succeed, and compares per-category deltas of `caesium_db_statements_total` and
@@ -1339,14 +1339,14 @@ PLATFORM="linux/$(docker info --format '{{.Architecture}}' | sed 's/x86_64/amd64
 d3_proof() {
   just tag="$SHA" build-release && just tag="$SHA" robustness-runner || return
   # scripts/robustness.sh only inspects these; it never pulls them.
-  docker pull --platform "$PLATFORM" kindest/node:v1.36.1 || return
-  docker pull --platform "$PLATFORM" alpine:3.23 || return
+  docker pull --platform "$PLATFORM" kindest/node:v1.37.0 || return
+  docker pull --platform "$PLATFORM" alpine:3.25 || return
   CAESIUM_ROBUSTNESS_KEEP_CLUSTER=1 CAESIUM_ROBUSTNESS_ID="$ID" \
   CAESIUM_ROBUSTNESS_ARTIFACTS="$ART" \
   CAESIUM_ROBUSTNESS_IMAGE="caesiumcloud/caesium-robustness:$SHA" \
   CAESIUM_ROBUSTNESS_SERVER_IMAGE="caesiumcloud/caesium:$SHA" \
-  CAESIUM_ROBUSTNESS_KIND_IMAGE="kindest/node:v1.36.1" \
-  CAESIUM_ROBUSTNESS_TASK_IMAGE="alpine:3.23" \
+  CAESIUM_ROBUSTNESS_KIND_IMAGE="kindest/node:v1.37.0" \
+  CAESIUM_ROBUSTNESS_TASK_IMAGE="alpine:3.25" \
     bash scripts/robustness.sh || return   # D3 needs B1's passing cluster
   (cd ui && CAESIUM_ROBUSTNESS_ID="$ID" CAESIUM_ROBUSTNESS_ARTIFACTS="$ART" \
     CAESIUM_ROBUSTNESS_TASK_IMAGE="caesium-robustness-task:$ID" \

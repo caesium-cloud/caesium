@@ -29,7 +29,7 @@ func TestCompleteTaskOwner_WritesTerminalRowsWithoutAdvancing(t *testing.T) {
 	require.NoError(t, db.Create(job).Error)
 	runRecord, err := store.Start(job.ID, &trigger.ID)
 	require.NoError(t, err)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","x"]`, CreatedAt: now, UpdatedAt: now}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","x"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atom).Error)
 
 	taskA := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "a", CreatedAt: now, UpdatedAt: now}
@@ -92,7 +92,7 @@ func TestCompleteTaskOwner_ClaimMismatch(t *testing.T) {
 	require.NoError(t, db.Create(job).Error)
 	runRecord, err := store.Start(job.ID, &trigger.ID)
 	require.NoError(t, err)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","x"]`, CreatedAt: now, UpdatedAt: now}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","x"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atom).Error)
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "a", CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(task).Error)
@@ -167,7 +167,7 @@ func TestClaimTaskForDispatch_TrustOwnerReadiness(t *testing.T) {
 	require.NoError(t, db.Create(job).Error)
 	runRecord, err := store.Start(job.ID, &trigger.ID)
 	require.NoError(t, err)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`, CreatedAt: now, UpdatedAt: now}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atom).Error)
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "succ", CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(task).Error)

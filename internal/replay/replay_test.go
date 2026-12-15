@@ -642,7 +642,7 @@ type seedTaskConfig struct {
 func (f replayFixture) seedTask(t *testing.T, cfg seedTaskConfig) uuid.UUID {
 	t.Helper()
 	if cfg.image == "" {
-		cfg.image = "alpine:3.23"
+		cfg.image = "alpine:3.25"
 	}
 	if len(cfg.command) == 0 {
 		// The default command names mode so tests that pass --set mode=...

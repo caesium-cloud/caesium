@@ -18,6 +18,6 @@ trigger:
     timezone: "UTC"
 steps:
   - name: process-batch
-    image: alpine:3.23
+    image: alpine:3.25
     # Sleeps past the 2-minute interval so overlapping fires queue up.
     command: ["sh", "-c", "echo processing batch; sleep 150"]

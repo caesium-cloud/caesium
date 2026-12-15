@@ -36,7 +36,7 @@ type RunDiffFixture = FixtureDefinition & {
   }>;
 };
 
-const neutralShellImage = "debian:12-slim";
+const neutralShellImage = "debian:13-slim";
 
 test("operator can compare runs and see changed versus cache-hit tasks", async ({ page, request }) => {
   test.slow();

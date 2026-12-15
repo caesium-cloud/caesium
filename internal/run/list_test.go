@@ -47,7 +47,7 @@ func newListFixture(t *testing.T) *listFixture {
 		ID: jobID, Alias: "list-fixture-" + uuid.NewString()[:8], CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.Atom{
-		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23",
+		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25",
 		Command: `["echo","ok"]`, CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.Task{
@@ -81,7 +81,7 @@ func (f *listFixture) addTaskRun(t *testing.T, runID, taskID uuid.UUID, status s
 	now := time.Now().UTC()
 	require.NoError(t, f.db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: f.atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`,
 		Status: status, CacheHit: cacheHit, Attempt: 1, MaxAttempts: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}).Error)
@@ -249,13 +249,13 @@ func TestPageTaskRunsByJobRunIDExcludesLargePayloadColumns(t *testing.T) {
 	now := time.Now().UTC()
 	require.NoError(t, f.db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: f.taskAlpha, AtomID: f.atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`,
 		Status: string(TaskStatusSucceeded), Attempt: 1, MaxAttempts: 1,
 		LogText: bigLog, CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, f.db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: f.taskBeta, AtomID: f.atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`,
 		Status: string(TaskStatusCached), CacheHit: true, Attempt: 1, MaxAttempts: 1,
 		LogText: bigLog, CreatedAt: now, UpdatedAt: now,
 	}).Error)

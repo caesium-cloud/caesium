@@ -6,7 +6,7 @@ import { applyDefinitions, awaitRun, findJobByAlias, triggerJob, type FixtureDef
  * (`proposal_kind`, `proposal_summary`, `proposal_artifact`) is rendered by
  * the Console as a proposal — a convention over ordinary `##caesium::output`
  * values, no new marker or endpoint. This drives that surface end-to-end with
- * a plain `alpine:3.23` step (no Terraform involved) shaped like the
+ * a plain `alpine:3.25` step (no Terraform involved) shaped like the
  * `tf-runner tf-plan` propose step (plan C2) would emit.
  */
 
@@ -17,7 +17,7 @@ type ProposalFixtureDefinition = Omit<FixtureDefinition, "trigger"> & {
   steps: Array<{ name: string; engine: string; image: string; command: string[] }>;
 };
 
-const shellImage = "alpine:3.23";
+const shellImage = "alpine:3.25";
 const artifactDigest = "sha256:decd9b61c14751809e49c8946aeaad7ed87397b88f7fbbc14278afe971cca296";
 
 test("task detail panel renders a terraform.plan.v1 proposal from a propose step's output", async ({

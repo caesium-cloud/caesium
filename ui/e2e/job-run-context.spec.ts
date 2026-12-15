@@ -9,7 +9,7 @@ test("Jobs, overview, history and the run picker keep exact execution identity",
   await applyDefinitions(request, {
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "check-context", engine: process.env.CAESIUM_E2E_ENGINE || "docker", image: "alpine:3.23", cache: false, command: ["echo", "run context"] }],
+    steps: [{ name: "check-context", engine: process.env.CAESIUM_E2E_ENGINE || "docker", image: "alpine:3.25", cache: false, command: ["echo", "run context"] }],
   });
   const job = await findJobByAlias(request, alias);
   const overviewURL = `/jobs/${job.id}`;

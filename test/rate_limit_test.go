@@ -27,18 +27,18 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: fanout
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo fanout"]
     next: [limited-a, limited-b]
   - name: limited-a
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo limited-a"]
     dependsOn: fanout
     rateLimit:
       resource: %s
       units: 1
   - name: limited-b
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo limited-b"]
     dependsOn: fanout
     rateLimit:

@@ -35,7 +35,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: deterministic
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"val\": \"42\"}'"]
 `, alias)
 	dir := s.writeJobManifest(manifest)
@@ -208,7 +208,7 @@ func (s *IntegrationTestSuite) TestNamespaceLegacyPostAndBackfill() {
 		"alias":    alias,
 		"metadata": map[string]any{"namespace": "marketing"},
 		"trigger":  map[string]any{"type": "cron", "configuration": map[string]any{"cron": "0 0 1 1 *", "timezone": "UTC"}},
-		"tasks":    []any{map[string]any{"atom": map[string]any{"engine": s.engineType, "image": "alpine:3.23", "command": []string{"sh", "-c", "echo legacy namespace"}}}},
+		"tasks":    []any{map[string]any{"atom": map[string]any{"engine": s.engineType, "image": "alpine:3.25", "command": []string{"sh", "-c", "echo legacy namespace"}}}},
 	}
 	encoded, err := json.Marshal(payload)
 	s.Require().NoError(err)
@@ -246,7 +246,7 @@ metadata: {alias: %s, namespace: finance}
 trigger: {type: cron, configuration: {cron: "0 0 1 1 *", timezone: UTC}}
 steps:
   - name: legacy
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo moved namespace"]
 `, alias)
 	dir := s.writeJobManifest(moved)
@@ -264,7 +264,7 @@ steps:
 func (s *IntegrationTestSuite) TestNamespaceLegacyPostDefaultsAndRejectsInvalid() {
 	for _, namespace := range []string{"", "Invalid_Name"} {
 		alias := fmt.Sprintf("integration-namespace-validation-%d", time.Now().UnixNano())
-		payload := map[string]any{"alias": alias, "metadata": map[string]any{"namespace": namespace}, "trigger": map[string]any{"type": "http", "configuration": map[string]any{"path": "/hooks/" + alias}}, "tasks": []any{map[string]any{"atom": map[string]any{"engine": s.engineType, "image": "alpine:3.23", "command": []string{"sh", "-c", "echo default namespace"}}}}}
+		payload := map[string]any{"alias": alias, "metadata": map[string]any{"namespace": namespace}, "trigger": map[string]any{"type": "http", "configuration": map[string]any{"path": "/hooks/" + alias}}, "tasks": []any{map[string]any{"atom": map[string]any{"engine": s.engineType, "image": "alpine:3.25", "command": []string{"sh", "-c", "echo default namespace"}}}}}
 		encoded, err := json.Marshal(payload)
 		s.Require().NoError(err)
 		resp, err := s.doJSONRequest(http.MethodPost, s.caesiumURL+"/v1/jobs", bytes.NewReader(encoded))

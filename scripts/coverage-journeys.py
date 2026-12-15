@@ -497,7 +497,7 @@ def connector_read_semantics(command, args, request=connector_http, expected_sta
         time.sleep(1)
     require(isinstance(versions, dict) and versions.get("ready") is True
             and (versions.get("sdk"), versions.get("cli"), versions.get("server"))
-            == ("1.49.0", "1.9.1", "1.32.0"), "connector real provider/worker matrix did not become ready")
+            == ("1.53.0", "1.9.1", "1.32.0"), "connector real provider/worker matrix did not become ready")
 
     def journal():
         events = request(control, "", "GET", "/evidence")

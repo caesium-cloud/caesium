@@ -101,7 +101,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hi"]
 `, alias)
 }
@@ -307,7 +307,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hi"]
 `
 	require.NoError(t, os.WriteFile(filepath.Join(real, "job.job.yaml"), []byte(manifest), 0o644))

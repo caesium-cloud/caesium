@@ -10,8 +10,8 @@ trigger:
     expression: "*/10 * * * *"
 steps:
   - name: fetch
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo fetch"]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo process"]

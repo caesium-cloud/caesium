@@ -18,14 +18,14 @@ function inheritedCacheDefinition(alias: string, explicitOptOut = false): Fixtur
       {
         name: "inherited-cache",
         engine: "docker",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", "echo cached"],
         next: ["explicit-opt-out"],
       },
       {
         name: "explicit-opt-out",
         engine: "docker",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", "echo always-runs"],
         cache: explicitOptOut ? false : undefined,
         dependsOn: ["inherited-cache"],
