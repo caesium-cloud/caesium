@@ -5,12 +5,16 @@ package dqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/models"
+	dqliteapp "github.com/canonical/go-dqlite/v3/app"
+	"github.com/canonical/go-dqlite/v3/client"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -106,4 +110,39 @@ func assertMigrationNativeFK(t *testing.T, db *gorm.DB) {
 	require.Equal(t, 1, enabled)
 	require.Error(t, db.Exec("INSERT INTO migration_child VALUES (2,999)").Error)
 	require.Error(t, db.Exec("INSERT INTO migration_child VALUES (2,0)").Error)
+}
+
+// Count warnings at the driver boundary, before the production logger samples
+// them. A second migration sees the existing table with no rows to infer from.
+func TestNativeAutoMigrateEmptyTableColumnTypes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var warnings atomic.Int64
+	app, err := dqliteapp.New(t.TempDir(),
+		dqliteapp.WithAddress(reserveLoopbackAddress(t, ctx, "127.0.0.1")),
+		dqliteapp.WithLogFunc(func(level client.LogLevel, format string, args ...any) {
+			if level == client.LogWarn && isUnknownDataTypeWarning(fmt.Sprintf(format, args...)) {
+				warnings.Add(1)
+			}
+		}))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, app.Close()) }()
+	require.NoError(t, app.Ready(ctx))
+	require.True(t, currentApp.CompareAndSwap(nil, app))
+	defer currentApp.CompareAndSwap(app, nil)
+
+	db, err := gorm.Open(Open("empty_migration"), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pool.Close()) }()
+	db = db.WithContext(ctx)
+	require.NoError(t, db.AutoMigrate(&migrationColumns{}))
+	require.NoError(t, db.AutoMigrate(&migrationColumns{}))
+	columns, err := db.Migrator().ColumnTypes(&migrationColumns{})
+	require.NoError(t, err)
+	require.Zero(t, warnings.Load(), "unexpected empty-table column warnings")
+	require.Len(t, columns, 3)
+	require.Equal(t, "first", columns[0].Name())
+	require.Equal(t, "BLOB", strings.ToUpper(columns[0].DatabaseTypeName()))
 }

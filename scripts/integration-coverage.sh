@@ -769,6 +769,7 @@ SERVER_ID="$("$CONTAINER_CLI" run -d \
   -e GOCOVERDIR=/var/lib/caesium/coverage \
   -e CAESIUM_DATABASE_PATH=/var/lib/caesium/dqlite \
   -e CAESIUM_DB_TRACE_ENABLED=true \
+  -e CAESIUM_DATABASE_CONSOLE_ENABLED=true \
   -e CAESIUM_LOG_LEVEL=info \
   -e CAESIUM_AUTH_MODE=none \
   -e DOCKER_HOST=unix:///var/run/docker.sock \
@@ -1014,8 +1015,47 @@ PY_RECEIPT
   return 0
 }
 
+# Startup must be quiet. Exercise the opt-in trace ring deliberately after
+# readiness, while the fixture is empty. Keep the two reads in one process so
+# the long filter remains in the last eight statements when dqlite logs it.
+check_db_trace() {
+  "$CONTAINER_CLI" logs "$SERVER_ID" 2>&1 | python3 -c '
+import sys
+if "unknown data type: 0" in sys.stdin.read():
+    raise SystemExit("unexpected dqlite column type warning during startup")
+' || return 1
+  # Expand the URL and payload inside the isolated server.
+  # shellcheck disable=SC2016
+  "$CONTAINER_CLI" exec "$SERVER_ID" sh -ec '
+    url=http://127.0.0.1:8080/v1
+    wget -q -O - "$url/jobs?alias=trace-probe-$(printf "%04100d" 0)"
+    wget -q -O - --header="Content-Type: application/json" --post-data="$1" "$url/database/query"
+  ' sh '{"sql":"SELECT id AS trace_probe FROM jobs WHERE 1=0"}' | python3 -c '
+import json, sys
+jobs, result = map(json.loads, sys.stdin)
+if (jobs != [] or result.get("read_only") is not True or result.get("rows") != []
+        or [c["name"] for c in result["columns"]] != ["trace_probe"]):
+    raise SystemExit("expected empty job filter and read-only SQL result")
+' || return 1
+  # Inspect in memory only. Rendered SQL must stay out of the artifacts.
+  "$CONTAINER_CLI" logs "$SERVER_ID" 2>&1 | python3 -c '
+import json, sys
+found = False
+for line in sys.stdin:
+    if "unknown data type: 0" not in line:
+        continue
+    event = json.loads(line)
+    if event.get("source") == "dqlite" and "unknown data type: 0" in event.get("dqlite_msg", ""):
+        found |= any("trace-probe-" in s["sql"] and s["sql"].endswith("...(truncated)")
+                     for s in event.get("recent_db_statements", []))
+if not found:
+    raise SystemExit("missing bounded recent SQL in dqlite diagnostic")
+'
+}
+
 log "running request-to-write-to-read: job apply then job export"
 cli_rc=0
+check_db_trace || cli_rc=1
 load_connector_for_coverage || cli_rc=1
 "$CONTAINER_CLI" run --rm --platform "$PLATFORM" \
   --network "$NETWORK_ID" \

@@ -76,10 +76,41 @@ func (m Migrator) HasColumn(value any, name string) bool {
 	return count > 0
 }
 
+// ColumnTypes reads the declared schema without sampling application rows.
+// GORM's SELECT * ... LIMIT 1 asks go-dqlite for types inferred from the first
+// row, which logs a warning per column when the table is empty.
+func (m Migrator) ColumnTypes(value any) ([]gorm.ColumnType, error) {
+	var columns []gorm.ColumnType
+	err := m.RunWithValue(value, func(stmt *gorm.Statement) error {
+		// Match SELECT * visibility: include generated columns (2 and 3),
+		// but exclude virtual-table hidden columns (1).
+		rows, err := m.DB.Raw("SELECT name, type FROM pragma_table_xinfo(?) WHERE hidden <> 1 ORDER BY cid", stmt.Table).Rows()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var column migrator.ColumnType
+			if err := rows.Scan(&column.NameValue, &column.DataTypeValue); err != nil {
+				return err
+			}
+			columns = append(columns, column)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Unlike a SELECT against a missing table, the pragma returns no rows.
+		if len(columns) == 0 {
+			return fmt.Errorf("dqlite: no columns found for table %q", stmt.Table)
+		}
+		return nil
+	})
+	return columns, err
+}
+
 // MigrateColumn skips no-op column alterations during AutoMigrate.
-// go-dqlite's sql.ColumnType metadata omits declared defaults and nullability,
-// which otherwise causes GORM's generic MigrateColumn to invoke AlterColumn
-// (dropping and recreating the table) for unchanged columns on every startup.
+// ColumnTypes omits defaults and nullability, so GORM's generic MigrateColumn
+// can otherwise drop and recreate unchanged tables on every startup.
 func (m Migrator) MigrateColumn(dst any, field *schema.Field, columnType gorm.ColumnType) error {
 	if field == nil || field.IgnoreMigration {
 		return nil

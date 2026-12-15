@@ -294,3 +294,27 @@ func TestAutoMigrateNoOpSkipsTableRecreation(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 }
+
+func TestColumnTypesUseDeclaredSchemaRegardlessOfRows(t *testing.T) {
+	db := sqliteMigrationDB(t)
+	const table = "owner's data"
+	require.NoError(t, db.Exec(`CREATE TABLE "owner's data" (
+		id INTEGER PRIMARY KEY, value TEXT, derived TEXT GENERATED ALWAYS AS (upper(value)) VIRTUAL,
+		stored INTEGER GENERATED ALWAYS AS (length(value)) STORED)`).Error)
+	for _, populated := range []bool{false, true} {
+		if populated {
+			require.NoError(t, db.Exec(`INSERT INTO "owner's data" (value) VALUES (NULL)`).Error)
+		}
+		columns, err := db.Migrator().ColumnTypes(table)
+		require.NoError(t, err)
+		var names, types []string
+		for _, column := range columns {
+			names = append(names, column.Name())
+			types = append(types, column.DatabaseTypeName())
+		}
+		require.Equal(t, []string{"id", "value", "derived", "stored"}, names)
+		require.Equal(t, []string{"INTEGER", "TEXT", "TEXT", "INTEGER"}, types)
+	}
+	_, err := db.Migrator().ColumnTypes("missing_table")
+	require.ErrorContains(t, err, "missing_table")
+}

@@ -280,6 +280,11 @@ The database counters `caesium_db_pool_statements_total{pool,op}` and
 When caching is enabled, `caesium_task_cache_entries` samples persisted rows
 on startup and every 15 seconds. It includes expired rows until pruning.
 
+Startup migrations read column names and declared types from SQLite's
+`pragma_table_xinfo` metadata. This avoids the `unknown data type: 0` warnings
+that dqlite emitted when earlier versions sampled empty tables with
+`SELECT * … LIMIT 1`.
+
 For temporary diagnostics, set `CAESIUM_DB_TRACE_ENABLED=true` to record
 recent GORM statements in memory. Sampled dqlite warnings containing
 `unknown data type: 0` include up to eight statements in `recent_db_statements`.
