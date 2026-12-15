@@ -210,3 +210,28 @@ func TestQueueWorkProbeRespectsClaimAndHoldScope(t *testing.T) {
 	require.Empty(t, row.ClaimedBy)
 	check(quotaOnly, true)
 }
+
+func TestQueueWorkProbeReleasesReaderBeforeReclaim(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	job := createQueuedJob(t, db)
+	id := uuid.New()
+	require.NoError(t, db.Create(&models.RunQueue{ID: id, JobID: job.ID, ClaimedBy: "dead"}).Error)
+	d := NewDequeuer(Config{DB: db})
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = d.reclaimStaleClaims(cancelled)
+	require.ErrorIs(t, err, context.Canceled)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	work, err := d.reclaimStaleClaims(ctx)
+	require.NoError(t, err)
+	require.True(t, work)
+	require.Zero(t, pool.Stats().InUse)
+	var row models.RunQueue
+	require.NoError(t, db.WithContext(ctx).First(&row, "id = ?", id).Error)
+	require.Empty(t, row.ClaimedBy)
+}
