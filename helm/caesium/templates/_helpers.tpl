@@ -52,6 +52,53 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s-headless" (include "caesium.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end }}
 
+{{/*
+Render a container image reference with optional global/per-image registry and digest.
+Usage:
+  include "caesium.image" (dict "global" .Values.global "image" .Values.image "defaultTag" .Chart.AppVersion)
+Precedence:
+  registry: global.imageRegistry overrides image.registry; omitted when both are empty.
+  reference: image.digest (repo@digest) overrides image.tag (repo:tag).
+*/}}
+{{- define "caesium.image" -}}
+{{- $global := .global | default dict -}}
+{{- $image := .image | default dict -}}
+{{- $registry := trimSuffix "/" (default ($image.registry | default "") ($global.imageRegistry | default "")) -}}
+{{- $repo := $image.repository -}}
+{{- if $registry -}}
+{{- $repo = printf "%s/%s" $registry $repo -}}
+{{- end -}}
+{{- if $image.digest -}}
+{{- printf "%s@%s" $repo $image.digest -}}
+{{- else -}}
+{{- $tag := default (.defaultTag | default "") ($image.tag | default "") -}}
+{{- if $tag -}}
+{{- printf "%s:%s" $repo $tag -}}
+{{- else -}}
+{{- $repo -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Render merged imagePullSecrets from global.imagePullSecrets and imagePullSecrets.
+Accepts either {name: secret-name} mappings or plain secret-name strings.
+*/}}
+{{- define "caesium.imagePullSecrets" -}}
+{{- $secrets := list -}}
+{{- range (concat ((.Values.global | default dict).imagePullSecrets | default list) (.Values.imagePullSecrets | default list)) -}}
+{{- if kindIs "map" . -}}
+{{- $secrets = append $secrets . -}}
+{{- else -}}
+{{- $secrets = append $secrets (dict "name" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- if $secrets -}}
+imagePullSecrets:
+{{- toYaml $secrets | nindent 2 }}
+{{- end -}}
+{{- end }}
+
 {{/* Peer discovery config map name. */}}
 {{- define "caesium.peerConfigName" -}}
 {{- printf "%s-peer-discovery" (include "caesium.fullname" .) | trunc 63 | trimSuffix "-" -}}

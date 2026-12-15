@@ -8,11 +8,39 @@ metadata:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
+  {{- with (include "caesium.imagePullSecrets" .) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+  {{- with .Values.test.podSecurityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   containers:
     - name: curl
-      image: curlimages/curl:8.24.0
+      image: {{ include "caesium.image" (dict "global" .Values.global "image" .Values.test.image) | quote }}
+      imagePullPolicy: {{ .Values.test.image.pullPolicy }}
       command: ["curl"]
       args:
         - -fsS
         - {{ printf "http://%s:%v/health" (include "caesium.fullname" .) .Values.service.port | quote }}
+      {{- with .Values.test.resources }}
+      resources:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.test.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.affinity }}
+  affinity:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   restartPolicy: Never

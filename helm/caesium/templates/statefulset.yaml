@@ -1,6 +1,5 @@
 {{- $fullName := include "caesium.fullname" . -}}
 {{- $headlessSvc := include "caesium.headlessServiceName" . -}}
-{{- $imageTag := default .Chart.AppVersion .Values.image.tag -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -26,16 +25,15 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "caesium.serviceAccountName" . }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
+      {{- with (include "caesium.imagePullSecrets" .) }}
+      {{- . | nindent 6 }}
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       initContainers:
         - name: peer-discovery
-          image: busybox:1.38.0
-          imagePullPolicy: IfNotPresent
+          image: {{ include "caesium.image" (dict "global" .Values.global "image" .Values.peerDiscovery.image) | quote }}
+          imagePullPolicy: {{ .Values.peerDiscovery.image.pullPolicy }}
           command:
             - /bin/sh
             - /scripts/discover-peers.sh
@@ -56,12 +54,12 @@ spec:
               value: /var/lib/caesium/dqlite
             - name: PROBE_SECONDS
               value: {{ .Values.peerDiscovery.probeSeconds | quote }}
+          {{- with .Values.peerDiscovery.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 10001
-            runAsGroup: 10001
-            readOnlyRootFilesystem: true
-            allowPrivilegeEscalation: false
+            {{- toYaml .Values.peerDiscovery.securityContext | nindent 12 }}
           volumeMounts:
             - name: peer-discovery-script
               mountPath: /scripts
@@ -73,7 +71,7 @@ spec:
               readOnly: true
       containers:
         - name: caesium
-          image: "{{ .Values.image.repository }}:{{ $imageTag }}"
+          image: {{ include "caesium.image" (dict "global" .Values.global "image" .Values.image "defaultTag" .Chart.AppVersion) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command:
             - /bin/sh
