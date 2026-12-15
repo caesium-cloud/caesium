@@ -64,8 +64,8 @@ func TestLiveAndReplayTraversalAgree(t *testing.T) {
 	replay := NewRunState(topo, 0)
 	replayReady := replay.ApplyTerminalRow(a, TaskStatusSucceeded, liveRes.TerminalSequence)
 
-	if live.indegree[c] != replay.indegree[c] {
-		t.Fatalf("indegree diverged: live=%d replay=%d", live.indegree[c], replay.indegree[c])
+	if live.tasks[c].indegree != replay.tasks[c].indegree {
+		t.Fatalf("indegree diverged: live=%d replay=%d", live.tasks[c].indegree, replay.tasks[c].indegree)
 	}
 	if len(liveRes.Ready) != len(replayReady) {
 		t.Fatalf("ready diverged: live=%v replay=%v", liveRes.Ready, replayReady)
@@ -521,13 +521,17 @@ func TestReadyMembershipSurvivesCloneAndCheckpoint(t *testing.T) {
 func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
 	check := func(rs *RunState) {
 		t.Helper()
-		outcomes := rs.outcomes
-		if outcomes == nil {
-			outcomes = map[uuid.UUID]TaskStatus{}
+		indegree := make(map[uuid.UUID]int)
+		outcomes := make(map[uuid.UUID]TaskStatus)
+		for id, task := range rs.tasks {
+			indegree[id] = task.indegree
+			if IsTerminal(task.Status) {
+				outcomes[id] = task.Status
+			}
 		}
 		// The original v1 encoder used UUID keys for all four maps.
 		want, err := json.Marshal(runStateSnapshot{
-			Version: 1, Tasks: rs.tasks, Indegree: rs.indegree,
+			Version: 1, Tasks: rs.tasks, Indegree: indegree,
 			Outcomes: outcomes, Ready: rs.ready, Sequence: rs.seq,
 			TerminalCount: rs.terminalCount, Total: rs.total, Completions: rs.completions,
 		})
@@ -555,4 +559,64 @@ func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
 	// A completion can outlive the original catalog task after expansion.
 	rs.completions[uuid.New()] = completionRecord{TerminalSequence: 17}
 	check(rs)
+}
+
+// This constructs the v1 wire data independently of the in-memory indexes.
+// A recovered join must wait for its last predecessor, not the original two.
+func TestRunStateV1PartialJoin(t *testing.T) {
+	b := newTopoBuilder()
+	a, c, join := b.task(""), b.task(""), b.task("")
+	b.edge(a, join)
+	b.edge(c, join)
+	topo := b.build()
+	want, err := json.Marshal(runStateSnapshot{
+		Version: 1,
+		Tasks: map[uuid.UUID]*OwnerTaskState{
+			a:    {Status: TaskStatusSucceeded, Attempt: 1},
+			c:    {Status: TaskStatusPending, Attempt: 1},
+			join: {Status: TaskStatusPending, Attempt: 1},
+		},
+		Indegree: map[uuid.UUID]int{a: 0, c: 0, join: 1},
+		Outcomes: map[uuid.UUID]TaskStatus{a: TaskStatusSucceeded},
+		Ready:    []uuid.UUID{c}, Sequence: 1, TerminalCount: 1, Total: 3,
+	})
+	require.NoError(t, err)
+	rs, err := Restore(topo, want)
+	require.NoError(t, err)
+	staged := rs.Clone()
+	require.Equal(t, []uuid.UUID{join}, staged.ApplyCompletion(c, TaskStatusCached, nil).Ready)
+	require.Equal(t, []uuid.UUID{c}, rs.ReadyTasks())
+	got, err := rs.Snapshot()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	require.Empty(t, rs.ApplyCompletion(c, TaskStatusFailed, nil).Ready)
+	require.True(t, rs.HasFailures())
+	require.False(t, staged.HasFailures())
+}
+
+func TestRunStateOutcomeReplacementAndExpansion(t *testing.T) {
+	topo, ids := linearTopo(2)
+	rs := NewRunState(topo, 0)
+	rs.ApplyTerminalRow(ids[0], TaskStatusFailed, 1)
+	rs.ApplyTerminalRow(ids[1], TaskStatusFailed, 2)
+	rs.ApplyTerminalRow(ids[0], TaskStatusSucceeded, 3)
+	require.True(t, rs.HasFailures())
+	rs.ApplyTerminalRow(ids[1], TaskStatusCached, 4)
+	require.False(t, rs.HasFailures())
+	rs.ApplyTerminalRow(ids[1], TaskStatusFailed, 5)
+	rs.ExpandTask(ids[1], []ExpandedInstance{{TaskRunID: uuid.New()}})
+	blob, err := rs.Snapshot()
+	require.NoError(t, err)
+	var snap runStateSnapshot
+	require.NoError(t, json.Unmarshal(blob, &snap))
+	require.Equal(t, map[uuid.UUID]TaskStatus{ids[0]: TaskStatusSucceeded, ids[1]: TaskStatusFailed}, snap.Outcomes)
+	require.NotContains(t, snap.Indegree, ids[1])
+	restored, err := Restore(topo, blob)
+	require.NoError(t, err)
+	for _, state := range []*RunState{rs, restored, restored.Clone()} {
+		require.True(t, state.HasFailures())
+		again, err := state.Snapshot()
+		require.NoError(t, err)
+		require.Equal(t, blob, again)
+	}
 }

@@ -93,12 +93,12 @@ func TestRunState_ExpansionPreservesEarlierPredecessorProgress(t *testing.T) {
 	topo := newCrossStepFanOutTopo(2)
 	rs := topo.rs
 	produce, sidecar := topo.preds[0], topo.preds[1]
-	require.Equal(t, 2, rs.indegree[topo.fanned])
+	require.Equal(t, 2, rs.tasks[topo.fanned].indegree)
 
 	// The non-producer predecessor lands FIRST.  In owner mode this advances the
 	// DAG in memory only, so the persisted template row still reads 2.
 	rs.ApplyCompletion(sidecar, TaskStatusSucceeded, nil)
-	require.Equal(t, 1, rs.indegree[topo.fanned], "the completed predecessor is accounted for in memory")
+	require.Equal(t, 1, rs.tasks[topo.fanned].indegree, "the completed predecessor is accounted for in memory")
 
 	exp, ids := plannedExpansion(t, produce, topo.fanned, 2, strParts("a", "b"))
 	rs.ApplyExpansion(exp)
@@ -107,7 +107,7 @@ func TestRunState_ExpansionPreservesEarlierPredecessorProgress(t *testing.T) {
 	require.ElementsMatch(t, ids, res.Ready,
 		"every instance must be ready once ALL cross-step predecessors have completed")
 	for _, id := range ids {
-		require.Equal(t, 0, rs.indegree[id], "instance %s still waiting on a predecessor that already completed", id)
+		require.Equal(t, 0, rs.tasks[id].indegree, "instance %s still waiting on a predecessor that already completed", id)
 	}
 
 	// The expansion payload is what CompleteTaskOwner persists, so the durable
@@ -133,7 +133,7 @@ func TestRunState_ExpansionBeforeOtherPredecessor(t *testing.T) {
 	res := rs.ApplyCompletion(produce, TaskStatusSucceeded, nil)
 	require.Empty(t, res.Ready, "instances must wait for the sidecar predecessor")
 	for _, id := range ids {
-		require.Equal(t, 1, rs.indegree[id])
+		require.Equal(t, 1, rs.tasks[id].indegree)
 	}
 
 	res = rs.ApplyCompletion(sidecar, TaskStatusSucceeded, nil)
@@ -209,7 +209,7 @@ func TestRunState_ExpansionPreservesInGroupEdges(t *testing.T) {
 	res := rs.ApplyCompletion(produce, TaskStatusSucceeded, nil)
 
 	require.Equal(t, []uuid.UUID{ids[0]}, res.Ready, "only the in-group root is ready")
-	require.Equal(t, 1, rs.indegree[ids[1]], "b still waits on a")
+	require.Equal(t, 1, rs.tasks[ids[1]].indegree, "b still waits on a")
 	// The durable row is written at expansion time, before the producer's own
 	// decrement: one outstanding cross-step predecessor (the producer) plus b's
 	// in-group edge on a.
@@ -236,7 +236,7 @@ func TestRunState_ExpansionOfUnknownCatalogTaskKeepsPlannedCounts(t *testing.T) 
 	rs.ApplyExpansion(exp)
 
 	for i, id := range ids {
-		require.Equal(t, 2, rs.indegree[id])
+		require.Equal(t, 2, rs.tasks[id].indegree)
 		require.Equal(t, 2, exp.Groups[0].Instances[i].OutstandingPredecessors)
 		require.NotContains(t, rs.ReadyTasks(), id, "an instance with outstanding predecessors is not dispatchable")
 	}
@@ -521,7 +521,7 @@ func TestRehydrateInGroupEdges_AgreesWithLiveExpansionBase(t *testing.T) {
 	rs.RehydrateInGroupEdges(rows, []models.Task{{ID: topo.fanned, Name: "process"}})
 
 	for _, row := range rows {
-		require.Equal(t, 1, rs.indegree[row.ID],
+		require.Equal(t, 1, rs.tasks[row.ID].indegree,
 			"a rehydrated instance inherits the catalog node's REMAINING cross-step count")
 	}
 
