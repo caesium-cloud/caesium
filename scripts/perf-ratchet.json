@@ -50,32 +50,32 @@
     "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 3,
     "BenchmarkLogDebugAtInfoLevel.allocs/op": 0,
     "BenchmarkLogDebugAtInfoLevel.B/op": 0,
-    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 70,
-    "BenchmarkOwnerApplyCompletionLinear64.B/op": 9640,
-    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 18,
-    "BenchmarkOwnerApplyCompletionWide32.B/op": 6888,
-    "BenchmarkOwnerCloneLinear256.allocs/op": 7,
-    "BenchmarkOwnerCloneLinear256.B/op": 32312,
-    "BenchmarkOwnerCloneLinear64.allocs/op": 7,
-    "BenchmarkOwnerCloneLinear64.B/op": 8632,
-    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 38,
-    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 4904,
-    "BenchmarkOwnerNewRunStateLinear64.allocs/op": 7,
-    "BenchmarkOwnerNewRunStateLinear64.B/op": 8632,
+    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 66,
+    "BenchmarkOwnerApplyCompletionLinear64.B/op": 6128,
+    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 14,
+    "BenchmarkOwnerApplyCompletionWide32.B/op": 5040,
+    "BenchmarkOwnerCloneLinear256.allocs/op": 3,
+    "BenchmarkOwnerCloneLinear256.B/op": 18688,
+    "BenchmarkOwnerCloneLinear64.allocs/op": 3,
+    "BenchmarkOwnerCloneLinear64.B/op": 5120,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 34,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 3056,
+    "BenchmarkOwnerNewRunStateLinear64.allocs/op": 3,
+    "BenchmarkOwnerNewRunStateLinear64.B/op": 5120,
     "BenchmarkOwnerReadyTasksWide32.allocs/op": 1,
     "BenchmarkOwnerReadyTasksWide32.B/op": 512,
-    "BenchmarkOwnerSnapshotLinear64.allocs/op": 223,
-    "BenchmarkOwnerSnapshotLinear64.B/op": 30704,
-    "BenchmarkRecoverCheckpointPlusTailLinear64.allocs/op": 116,
-    "BenchmarkRecoverCheckpointPlusTailLinear64.B/op": 29597,
-    "BenchmarkRecoverFromScratchLinear64.allocs/op": 7,
-    "BenchmarkRecoverFromScratchLinear64.B/op": 8632,
-    "BenchmarkRecoverFromScratchWide32.allocs/op": 13,
-    "BenchmarkRecoverFromScratchWide32.B/op": 5912,
-    "BenchmarkRecoverRestoreLinear64.allocs/op": 117,
-    "BenchmarkRecoverRestoreLinear64.B/op": 29129,
-    "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": 78,
-    "BenchmarkRecoverRunningReDispatchLinear32.B/op": 15037
+    "BenchmarkOwnerSnapshotLinear64.allocs/op": 93,
+    "BenchmarkOwnerSnapshotLinear64.B/op": 27838,
+    "BenchmarkRecoverCheckpointPlusTailLinear64.allocs/op": 102,
+    "BenchmarkRecoverCheckpointPlusTailLinear64.B/op": 22373,
+    "BenchmarkRecoverFromScratchLinear64.allocs/op": 3,
+    "BenchmarkRecoverFromScratchLinear64.B/op": 5120,
+    "BenchmarkRecoverFromScratchWide32.allocs/op": 9,
+    "BenchmarkRecoverFromScratchWide32.B/op": 4064,
+    "BenchmarkRecoverRestoreLinear64.allocs/op": 101,
+    "BenchmarkRecoverRestoreLinear64.B/op": 22350,
+    "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": 68,
+    "BenchmarkRecoverRunningReDispatchLinear32.B/op": 11713
   },
   "changes": [
     {
@@ -472,6 +472,109 @@
         "BenchmarkLoadRunTopologySequential32.allocs/op": {
           "from": 650,
           "to": 432
+        }
+      }
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Index owner tasks by immutable catalog order until expansion, borrow checkpoint values for encoding and preallocate restore maps. Nine samples per series across three linux/arm64 builder runs with Go 1.27.5.",
+      "values_sha256": "e48f73756b9a069459272e9b2b3a1789addc32e05cbe402f2b9f2d1316030bf3",
+      "updates": {
+        "BenchmarkOwnerApplyCompletionLinear64.B/op": {
+          "from": 9640,
+          "to": 6128
+        },
+        "BenchmarkOwnerApplyCompletionLinear64.allocs/op": {
+          "from": 70,
+          "to": 66
+        },
+        "BenchmarkOwnerApplyCompletionWide32.B/op": {
+          "from": 6888,
+          "to": 5040
+        },
+        "BenchmarkOwnerApplyCompletionWide32.allocs/op": {
+          "from": 18,
+          "to": 14
+        },
+        "BenchmarkOwnerCloneLinear256.B/op": {
+          "from": 32312,
+          "to": 18688
+        },
+        "BenchmarkOwnerCloneLinear256.allocs/op": {
+          "from": 7,
+          "to": 3
+        },
+        "BenchmarkOwnerCloneLinear64.B/op": {
+          "from": 8632,
+          "to": 5120
+        },
+        "BenchmarkOwnerCloneLinear64.allocs/op": {
+          "from": 7,
+          "to": 3
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": {
+          "from": 4904,
+          "to": 3056
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": {
+          "from": 38,
+          "to": 34
+        },
+        "BenchmarkOwnerNewRunStateLinear64.B/op": {
+          "from": 8632,
+          "to": 5120
+        },
+        "BenchmarkOwnerNewRunStateLinear64.allocs/op": {
+          "from": 7,
+          "to": 3
+        },
+        "BenchmarkOwnerSnapshotLinear64.B/op": {
+          "from": 30704,
+          "to": 27838
+        },
+        "BenchmarkOwnerSnapshotLinear64.allocs/op": {
+          "from": 223,
+          "to": 93
+        },
+        "BenchmarkRecoverCheckpointPlusTailLinear64.B/op": {
+          "from": 29597,
+          "to": 22373
+        },
+        "BenchmarkRecoverCheckpointPlusTailLinear64.allocs/op": {
+          "from": 116,
+          "to": 102
+        },
+        "BenchmarkRecoverFromScratchLinear64.B/op": {
+          "from": 8632,
+          "to": 5120
+        },
+        "BenchmarkRecoverFromScratchLinear64.allocs/op": {
+          "from": 7,
+          "to": 3
+        },
+        "BenchmarkRecoverFromScratchWide32.B/op": {
+          "from": 5912,
+          "to": 4064
+        },
+        "BenchmarkRecoverFromScratchWide32.allocs/op": {
+          "from": 13,
+          "to": 9
+        },
+        "BenchmarkRecoverRestoreLinear64.B/op": {
+          "from": 29129,
+          "to": 22350
+        },
+        "BenchmarkRecoverRestoreLinear64.allocs/op": {
+          "from": 117,
+          "to": 101
+        },
+        "BenchmarkRecoverRunningReDispatchLinear32.B/op": {
+          "from": 15037,
+          "to": 11713
+        },
+        "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": {
+          "from": 78,
+          "to": 68
         }
       }
     }

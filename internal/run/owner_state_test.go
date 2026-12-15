@@ -65,8 +65,8 @@ func TestLiveAndReplayTraversalAgree(t *testing.T) {
 	replay := NewRunState(topo, 0)
 	replayReady := replay.ApplyTerminalRow(a, TaskStatusSucceeded, liveRes.TerminalSequence)
 
-	if live.tasks[c].indegree != replay.tasks[c].indegree {
-		t.Fatalf("indegree diverged: live=%d replay=%d", live.tasks[c].indegree, replay.tasks[c].indegree)
+	if live.tasks.get(c).indegree != replay.tasks.get(c).indegree {
+		t.Fatalf("indegree diverged: live=%d replay=%d", live.tasks.get(c).indegree, replay.tasks.get(c).indegree)
 	}
 	if len(liveRes.Ready) != len(replayReady) {
 		t.Fatalf("ready diverged: live=%v replay=%v", liveRes.Ready, replayReady)
@@ -525,7 +525,10 @@ func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
 		t.Helper()
 		indegree := make(map[uuid.UUID]int)
 		outcomes := make(map[uuid.UUID]TaskStatus)
-		for id, task := range rs.tasks {
+		tasks := make(map[uuid.UUID]*OwnerTaskState)
+		for id := range rs.topo.Order {
+			task := rs.tasks.get(id)
+			tasks[id] = task
 			indegree[id] = task.indegree
 			if IsTerminal(task.Status) {
 				outcomes[id] = task.Status
@@ -533,7 +536,7 @@ func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
 		}
 		// The original v1 encoder used UUID keys for all four maps.
 		want, err := json.Marshal(runStateSnapshot{
-			Version: 1, Tasks: rs.tasks, Indegree: indegree,
+			Version: 1, Tasks: tasks, Indegree: indegree,
 			Outcomes: outcomes, Ready: rs.ready, Sequence: rs.seq,
 			TerminalCount: rs.terminalCount, Total: rs.total, Completions: completions,
 		})

@@ -44,7 +44,7 @@ func TestCheckpointWriter_CadenceAdvancesPerFanOutInstance(t *testing.T) {
 	}
 	insts := make([]ExpandedInstance, 0, len(parts))
 	ids := make([]uuid.UUID, 0, len(parts))
-	base := rs.tasks[fanned].indegree
+	base := rs.tasks.get(fanned).indegree
 	for i, p := range parts {
 		id := uuid.New()
 		ids = append(ids, id)

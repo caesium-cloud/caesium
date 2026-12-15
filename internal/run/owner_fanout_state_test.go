@@ -23,7 +23,7 @@ func fannedGroup(t *testing.T, rs *RunState, taskID uuid.UUID, name string, maxP
 	graph, err := pkgtask.ValidatePartitionGraph(parts)
 	require.NoError(t, err)
 
-	base := rs.tasks[taskID].indegree
+	base := rs.tasks.get(taskID).indegree
 	insts := make([]ExpandedInstance, 0, len(parts))
 	ids := make([]uuid.UUID, 0, len(parts))
 	for i, p := range parts {
@@ -65,7 +65,7 @@ func TestRunState_GroupResolvesCrossStepSuccessorExactlyOnce(t *testing.T) {
 	rs := NewRunState(b.build(), 0)
 
 	// downstream has two predecessors: the fanned group and an unrelated step.
-	require.Equal(t, 2, rs.tasks[downstream].indegree)
+	require.Equal(t, 2, rs.tasks.get(downstream).indegree)
 
 	rs.ApplyCompletion(producer, TaskStatusSucceeded, nil)
 	insts := fannedGroup(t, rs, fanned, "shard", 0, []pkgtask.Partition{
@@ -79,7 +79,7 @@ func TestRunState_GroupResolvesCrossStepSuccessorExactlyOnce(t *testing.T) {
 	// TestRunState_FailFastResolvesEveryPendingSibling.
 	rs.SetGroupFailurePolicy(fanned, jobdefschema.FanOutFailureContinue)
 	// The producer already decremented the template; instances inherit it.
-	require.Equal(t, 0, rs.tasks[insts[0]].indegree)
+	require.Equal(t, 0, rs.tasks.get(insts[0]).indegree)
 
 	res := rs.ApplyCompletion(insts[0], TaskStatusFailed, nil)
 
@@ -92,12 +92,12 @@ func TestRunState_GroupResolvesCrossStepSuccessorExactlyOnce(t *testing.T) {
 
 	// The group is now fully resolved. downstream must have been decremented
 	// exactly once for the whole group, leaving `other` outstanding.
-	require.Equal(t, 1, rs.tasks[downstream].indegree,
+	require.Equal(t, 1, rs.tasks.get(downstream).indegree,
 		"a resolved fan-out group must decrement a cross-step successor exactly once")
 	require.NotContains(t, res.Ready, downstream, "downstream is not ready until `other` completes")
 
 	res = rs.ApplyCompletion(other, TaskStatusSucceeded, nil)
-	require.Equal(t, 0, rs.tasks[downstream].indegree)
+	require.Equal(t, 0, rs.tasks.get(downstream).indegree)
 	require.Equal(t, []uuid.UUID{downstream}, res.Ready, "downstream must become ready exactly once")
 }
 
