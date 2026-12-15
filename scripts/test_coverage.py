@@ -1235,6 +1235,14 @@ else:
         obj=lookup("containers", args[-1]); fmt=value("--format", value("-f"))
         with (root/"container-inspections.jsonl").open("a") as log: log.write(json.dumps(obj)+"\n")
         print(str(obj["State"]["Running"]).lower() if "Running" in fmt else obj["Image"] if ".Image" in fmt else json.dumps([obj]))
+    elif op == "exec" and command[2:4] == ["sh", "-ec"]:
+        obj=lookup("containers", command[1])
+        assert obj["Config"]["Labels"]["caesium.coverage.lane"] == "base-server"
+        assert "trace-probe-" in args[-3] and "/database/query" in args[-3]
+        assert "trace_probe" in json.loads(args[-1])["sql"]
+        obj["trace_queried"]=True
+        print("[]")
+        print(json.dumps({"read_only":True,"rows":[],"columns":[{"name":"trace_probe"}]}))
     elif op == "exec":
         obj=lookup("containers", args[2])
         assert "wget" in args and args[-1] == "http://127.0.0.1:8080/health"
@@ -1251,7 +1259,12 @@ else:
         obj["State"].update(Running=False,ExitCode=137 if killed else 0,OOMKilled=killed)
     elif op == "rm": state["containers"].pop(lookup("containers", args[-1])["Id"])
     elif op == "logs":
-        if scenario == "connector-silent": print("caesium start",flush=True)
+        obj=lookup("containers", args[-1])
+        if obj["Config"]["Labels"].get("caesium.coverage.lane") == "base-server":
+            if obj.get("trace_queried") or scenario == "trace-startup":
+                recent=[] if scenario=="trace-missing" else [{"sql":"trace-probe-000...(truncated)"}]
+                print(json.dumps({"source":"dqlite","dqlite_msg":"unknown data type: 0","recent_db_statements":recent}))
+        elif scenario == "connector-silent": print("caesium start",flush=True)
         else:
             print('{"msg":"connector config loaded","fingerprint":"' + 'a'*64 + '"}',flush=True)
             print('csk_coverage_fixture_bootstrap',flush=True)
@@ -1381,6 +1394,8 @@ raise SystemExit(module.main())
         # #449: the journey server runs the default-off resource sampler against
         # the engine socket as UID 10001 in the socket's group, never as root.
         server = next(args for args in calls if "--name" in args and args[args.index("--name") + 1] == "cov-test-server")
+        self.assertIn("CAESIUM_DB_TRACE_ENABLED=true", server)
+        self.assertIn("CAESIUM_DATABASE_CONSOLE_ENABLED=true", server)
         self.assertIn("CAESIUM_RESOURCE_STATS_ENABLED=true", server)
         self.assertIn("CAESIUM_RESOURCE_STATS_SAMPLE_INTERVAL=100ms", server)
         self.assertIn("/var/run/docker.sock:/var/run/docker.sock", server)
@@ -1462,9 +1477,9 @@ raise SystemExit(module.main())
         self.assertFalse(diagnostics["fingerprint"])
         self.assertEqual(diagnostics["refusal_category"], "stopped_before_readiness")
         calls = [json.loads(line) for line in (self.art / "container-args.jsonl").read_text().splitlines()]
-        self.assertLessEqual(len([args for args in calls if "logs" in args]), 3,
-                             "a stopped connector must not be polled for the full minute")
         connector_id = hashlib.sha256(b"cov-test-connectors").hexdigest()
+        self.assertLessEqual(len([args for args in calls if "logs" in args and connector_id in args]), 3,
+                             "a stopped connector must not be polled for the full minute")
         self.assertFalse(any("kill" in args and args[-1] == connector_id for args in calls))
 
     def test_connector_fingerprint_waits_for_real_health_before_signalling(self):
@@ -1491,6 +1506,16 @@ raise SystemExit(module.main())
         self.assertFalse(cli["complete"])
         report = json.loads((self.art / "report.json").read_text())
         self.assertNotEqual(report["verdict"], "pass")
+
+    def test_noisy_startup_fails_the_journey(self):
+        result = self.collect("trace-startup")
+        self.assertNotEqual(result.returncode, 0, output(result))
+        self.assertIn("unexpected dqlite column type warning during startup", output(result))
+
+    def test_missing_recent_statements_fails_the_journey(self):
+        result = self.collect("trace-missing")
+        self.assertNotEqual(result.returncode, 0, output(result))
+        self.assertIn("missing bounded recent SQL in dqlite diagnostic", output(result))
 
     def test_missing_actual_task_log_output_fails_the_journey(self):
         result = self.collect("logs-empty")
