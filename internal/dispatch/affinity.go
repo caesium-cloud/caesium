@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/caesium-cloud/caesium/internal/models"
 	"github.com/caesium-cloud/caesium/internal/run"
@@ -303,6 +304,7 @@ func (l *DispatchLoop) setMemberPeers(peers []peer) {
 	l.memberMu.Lock()
 	defer l.memberMu.Unlock()
 	l.memberPeers = append([]peer(nil), peers...)
+	l.memberRefresh = time.Now()
 }
 
 // findMemberPeer looks up a pinned worker in the full membership, including

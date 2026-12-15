@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/event"
@@ -52,7 +53,7 @@ func TestWaitForRunCompletionRechecksTaskHints(t *testing.T) {
 		}
 	}
 	// Neither duplicates nor a failed predecessor can prove completion.
-	// The third delivery waits for the read triggered by the first two.
+	// A third delivery must be accepted even with a completion check pending.
 	for range 3 {
 		hint()
 	}
@@ -60,12 +61,21 @@ func TestWaitForRunCompletionRechecksTaskHints(t *testing.T) {
 		require.NoError(t, store.StartTask(id, tasks[name].ID, name))
 		require.NoError(t, store.CompleteTask(id, tasks[name].ID, "success", nil, nil))
 	}
-	hint()
-	select {
-	case err := <-done:
-		require.ErrorContains(t, err, "completed with 1 failed task(s)")
-	case <-ctx.Done():
-		t.Fatal("waited for the poll despite committed terminal tasks")
+	// An earlier timer may already have seen the committed tasks.
+	send := bus.events
+	for delivered := 0; ; {
+		select {
+		case send <- event.Event{Type: event.TypeTaskSucceeded, RunID: id}:
+			delivered++
+			if delivered == 2 {
+				send = nil
+			}
+		case err := <-done:
+			require.ErrorContains(t, err, "completed with 1 failed task(s)")
+			return
+		case <-ctx.Done():
+			t.Fatal("waited for the poll despite committed terminal tasks")
+		}
 	}
 }
 
@@ -94,4 +104,27 @@ func TestDistributedProgressRequiresAllTasks(t *testing.T) {
 	snapshot.Tasks[2].Status = run.TaskStatusCancelled
 	_, _, _, err = distributedProgress(snapshot, 3)
 	require.ErrorContains(t, err, "cancelled")
+}
+
+func TestCompletionHintsCoalescePartitionBurst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := completionHints{remaining: 2}
+		h.taskDone()
+		require.Nil(t, h.check)
+		h.taskDone()
+		first := h.check
+		require.NotNil(t, first)
+		time.Sleep(9 * time.Millisecond)
+		for range 1024 {
+			h.taskDone()
+		}
+		require.Equal(t, first, h.check)
+		require.Zero(t, h.remaining)
+		time.Sleep(time.Millisecond)
+		select {
+		case <-h.check:
+		default:
+			t.Fatal("partition events delayed the completion check")
+		}
+	})
 }

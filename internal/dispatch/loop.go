@@ -5,7 +5,7 @@
 // field in start.go stays nil and the system behaves byte-identically to Phase 1.
 //
 // Design decisions:
-//   - Per-node (not per-run): one goroutine iterates all owned runs per sweep;
+//   - Per-node (not per-run): one goroutine reconciles all owned runs per tick;
 //     no per-run goroutines are spawned.
 //   - Round-robin peer selection for Phase A2: least-loaded requires a
 //     worker-status RPC that doesn't exist yet.  The local node is included in
@@ -69,10 +69,11 @@ func (f PeerListerFunc) DispatchPeers(ctx context.Context) ([]string, error) {
 // OwnerReader provides run-lease ownership queries used by the dispatch loop.
 //
 // OwnedRunsWithGenerations returns owned runIDs mapped to their current
-// lease generation in a single query — used per-tick to avoid an N+1
+// lease generation in a single query, optionally scoped to the supplied
+// run IDs. Used per tick to avoid an N+1
 // GetLease pattern as the owned set grows.
 type OwnerReader interface {
-	OwnedRunsWithGenerations(ctx context.Context, ownerNode string) (map[uuid.UUID]int64, error)
+	OwnedRunsWithGenerations(ctx context.Context, ownerNode string, runIDs ...uuid.UUID) (map[uuid.UUID]int64, error)
 	// AcquireExpiredLeases takes over leases whose owner let them expire,
 	// reassigning them to ownerNode with an incremented generation.  Used by the
 	// in-memory failover sweep so a peer recovers a dead owner's runs.  Leases
@@ -107,6 +108,10 @@ type RateLimiter interface {
 
 type namespaceRateLimiter interface {
 	AcquireInNamespace(ctx context.Context, namespace, resource string, units, limit int, window time.Duration) (bool, error)
+}
+
+type dispatchFanOutLimiter interface {
+	LimitDispatchFanOut(context.Context, uuid.UUID, []models.TaskRun) ([]models.TaskRun, error)
 }
 
 type runningTasksByNamespaceReader interface {
@@ -256,8 +261,9 @@ type DispatchLoop struct {
 	// memberPeers is the last full membership, including peers healthyPeers
 	// has benched. A shared volume stays on a benched peer; only a peer that
 	// has left the cluster is treated as gone.
-	memberMu    sync.Mutex
-	memberPeers []peer
+	memberMu      sync.Mutex
+	memberPeers   []peer
+	memberRefresh time.Time
 
 	// fairMu guards fairNsCursor, the namespace that went first on the previous
 	// multi-namespace dispatch tick. Rotating past it keeps a noisy namespace
@@ -368,25 +374,34 @@ func (l *DispatchLoop) Run(ctx context.Context) {
 			hints = events
 		}
 	}
+	// Bound the IN list and memory for a burst. The poll covers any overflow.
+	const maxHintRuns = 500
+	pending := make(map[uuid.UUID]struct{})
 	var wake <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case _, ok := <-hints:
+		case evt, ok := <-hints:
 			if !ok {
 				hints = nil
 				continue
 			}
+			if evt.RunID == uuid.Nil || len(pending) >= maxHintRuns {
+				continue
+			}
+			pending[evt.RunID] = struct{}{}
 			if wake == nil {
 				wake = time.After(dispatchCoalesce)
 			}
 		case <-ticker.C:
 			wake = nil
+			clear(pending)
 			l.tick(ctx)
 		case <-wake:
 			wake = nil
-			l.dispatchReady(ctx)
+			l.dispatchReady(ctx, slices.Collect(maps.Keys(pending)))
+			clear(pending)
 		}
 	}
 }
@@ -423,24 +438,55 @@ func (l *DispatchLoop) tick(ctx context.Context) {
 		}
 	}
 
-	l.dispatchReady(ctx)
+	l.dispatchReady(ctx, nil)
 }
 
-// Re-read membership and lease generations on every sweep. The event itself
-// says nothing about ownership, placement, quotas or worker capacity.
-func (l *DispatchLoop) dispatchReady(ctx context.Context) {
-	// 1. Discover peers (includes self).
+func (l *DispatchLoop) dispatchReady(ctx context.Context, hints []uuid.UUID) {
+	// A partial lease result must never evict backoff, affinity or isolation
+	// state belonging to a different run. Only a full poll reconciles it.
+	owned, err := l.cfg.LeaseStore.OwnedRunsWithGenerations(ctx, l.cfg.NodeID, hints...)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Warn("dispatch loop: OwnedRunsWithGenerations failed", "error", err)
+		}
+		return
+	}
+	if len(hints) == 0 {
+		l.forgetUnownedRuns(owned)
+	}
+	if len(owned) == 0 && len(hints) > 0 {
+		return
+	}
+	members := l.dispatchMembers(ctx, len(hints) > 0)
+	if len(members) > 0 && len(owned) > 0 {
+		l.dispatchOwnedRuns(ctx, owned, l.healthyPeers(members))
+	}
+}
+
+// Full polls always refresh membership. Closely spaced event sweeps can
+// reuse the last successful discovery, including benched members for
+// volume affinity. The healthy peer filter still runs on every sweep.
+func (l *DispatchLoop) dispatchMembers(ctx context.Context, allowCache bool) []peer {
+	if allowCache {
+		l.memberMu.Lock()
+		members, at := l.memberPeers, l.memberRefresh
+		l.memberMu.Unlock()
+		if len(members) > 0 && time.Since(at) < 250*time.Millisecond {
+			return members
+		}
+	}
+	// Discover peers (includes self).
 	rawPeers, err := l.cfg.Peers.DispatchPeers(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		log.Warn("dispatch loop: peer discovery failed", "error", err)
 		// Distinct from no_peers (empty list = normal bootstrap) so dashboards
 		// can alert on real RPC failures separately.
 		// This run-set-wide control-plane metric has no per-task quarantine context.
 		metrics.DispatchRejectedTotal.WithLabelValues(DispatchReasonPeerDiscoveryError).Inc()
-		return
+		return nil
 	}
 	// Normalise peers to {nodeID, baseURL} pairs; include self in the rotation.
 	// Snapshot membership before the healthy filter. A benched peer is still a
@@ -450,32 +496,9 @@ func (l *DispatchLoop) dispatchReady(ctx context.Context) {
 	if len(members) == 0 {
 		// This run-set-wide control-plane metric has no per-task quarantine context.
 		metrics.DispatchRejectedTotal.WithLabelValues(DispatchReasonNoPeers).Inc()
-		return
+		return nil
 	}
-	// Drop peers currently benched for repeated network failures so the
-	// round-robin doesn't keep selecting a node that has left the cluster but
-	// still lingers in dqlite membership.  Falls back to the full list if every
-	// peer is benched, so a cluster-wide blip never starves dispatch entirely.
-	peers := l.healthyPeers(members)
-
-	// 2. Find runs this node owns AND their current generation in one query
-	//    (avoids the N+1 GetLease pattern as the owned set grows).
-	ownedRuns, err := l.cfg.LeaseStore.OwnedRunsWithGenerations(ctx, l.cfg.NodeID)
-	if err != nil {
-		if ctx.Err() != nil {
-			return
-		}
-		log.Warn("dispatch loop: OwnedRunsWithGenerations failed", "error", err)
-		return
-	}
-	l.forgetUnownedRuns(ownedRuns)
-	if len(ownedRuns) == 0 {
-		return // nothing to do
-	}
-
-	// 3. Dispatch owned runs with per-namespace round-robin fairness and
-	//    per-namespace maxConcurrentTasks budgeting.
-	l.dispatchOwnedRuns(ctx, ownedRuns, peers)
+	return members
 }
 
 type ownedRunEntry struct {
@@ -829,6 +852,16 @@ func (l *DispatchLoop) collectRunCandidates(ctx context.Context, runID uuid.UUID
 	tasks = dispatchable
 	if len(tasks) == 0 {
 		return nil
+	}
+
+	if limiter, ok := l.cfg.Store.(dispatchFanOutLimiter); ok {
+		tasks, err = limiter.LimitDispatchFanOut(ctx, runID, tasks)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Warn("dispatch loop: fan-out capacity lookup failed", "run_id", runID, "error", err)
+			}
+			return nil
+		}
 	}
 
 	candidates := make([]dispatchCandidate, 0, len(tasks))

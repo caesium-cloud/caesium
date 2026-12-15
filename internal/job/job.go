@@ -1802,6 +1802,24 @@ func normalizeExecutionMode(value string) string {
 	}
 }
 
+// A single group can publish hundreds of partition failures or skips.
+// Count down to a possible completion, then merge the burst into one read.
+// The first hint that reaches the threshold fixes the deadline.
+type completionHints struct {
+	remaining int
+	check     <-chan time.Time
+}
+
+func (h *completionHints) taskDone() {
+	if h.check != nil {
+		return
+	}
+	h.remaining--
+	if h.remaining <= 0 {
+		h.check = time.After(10 * time.Millisecond)
+	}
+}
+
 func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID, taskCount int, continueOnFailure bool, pollInterval time.Duration) error {
 	if taskCount <= 0 {
 		return nil
@@ -1845,8 +1863,9 @@ func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID
 	if err != nil {
 		return err
 	}
-	remaining, _, _, err := distributedProgress(snapshot, taskCount)
-	if err != nil || remaining == 0 {
+	var hints completionHints
+	hints.remaining, _, _, err = distributedProgress(snapshot, taskCount)
+	if err != nil || hints.remaining == 0 {
 		return err
 	}
 
@@ -1894,29 +1913,29 @@ func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID
 				}
 				return nil
 			}
-			remaining--
-			if remaining > 0 {
-				continue
-			}
+			hints.taskDone()
+		case <-hints.check:
+			hints.check = nil
 			snapshot, err := retryOnContentionDo(ctx, func() (*run.JobRun, error) { return store.Get(runID) })
 			if err != nil {
 				// A best-effort notification must not fail the run. The usual
 				// poll is still responsible for reconciliation and stall checks.
-				remaining = 1
+				hints.remaining = 1
 				continue
 			}
-			remaining, _, _, err = distributedProgress(snapshot, taskCount)
-			if err != nil || remaining == 0 {
+			hints.remaining, _, _, err = distributedProgress(snapshot, taskCount)
+			if err != nil || hints.remaining == 0 {
 				return err
 			}
 		case <-ticker.C:
+			hints.check = nil
 			snapshot, err := store.Get(runID)
 			if err != nil {
 				return err
 			}
 			var failed, running int
-			remaining, failed, running, err = distributedProgress(snapshot, taskCount)
-			if err != nil || remaining == 0 {
+			hints.remaining, failed, running, err = distributedProgress(snapshot, taskCount)
+			if err != nil || hints.remaining == 0 {
 				return err
 			}
 			if failed == 0 {
@@ -1977,7 +1996,7 @@ func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID
 			if stallTicks < 2 {
 				continue
 			}
-			return fmt.Errorf("run %s has %d failed task(s) and %d unresolved pending task(s)", runID, failed, remaining)
+			return fmt.Errorf("run %s has %d failed task(s) and %d unresolved pending task(s)", runID, failed, hints.remaining)
 		}
 	}
 }

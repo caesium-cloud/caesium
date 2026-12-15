@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -679,6 +680,58 @@ func (s *Store) fanOutMaxParallelPredicateTx(tx *gorm.DB, row *models.TaskRun) (
 	return " AND (SELECT COUNT(*) FROM task_runs sib WHERE sib.job_run_id = ? AND sib.task_id = ? AND sib.status = ?) < ?",
 		[]any{row.JobRunID, row.TaskID, string(TaskStatusRunning), fo.MaxParallel},
 		nil
+}
+
+// LimitDispatchFanOut trims a SQL candidate batch in place, after worker
+// backoff. One catalog read covers all fanned groups in the batch. This is
+// only a scheduling hint. The atomic claim still enforces maxParallel if
+// another worker fills a slot between the read and the POST.
+func (s *Store) LimitDispatchFanOut(ctx context.Context, runID uuid.UUID, tasks []models.TaskRun) ([]models.TaskRun, error) {
+	var ids []uuid.UUID
+	seen := make(map[uuid.UUID]bool)
+	for i := range tasks {
+		if id := tasks[i].TaskID; isFanOutInstance(&tasks[i]) && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return tasks, nil
+	}
+	var groups []struct {
+		ID           uuid.UUID
+		FanOutConfig datatypes.JSON
+		Running      int
+	}
+	if err := s.db.WithContext(ctx).Model(&models.Task{}).
+		Select(`tasks.id, tasks.fan_out_config,
+    (SELECT COUNT(*) FROM task_runs sib
+     WHERE sib.job_run_id = ? AND sib.task_id = tasks.id AND sib.status = ?) AS running`, runID, string(TaskStatusRunning)).
+		Where("tasks.id IN ?", ids).Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	slots := make(map[uuid.UUID]int, len(groups))
+	for _, g := range groups {
+		fo, err := decodeFanOutConfig(g.FanOutConfig)
+		if err != nil {
+			return nil, err
+		}
+		if fo != nil && fo.MaxParallel > 0 {
+			slots[g.ID] = fo.MaxParallel - g.Running
+		}
+	}
+	out := tasks[:0]
+	for i := range tasks {
+		id := tasks[i].TaskID
+		if free, limited := slots[id]; limited {
+			if free <= 0 {
+				continue
+			}
+			slots[id]--
+		}
+		out = append(out, tasks[i])
+	}
+	return out, nil
 }
 
 // IsFanOutInstance reports whether a TaskRun row is one instance of a fanned

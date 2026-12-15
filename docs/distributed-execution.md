@@ -97,7 +97,9 @@ Expect `caesium_dispatch_rejected_total{reason="no_capacity"}` to be non-zero wh
 
 When an idle worker receives a push it starts the task on its reserved slot. It keeps its existing pull deadline, leaving the remaining slots available for the rest of the burst. Pull wakeups and freed capacity still resume claiming. When a pulled partition finishes, the worker also checks for newly eligible siblings. This covers dependencies within a fan-out group and per-group parallelism limits, even if the group has yet to finish. Quarantined replay events can wake the local worker. The peer broadcaster still excludes them.
 
-In distributed mode with SQL task advancement, the run driver listens for local task completions. When enough events arrive to account for the outstanding tasks, it checks the stored task states before finishing the run. A duplicate can cause an extra read. Remote or missed events still rely on the worker poll interval. The in-memory owner finalizes its own runs.
+In distributed mode with SQL task advancement, the run driver listens for local task completions. When enough events arrive to account for the outstanding tasks, the driver groups notifications for 10 ms before checking the stored task states. Run-level events are handled immediately. A duplicate can cause an extra read. Remote or missed events still rely on the worker poll interval. The in-memory owner finalizes its own runs.
+
+For a SQL owner, dispatch also checks the available `fanOut.maxParallel` slots for each group in the pending batch. The worker rechecks the limit atomically when it claims the task.
 
 ### Capacity backoff and the progress deadline
 
@@ -121,9 +123,9 @@ Run-owner mode assigns each in-flight job run to a single owner node. The owner 
 
 **Enable with:** `CAESIUM_RUN_OWNER_ENABLED=true` (default: `false`).
 
-A local `task_ready` event wakes the owner. With `CAESIUM_RUN_OWNER_IN_MEMORY=true`, task completions also wake it because the owner can release successors in memory. The first event starts a 25 ms window. Events in that window share one sweep, even if they come from different runs. The owner rechecks membership, leases, placement, quotas and capacity backoff before sending work.
+A local `task_ready` event wakes the owner. With `CAESIUM_RUN_OWNER_IN_MEMORY=true`, task completions also wake it because the owner can release successors in memory. The first event starts a 25 ms window. Events in that window share one sweep, even if they come from different runs. The owner checks leases for the affected runs only. A burst can include up to 500 distinct run IDs. The owner skips discovery when it owns none of them, and can reuse membership for 250 ms between event sweeps. Placement, quotas and capacity backoff still apply.
 
-The regular poll still picks up remote changes and missed events. Only the regular poll attempts expired-lease takeover. If the poll interval is 25 ms or less, the owner uses just that poll. Dispatch sweeps run one at a time, so the window does not guarantee a start time.
+The regular poll refreshes membership and checks every owned run, including remote changes, missed events and overflow. Only the regular poll attempts expired-lease takeover. If the poll interval is 25 ms or less, the owner uses just that poll. Dispatch sweeps run one at a time, so the window does not guarantee a start time.
 
 **Backwards compatibility:** When disabled (the default), the system behaves byte-identically to Phase 1. No `run_leases` rows are written and the `/internal/dispatch` and `/internal/complete` endpoints are not registered.
 
@@ -355,6 +357,24 @@ across jobs.
    target tasks/s, then allow headroom for bursts, API traffic and recovery.
    Check peak server memory separately with realistic logs, outputs and
    history retention.
+
+For a first **single-node load test**, these server budgets are useful
+starting points for lightweight tasks. Each row assumes the distributed
+in-memory owner and a worker in the same process. Add the task and host costs
+above separately.
+
+| Target concurrent tasks | Worker pool size | Server vCPU | Server memory |
+|---:|---:|---:|---:|
+| 4 | 4 | 1 | 512 MiB |
+| 8 | 8 | 1 | 512 MiB |
+| 16 | 16 | 1 | 512 MiB |
+| 32 | 32 | 2 | 512 MiB |
+
+These are short-test budgets for warm Docker images, one- to two-second
+sleep tasks, small outputs and a fresh database on Linux arm64. Production
+retention, bursts of subsecond tasks, large logs or artifacts, and replicated
+writes can change the requirements substantially. Measure the busiest mix
+you expect and leave capacity for failure recovery.
 
 To measure your deployment, use a dedicated server and the
 [load harness](ci.md#load-harness-reports-and-failure-handling-distributed-testing-w1e1).

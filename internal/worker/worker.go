@@ -10,6 +10,7 @@ import (
 	"github.com/caesium-cloud/caesium/internal/dispatch"
 	"github.com/caesium-cloud/caesium/internal/metrics"
 	"github.com/caesium-cloud/caesium/internal/models"
+	"github.com/caesium-cloud/caesium/internal/run"
 	"github.com/caesium-cloud/caesium/pkg/env"
 	"github.com/caesium-cloud/caesium/pkg/log"
 	"github.com/google/uuid"
@@ -479,7 +480,7 @@ func (w *Worker) startOnReservedSlot(execCtx context.Context, task *models.TaskR
 		// A successful partition can release siblings or free a group slot
 		// without a task_ready event. Only the last sibling announces group
 		// success. Recheck the pull queue, coalescing concurrent finishes.
-		if !pushed && task.PartitionCount > 0 {
+		if !pushed && run.IsFanOutInstance(task) {
 			w.partitionDone.Signal()
 		}
 	})

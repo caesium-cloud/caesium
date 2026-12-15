@@ -244,16 +244,20 @@ func (ls *LeaseStore) OwnedRuns(ctx context.Context, ownerNode string) ([]uuid.U
 // OwnedRunsWithGenerations returns a map of run IDs to lease generations for
 // every non-expired lease owned by ownerNode, in a single query. Used by the
 // dispatch loop to avoid an N+1 GetLease pattern on every tick.
-func (ls *LeaseStore) OwnedRunsWithGenerations(ctx context.Context, ownerNode string) (map[uuid.UUID]int64, error) {
+// With run IDs, only return matching live leases.
+func (ls *LeaseStore) OwnedRunsWithGenerations(ctx context.Context, ownerNode string, runIDs ...uuid.UUID) (map[uuid.UUID]int64, error) {
 	if ls == nil || ls.db == nil {
 		return nil, nil
 	}
 
 	var leases []models.RunLease
-	if err := ls.db.WithContext(ctx).
+	query := ls.db.WithContext(ctx).
 		Select("run_id", "generation").
-		Where("owner_node = ? AND lease_expires_at > ?", ownerNode, time.Now().UTC()).
-		Find(&leases).Error; err != nil {
+		Where("owner_node = ? AND lease_expires_at > ?", ownerNode, time.Now().UTC())
+	if len(runIDs) > 0 {
+		query = query.Where("run_id IN ?", runIDs)
+	}
+	if err := query.Find(&leases).Error; err != nil {
 		return nil, err
 	}
 

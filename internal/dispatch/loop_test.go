@@ -42,8 +42,8 @@ type testOwnerReader struct {
 	ls *run.LeaseStore
 }
 
-func (r *testOwnerReader) OwnedRunsWithGenerations(ctx context.Context, ownerNode string) (map[uuid.UUID]int64, error) {
-	return r.ls.OwnedRunsWithGenerations(ctx, ownerNode)
+func (r *testOwnerReader) OwnedRunsWithGenerations(ctx context.Context, ownerNode string, runIDs ...uuid.UUID) (map[uuid.UUID]int64, error) {
+	return r.ls.OwnedRunsWithGenerations(ctx, ownerNode, runIDs...)
 }
 
 func (r *testOwnerReader) AcquireExpiredLeases(ctx context.Context, newOwner string, ttl time.Duration) (int64, error) {
