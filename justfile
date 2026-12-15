@@ -86,7 +86,7 @@ agent_api_external_url := env("CAESIUM_AGENT_API_EXTERNAL_URL", "http://172.17.0
 # Keycloak lane (identity-and-access G1; docs/ci.md "Keycloak lane"). The
 # image is digest-pinned because quay.io re-pushes its version tags. Bump it
 # by replacing the version AND the digest (an index covering amd64 + arm64).
-keycloak_image := "quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a2f01180c548af08a2b028686b00245e90c24406"
+keycloak_image := "quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406"
 keycloak_port := "8180"
 keycloak_it_container := "caesium-keycloak-test"
 keycloak_server_container := "caesium-server-keycloak-test"
