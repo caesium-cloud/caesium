@@ -329,7 +329,8 @@ The full field shape is in
 
 - dqlite data is stored under `/var/lib/caesium/dqlite` in each pod.
 - With `StatefulSet` + PVCs enabled, each ordinal gets a stable volume.
-- For backup/restore, snapshot or back up the PVCs using your storage platform tooling.
+- Use [encrypted database backups](database-backups.md) for full-cluster recovery. Set the backup variables in `config.extraEnv` and mount the key from a Secret with `extraVolumes` and `extraVolumeMounts`. Give all voters access to the same dedicated off-cluster prefix.
+- Keep storage snapshots as a separate safeguard. For total loss, fence the old StatefulSet. Restore once into an absent directory on a fresh volume mounted in a recovery pod. Put the contents of that directory, including hidden files, at the root of the new ordinal-zero data volume while offline. Start ordinal zero first, then join the remaining members on fresh volumes.
 - If `persistence.enabled=false`, all data is ephemeral and lost on pod restart/recreation.
 
 ### Pod replacement and the dqlite node address

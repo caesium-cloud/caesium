@@ -254,18 +254,10 @@ func classifyRemoveError(ctx context.Context, cli *client.Client, id uint64, tar
 	if current, readErr := cli.Cluster(ctx); readErr == nil && memberByID(current, id) == nil {
 		return notAMember(id, leader, current)
 	}
-	if isNotLeader(err) {
+	if IsNotLeader(err) {
 		return noLeader(id, fmt.Sprintf("leadership changed during the removal: %v", err))
 	}
 	return fmt.Errorf("dqlite: remove member %d: %w", id, err)
-}
-
-// isNotLeader recognizes raft's RAFT_NOTLEADER ("server is not the leader")
-// and RAFT_LEADERSHIPLOST answers, which go-dqlite surfaces only as text.
-func isNotLeader(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "not the leader") || strings.Contains(msg, "not leader") ||
-		strings.Contains(msg, "leadership lost")
 }
 
 func noLeader(id uint64, detail string) *MemberRemovalRefusal {

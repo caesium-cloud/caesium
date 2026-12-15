@@ -29,6 +29,7 @@ import (
 	authsaml "github.com/caesium-cloud/caesium/internal/auth/saml"
 	"github.com/caesium-cloud/caesium/internal/cache"
 	connectorcore "github.com/caesium-cloud/caesium/internal/connector"
+	"github.com/caesium-cloud/caesium/internal/dbbackup"
 	"github.com/caesium-cloud/caesium/internal/dispatch"
 	dispatchpki "github.com/caesium-cloud/caesium/internal/dispatch/pki"
 	"github.com/caesium-cloud/caesium/internal/event"
@@ -418,6 +419,12 @@ func start(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	backups, err := dbbackup.New(vars)
+	if err != nil {
+		cmd.SilenceUsage = true
+		return fmt.Errorf("database backup configuration: %w", err)
+	}
+
 	// The server logs to stdout (main() defaulted the CLI to stderr). Restore
 	// stdout BEFORE CaptureStderr redirects fd 2 through a pipe back into the
 	// logger — routing logs to stderr here would feed that pipe in a loop.
@@ -513,6 +520,9 @@ func start(cmd *cobra.Command, args []string) error {
 	log.Info("migrating database")
 	if err := db.Migrate(); err != nil {
 		log.Fatal("database migration failure", "error", err)
+	}
+	if err := backups.Start(ctx, runAsync, reportErr); err != nil {
+		return err
 	}
 	if vars.ConnectorsEnabled {
 		if err := confirmCatalogEpoch(ctx); err != nil {

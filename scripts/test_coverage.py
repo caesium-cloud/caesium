@@ -1245,6 +1245,10 @@ else:
         print(json.dumps({"read_only":True,"rows":[],"columns":[{"name":"trace_probe"}]}))
     elif op == "exec":
         obj=lookup("containers", args[2])
+        if "db backup --output" in args[-1]:
+            assert obj["Config"]["Labels"]["caesium.coverage.lane"] == "base-server"
+            assert "db restore --input manual.cdb" in args[-1] and "cmp export.json restore.json" in args[-1]
+            save(); raise SystemExit(1 if scenario == "backup-failed" else 0)
         assert "wget" in args and args[-1] == "http://127.0.0.1:8080/health"
         polls=root/"connector-health-polls"; count=int(polls.read_text()) if polls.exists() else 0; polls.write_text(str(count+1))
         print(json.dumps({"status":"unavailable" if scenario=="connector-delayed-health" and count<2 else "healthy"}))
@@ -1530,6 +1534,13 @@ raise SystemExit(module.main())
         self.assertIn("never listed a persisted lineage output dataset", output(result))
         report = json.loads((self.art / "report.json").read_text())
         self.assertNotEqual(report["verdict"], "pass")
+
+    def test_failed_database_recovery_fails_the_journey(self):
+        result = self.collect("backup-failed")
+        self.assertNotEqual(result.returncode, 0, output(result))
+        cli = json.loads((self.profiles / "cli.provenance.json").read_text())
+        self.assertFalse(cli["complete"])
+        self.assertNotEqual(json.loads((self.art / "report.json").read_text())["verdict"], "pass")
 
     def test_system_nodes_removal_that_is_not_a_refusal_fails_the_journey(self):
         result = self.collect("nodes-removed")

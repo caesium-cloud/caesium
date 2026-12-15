@@ -348,6 +348,11 @@ type Environment struct {
 	DatabaseDSN                    string        `default:"host=postgres user=postgres password=postgres dbname=caesium port=5432 sslmode=disable" split_words:"true"`
 	DatabaseMaxOpenConns           int           `default:"4" split_words:"true"`
 	DatabaseMaxIdleConns           int           `default:"2" split_words:"true"`
+	BackupSocket                   string        `split_words:"true"`
+	BackupKeyFile                  string        `split_words:"true"`
+	BackupSchedule                 string        `split_words:"true"`
+	BackupDestination              string        `split_words:"true"`
+	BackupKeep                     int           `default:"7" split_words:"true"`
 	DatabaseShards                 int           `default:"1" split_words:"true"`
 	DatabaseVoters                 int           `default:"3" split_words:"true"`
 	DatabaseStandbys               int           `default:"3" split_words:"true"`

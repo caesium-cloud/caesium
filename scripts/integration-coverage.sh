@@ -768,6 +768,8 @@ SERVER_ID="$("$CONTAINER_CLI" run -d \
   --group-add "$SOCK_GID" \
   -e GOCOVERDIR=/var/lib/caesium/coverage \
   -e CAESIUM_DATABASE_PATH=/var/lib/caesium/dqlite \
+  -e CAESIUM_BACKUP_SOCKET=/tmp/recovery/control.sock \
+  -e CAESIUM_BACKUP_KEY_FILE=/tmp/recovery/key \
   -e CAESIUM_DB_TRACE_ENABLED=true \
   -e CAESIUM_DATABASE_CONSOLE_ENABLED=true \
   -e CAESIUM_LOG_LEVEL=info \
@@ -779,7 +781,11 @@ SERVER_ID="$("$CONTAINER_CLI" run -d \
   -e CAESIUM_OPEN_LINEAGE_TRANSPORT=console \
   -v "$SOCK:/var/run/docker.sock" \
   -v "$RAW/server:/var/lib/caesium/coverage" \
-  "$IMAGE_ID" start)"
+  --entrypoint /bin/sh "$IMAGE_ID" -ec '
+    mkdir -m 700 /tmp/recovery
+    od -An -N32 -tx1 /dev/urandom | tr -d " \n" > /tmp/recovery/key
+    exec /bin/caesium start
+  ')"
 coverage_journey_track_id "$SERVER_ID"
 coverage_journey_resource owned container "$SERVER_ID" >/dev/null || die "base server ownership is unproved"
 
@@ -1243,6 +1249,29 @@ sys.exit(0 if (a.get("status"), a.get("reason")) == ("refused", "not_a_member") 
     log "system nodes remove $non_member exited $refusal_rc without a not_a_member refusal"
     cli_rc=1
   fi
+fi
+
+# Exercise the operator socket inside the verified member. The key, archive
+# and new seed stay in its private filesystem. These CLI exits contribute
+# counters to the same GOCOVERDIR as this instrumented server.
+if [[ "$cli_rc" -eq 0 ]]; then
+  log "exporting and restoring the populated dqlite catalog"
+  coverage_journey_resource owned container "$SERVER_ID" >/dev/null || die "backup server ownership unproved"
+  "$CONTAINER_CLI" exec --user=10001:10001 "$SERVER_ID" /bin/sh -ec '
+    cd /tmp/recovery
+    /bin/caesium db backup --output manual.cdb --json >export.json
+    /bin/caesium db restore --input manual.cdb --data-dir restored --json >restore.json
+    test -s restored/info.yaml
+    test -s export.json
+    cmp export.json restore.json
+    # A failed object read must not create a member. Use only an isolated
+    # loopback address, one SDK attempt, and synthetic credentials.
+    export AWS_ACCESS_KEY_ID=fixture AWS_SECRET_ACCESS_KEY=fixture AWS_MAX_ATTEMPTS=1
+    export AWS_ENDPOINT_URL_S3=http://127.0.0.1:1
+    if /bin/caesium db restore --input s3://fixture/unavailable --data-dir missing 2>err; then exit 1; fi
+    grep -q "GetObject" err
+    test ! -e missing
+  ' || cli_rc=$?
 fi
 
 cli_complete=false

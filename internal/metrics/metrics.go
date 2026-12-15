@@ -22,6 +22,18 @@ const (
 )
 
 var (
+	DBBackups = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "caesium_db_backups_total", Help: "Manual socket exports and scheduled backup attempts by result.",
+	}, []string{"mode", "result"})
+	DBBackupLastSuccess = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "caesium_db_backup_last_success_timestamp_seconds", Help: "Unix time of the last successful backup on this process.",
+	}, []string{"mode"})
+	DBBackupBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "caesium_db_backup_last_size_bytes", Help: "Size of the last successful encrypted backup.",
+	}, []string{"mode"})
+	DBBackupDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "caesium_db_backup_duration_seconds", Help: "Elapsed time for a backup attempt.", Buckets: prometheus.ExponentialBuckets(0.1, 4, 8),
+	}, []string{"mode"})
 	TaskOOMKillsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "caesium_task_oom_kills_total", Help: "Runtime-confirmed OOM-killed task attempts.",
 	}, []string{"job_id", "task_id", "engine"})
@@ -916,6 +928,7 @@ func DeleteJobMetrics(jobID string) {
 func Register() {
 	registerOnce.Do(func() {
 		prometheus.MustRegister(
+			DBBackups, DBBackupLastSuccess, DBBackupBytes, DBBackupDuration,
 			TaskOOMKillsTotal, TaskMemoryPeakBytes, TaskCPUSecondsTotal,
 			JobRunsTotal,
 			JobRunDurationSeconds,
