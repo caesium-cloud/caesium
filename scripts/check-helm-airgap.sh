@@ -73,4 +73,8 @@ if [ "$(grep -c 'name: local-regcred' <<<"$secrets_out")" -ne 2 ]; then
   exit 1
 fi
 
+# 5. Numeric tag values (e.g. --set image.tag=123) render cleanly as strings.
+numeric_out="$(render --set image.tag=123)"
+assert_contains "$numeric_out" 'image: "caesiumcloud/caesium:123"' "numeric image tag"
+
 echo "check-helm-airgap: all assertions passed"

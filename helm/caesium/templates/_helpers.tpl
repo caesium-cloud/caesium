@@ -73,7 +73,7 @@ Precedence:
 {{- else -}}
 {{- $tag := default (.defaultTag | default "") ($image.tag | default "") -}}
 {{- if $tag -}}
-{{- printf "%s:%s" $repo $tag -}}
+{{- printf "%s:%s" $repo (toString $tag) -}}
 {{- else -}}
 {{- $repo -}}
 {{- end -}}
