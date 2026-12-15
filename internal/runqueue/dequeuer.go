@@ -174,7 +174,8 @@ func (d *Dequeuer) DrainOnce(ctx context.Context) error {
 		}
 	}
 
-	if err := d.reclaimStaleClaims(ctx); err != nil {
+	hasWork, err := d.reclaimStaleClaims(ctx)
+	if err != nil {
 		return err
 	}
 
@@ -195,6 +196,10 @@ func (d *Dequeuer) DrainOnce(ctx context.Context) error {
 		d.clearNamespaceGauge()
 	}
 
+	// Quota gauges above must still reflect running jobs on an idle tick.
+	if !hasWork {
+		return nil
+	}
 	queued, err := d.listQueuedJobs(ctx)
 	if err != nil {
 		return err
@@ -280,42 +285,39 @@ func (d *Dequeuer) listQueuedJobs(ctx context.Context) ([]queuedJob, error) {
 	return out, nil
 }
 
-func (d *Dequeuer) reclaimStaleClaims(ctx context.Context) error {
-	// Same cutoff the queue view classifies rows against, so a row the operator
-	// is shown as `stale` is exactly a row this reaper is about to release.
+// reclaimStaleClaims reports whether a drain can find work. Two existence
+// probes in one read avoid both the grouped jobs join on an idle queue and a
+// write when no claim has expired. A new arrival after the probe is picked up
+// on the next tick, as with an arrival just after listQueuedJobs.
+func (d *Dequeuer) reclaimStaleClaims(ctx context.Context) (bool, error) {
 	cutoff := models.RunQueueStaleCutoff(time.Now(), d.staleClaimThreshold)
-	stale := func() *gorm.DB {
-		query := d.db.WithContext(ctx).
-			Model(&models.RunQueue{}).
-			Where("claimed_by <> '' AND (claimed_at IS NULL OR claimed_at < ?)", cutoff)
-		if d.quotaOnly {
-			query = query.Where("held_reason = ?", models.RunQueueHeldReasonNamespaceQuota)
-		} else {
-			query = query.Where("held_reason IS NULL OR held_reason <> ?", models.RunQueueHeldReasonDatasetHold)
-		}
-		return query
+	scope, reason := "(held_reason IS NULL OR held_reason <> ?)", models.RunQueueHeldReasonDatasetHold
+	if d.quotaOnly {
+		scope, reason = "held_reason = ?", models.RunQueueHeldReasonNamespaceQuota
 	}
-	// Stay read-only when nothing is stale so idle ticks avoid issuing an
-	// unconditional UPDATE against the serialized writer/Raft log (matching
-	// HoldDrainer.reclaimStaleClaims).
-	var count int64
-	if err := stale().Count(&count).Error; err != nil {
-		return err
+	const stale = "claimed_by <> '' AND (claimed_at IS NULL OR claimed_at < ?)"
+	var work struct {
+		Pending bool
+		Expired bool
 	}
-	if count == 0 {
-		return nil
+	err := d.db.WithContext(ctx).Raw(
+		"SELECT EXISTS (SELECT 1 FROM run_queue WHERE claimed_by = '' AND "+scope+") AS pending, "+
+			"EXISTS (SELECT 1 FROM run_queue WHERE "+stale+" AND "+scope+") AS expired",
+		reason, cutoff, reason).Scan(&work).Error
+	if err != nil || !work.Expired {
+		return work.Pending, err
 	}
-	result := stale().Updates(map[string]any{
-		"claimed_by": "",
-		"claimed_at": nil,
-	})
+	// Recheck the lease and scope atomically in case the claim changed.
+	result := d.db.WithContext(ctx).Model(&models.RunQueue{}).
+		Where(stale, cutoff).Where(scope, reason).
+		Updates(map[string]any{"claimed_by": "", "claimed_at": nil})
 	if result.Error != nil {
-		return result.Error
+		return false, result.Error
 	}
 	if result.RowsAffected > 0 {
 		log.Warn("run queue dequeuer reclaimed stale claims", "count", result.RowsAffected, "cutoff", cutoff)
 	}
-	return nil
+	return true, nil
 }
 
 // promotion is what one claim-and-start attempt did.
