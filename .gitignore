@@ -66,3 +66,7 @@ __pycache__/
 *.pyc
 ui/playwright-report/
 ui/playwright-results.json
+
+# Nix build output links
+/result
+/result-*

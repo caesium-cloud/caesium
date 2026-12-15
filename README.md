@@ -116,7 +116,7 @@ The walkthrough in [docs/getting-started.md](docs/getting-started.md) ends with 
 
 ## Quick start
 
-**1. Install the CLI.** Linux ships a static binary and macOS ships a native binary (`arm64` / `amd64`); anywhere else with Docker you can run the CLI inside the release image.
+**1. Install the CLI.** Linux ships a static binary and macOS ships a native binary (`arm64` / `amd64`). You can also [install with Nix](docs/getting-started.md#0-install-the-cli) or run the CLI inside the release image with Docker.
 
 <!-- x-release-please-start-version -->
 
@@ -127,7 +127,8 @@ curl -LO https://github.com/caesium-cloud/caesium/releases/download/v1.1.0/SHA25
 sha256sum --ignore-missing -c SHA256SUMS
 chmod +x caesium-linux-amd64 && sudo mv caesium-linux-amd64 /usr/local/bin/caesium
 
-# macOS (arm64 Apple Silicon or amd64 Intel, on releases with darwin assets; or build locally with `just build-darwin-cli`)
+# macOS (arm64 Apple Silicon or amd64 Intel)
+# To build from source with `just build-darwin-cli`, install Nix first (2.35.6 on Intel).
 curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/caesium-darwin-arm64
 curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/SHA256SUMS
 shasum -a 256 --ignore-missing -c SHA256SUMS

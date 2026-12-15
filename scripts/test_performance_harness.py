@@ -23,6 +23,51 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
+class ReleaseToolchainTests(unittest.TestCase):
+    def test_records_release_compiler_separately_from_harness(self):
+        function = SCRIPT.read_text().split("record_builder() {", 1)[1].split("\n}", 1)[0]
+        script = """
+set -eu
+DOCKER_PLATFORM=linux/arm64
+log() { echo "$*" >&2; }
+docker() {
+    case "$*" in
+        "image inspect --format "*) echo sha256:harness ;;
+        "image inspect "*) return 0 ;;
+        "run --rm --platform linux/arm64 --entrypoint cat release /usr/share/caesium/toolchain")
+            test -n "$METADATA" || return 1
+            echo "$METADATA" ;;
+        "run --rm --platform linux/arm64 caesiumcloud/caesium-builder:abc go version")
+            echo 'go version go1.26.0 linux/arm64' ;;
+        *) return 2 ;;
+    esac
+}
+record_builder() {
+""" + function + """
+}
+record_builder abc builder.json release .
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = root / "builder.json"
+            subprocess.run(["bash", "-c", script], cwd=root, check=True)
+            old = json.loads(result.read_text())
+            self.assertEqual(old["go_version"], "go1.26.0")
+            self.assertEqual(old["toolchain_id"], "caesiumcloud/caesium-builder:abc@sha256:harness")
+            (root / "nix").mkdir()
+            (root / "nix/caesium.nix").touch()
+            env = {**os.environ, "METADATA": "go1.27.5 /nix/store/toolchain"}
+            subprocess.run(["bash", "-c", script], cwd=root, check=True, env=env)
+            new = json.loads(result.read_text())
+            self.assertEqual(new["image_id"], "sha256:harness")
+            self.assertEqual(new["go_version"], "go1.27.5")
+            self.assertEqual(new["toolchain_id"], "/nix/store/toolchain")
+            env["METADATA"] = ""
+            missing = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertNotIn("toolchain_id", json.loads(result.read_text()))
+
+
 class BenchmarkHarnessSetupTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="caesium-bench-harness-")

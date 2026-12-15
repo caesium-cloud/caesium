@@ -6,6 +6,21 @@ If you have already done a step from the README quick start, skip ahead.
 
 ## 0. Install the CLI
 
+**Nix** — with flakes enabled, run the CLI directly or install it in your profile.
+The first build compiles the patched Go toolchain and the web console.
+On Intel macOS use [Nix 2.35.6](https://releases.nixos.org/nix/nix-2.35.6/install).
+Nix 2.36 and later no longer ship an Intel macOS installer.
+
+```bash
+nix run github:caesium-cloud/caesium -- --help
+nix profile add github:caesium-cloud/caesium
+```
+
+Linux (x86-64 or ARM64) includes the embedded dqlite server. The native macOS
+packages (Intel and Apple Silicon) support client and local development commands.
+See [building from a checkout](../CONTRIBUTING.md#nix-development) for the
+development shell and [running on NixOS](#running-on-nixos) for the service.
+
 **Linux** — download the static binary from the [`v1.0.0` release](https://github.com/caesium-cloud/caesium/releases/tag/v1.0.0) (no shared-library dependencies, so it runs on a bare host):
 
 ```bash
@@ -16,7 +31,9 @@ chmod +x caesium-linux-amd64
 sudo mv caesium-linux-amd64 /usr/local/bin/caesium
 ```
 
-**macOS** — download the native binary (`caesium-darwin-arm64` for Apple Silicon or `caesium-darwin-amd64` for Intel) from the latest GitHub release (or build from source with `just build-darwin-cli`):
+**macOS** — download the native binary (`caesium-darwin-arm64` for Apple Silicon or `caesium-darwin-amd64` for Intel) from the latest GitHub release.
+To build from source with `just build-darwin-cli`, install Nix first (2.35.6
+on Intel). The build script enables flakes for that invocation.
 
 ```bash
 curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/caesium-darwin-arm64   # or caesium-darwin-amd64
@@ -68,6 +85,37 @@ list the per-architecture digests.
 > `./.tmp/caesium-cli/caesium` if you're on the Docker-wrapped path.
 
 ## 1. Run the server
+
+### Running on NixOS
+
+Add `inputs.caesium.url = "github:caesium-cloud/caesium";` to your system
+flake. With `caesium` in scope, add the following to your host's modules.
+
+```nix
+{
+  imports = [ caesium.nixosModules.default ];
+  services.caesium = {
+    enable = true;
+    environment.CAESIUM_PORT = "8080";
+    # Optional, provision separately for credentials and other secrets.
+    # environmentFile = "/run/secrets/caesium.env";
+  };
+}
+```
+
+The service runs as `caesium`. Systemd creates `/var/lib/caesium` and its
+`dqlite` subdirectory before the first start. If you override
+`CAESIUM_DATABASE_PATH`, provision that directory with write access for the
+service user. The module leaves the
+firewall and engine permissions unchanged. Configure [authentication](identity-and-access.md)
+before exposing the API. For a local Docker daemon, granting
+`users.users.caesium.extraGroups = [ "docker" ];` gives the scheduler
+root-equivalent access to the host. For Kubernetes, provide a readable
+kubeconfig instead. Keep secrets out of the Nix store and use the runtime
+environment file for sensitive values. Inspect startup with
+`journalctl -u caesium`.
+
+### Running with Docker
 
 Run the released image directly. It needs the host's container socket
 mounted so it can launch task containers, and a named volume so the

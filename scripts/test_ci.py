@@ -720,6 +720,8 @@ class WorkflowTests(unittest.TestCase):
             ("docs/examples-k8s/minimal.job.yaml", "go"),
             (".dockerignore", "go"),
             ("reagents/go.mod", "reagents"),
+            *((path, group) for path in ("flake.nix", "flake.lock", "nix/go.nix")
+              for group in ("go", "reagents")),
             ("scripts/test_ci.py", "ci"),
         ):
             self.assertTrue(any(fnmatch.fnmatchcase(path, rule) for rule in filters[group]), path)
@@ -804,7 +806,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('dockerfile = "build/Dockerfile.build"', builder)
         self.assertIn('target = "builder"', builder)
         self.assertIn('args = { TARGETARCH = CACHE_ARCH }', builder)
-        for name in ("release", "integration-runner", "robustness-runner", "connector-fixture"):
+        release = override.split('target "release"', 1)[1].split('\n}', 1)[0]
+        self.assertNotIn("ci-builder", release)
+        for name in ("integration-runner", "robustness-runner", "connector-fixture"):
             with self.subTest(target=name):
                 target = override.split(f'target "{name}"', 1)[1].split('\n}', 1)[0]
                 self.assertIn('BUILDER_IMAGE = "ci-builder"', target)
@@ -3496,9 +3500,79 @@ class ReleaseQualificationWiringTests(unittest.TestCase):
         code, _, parsed = run_changes_set_step("push", "", PUBLISH_DRY_RUN="", SIMULATE_FAILED_QUALIFICATION="")
         self.assertEqual(code, 0)
 
+    def test_release_extraction_rejects_either_image_diverging_from_cli(self):
+        script = ROOT / "scripts/extract-release-cli.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docker = root / "docker"
+            docker.write_text("""#!/bin/sh
+set -eu
+case "$1" in
+  create) echo "$2" ;;
+  cp)
+    case "$2" in
+      caesium-cli-static:tag:/cli/caesium) echo cli > "$3" ;;
+      caesiumcloud/caesium:tag:/bin/caesium) echo "$RELEASE" > "$3" ;;
+      caesiumcloud/caesium:tag-test:/bin/caesium) echo "$DIND" > "$3" ;;
+      *) exit 2 ;;
+    esac ;;
+  rm) exit 0 ;;
+  *) exit 2 ;;
+esac
+""")
+            docker.chmod(0o755)
+            for release, dind in (("other", "cli"), ("cli", "other"), ("cli", "cli")):
+                with self.subTest(release=release, dind=dind):
+                    out = root / f"cli-{release}-{dind}"
+                    result = subprocess.run(
+                        ["bash", str(script), "tag", str(out)], capture_output=True, text=True,
+                        env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}",
+                             "RELEASE": release, "DIND": dind},
+                    )
+                    if release == dind == "cli":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertTrue(os.access(out, os.X_OK))
+                        self.assertEqual(out.read_text().strip(), "cli")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("CLI differs", result.stderr)
+                        self.assertFalse(out.exists())
+
+    def test_intel_darwin_uses_a_verified_pre_236_installer(self):
+        action = next(step for step in JOBS["cli-darwin-amd64"]["steps"]
+                      if step.get("uses", "").startswith("cachix/install-nix-action@"))
+        self.assertRegex(action["with"]["install_url"],
+                         r"^https://releases\.nixos\.org/nix/nix-2\.35\.\d+/install$")
+        self.assertRegex(action["with"]["install_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_darwin_source_build_handles_missing_nix_and_enables_flakes(self):
+        script = ROOT / "scripts/build-darwin-cli.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            uname = root / "uname"
+            uname.write_text("#!/bin/sh\necho Darwin\n")
+            uname.chmod(0o755)
+            command = [shutil.which("bash"), str(script), str(root / "cli"), "amd64"]
+            env = {**os.environ, "PATH": tmp}
+            missing = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("requires Nix", missing.stderr)
+
+            nix = root / "nix"
+            nix.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >&2\nexit 42\n')
+            nix.chmod(0o755)
+            build = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(build.returncode, 42)
+            args = build.stderr.splitlines()
+            self.assertEqual(args[args.index("--extra-experimental-features") + 1].split(),
+                             ["nix-command", "flakes"])
+            self.assertIn(".#packages.x86_64-darwin.caesium", args)
+
     def test_native_cli_smoke_and_checksum_gates_are_retained(self):
         for job, arch in (("images", "amd64"), ("images-arm64", "arm64")):
             runs = [step.get("run", "") for step in JOBS[job]["steps"]]
+            self.assertIn("scripts/extract-release-cli.sh ${{ env.IMAGE_TAG }}-"
+                          f"{arch} /tmp/caesium-linux-{arch}", runs)
             self.assertIn(f"scripts/ci-cli-smoke.sh /tmp/caesium-linux-{arch} {arch}", runs)
         for job, arch, runner in (("cli-darwin-arm64", "arm64", "macos-26"),
                                   ("cli-darwin-amd64", "amd64", "macos-26-intel")):

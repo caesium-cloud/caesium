@@ -5,6 +5,7 @@ Thanks for your interest in contributing. This guide covers everything you need 
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
+- [Nix development](#nix-development)
 - [Project Structure](#project-structure)
 - [Getting Started](#getting-started)
 - [Development Workflow](#development-workflow)
@@ -17,6 +18,9 @@ Thanks for your interest in contributing. This guide covers everything you need 
 
 ## Prerequisites
 
+Use [the development shell](#nix-development) to get the build tools below.
+Install a container engine separately for image builds and integration tests.
+
 | Tool | Purpose | Install |
 |---|---|---|
 | Go ≥ 1.27 | Backend development | [go.dev](https://go.dev/dl/) |
@@ -26,6 +30,42 @@ Thanks for your interest in contributing. This guide covers everything you need 
 | golangci-lint | Go linting | [golangci-lint.run](https://golangci-lint.run/usage/install/) |
 
 ---
+
+## Nix development
+
+With Nix and the `nix-command` and `flakes` features enabled, run these from a
+checkout. No container daemon is needed to build the native packages.
+
+```bash
+nix develop                    # patched Go, Node/npm, just, lint and CI tools
+nix build                      # result/bin/caesium with the built console
+nix run . -- job lint --path docs/examples/minimal.job.yaml
+nix build .#ui .#reagents      # console assets and all four role executables
+nix flake check -L             # packages, CLI smoke, UI lint/tests and SQL race test
+nix flake check --all-systems --no-build  # evaluate the whole release matrix
+nix fmt flake.nix nix/*.nix
+```
+
+On Linux, `nix flake check` also boots a fresh NixOS VM and applies a job
+to the service. Run just that test with `nix build -L .#checks.aarch64-linux.nixos-service`
+on ARM64 or `nix build -L .#checks.x86_64-linux.nixos-service` on x86-64.
+
+Use `nix build .#ui --no-link --print-out-paths` to locate the built assets.
+For Go tests in the shell, populate a fresh `ui/dist` with a copy of that
+directory first. For UI iteration, run `npm ci` and `npm run dev` in `ui/`.
+The [containerized test commands](#testing) still exercise the Linux builders
+and the real engines. Keep running them before submitting changes.
+
+Keep the input named `nixpkgs` on 26.05 while supporting Intel macOS.
+`nix develop` uses that input to find Bash on every platform. Intel macOS
+also uses it for packages. Other platforms build from the `unstable` input.
+The flake uses the repository's Go and dqlite fixes. Update the toolchain
+and library sources alongside the test builder when changing those patches.
+After updating a Go module, replace only its corresponding `vendorHash`
+with `lib.fakeHash` (or `pkgs.lib.fakeHash` in the flake), build the target,
+review the dependency changes and record the reported hash. For UI lockfile
+changes, refresh `npmDepsHash` the same way in `nix/ui.nix`. Rebuild and check
+the affected packages. New sources must be tracked by Git to enter the flake.
 
 ## Project Structure
 

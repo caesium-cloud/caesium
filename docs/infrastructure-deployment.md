@@ -88,7 +88,7 @@ binding means writing the remaining four images; Caesium requires no changes.
 Four images implement the five roles (`git-source` doubles as materialize for
 every binding). All four are Go binaries on `terraform-exec` +
 `terraform-json` (no shelling out to `terraform` and scraping text), pinned to
-Terraform **1.17.3**. Set the Dockerfile's `TF_DIST=opentofu` build arg (with
+Terraform **1.17.3** in [the Nix package](../nix/terraform.nix). Set the Dockerfile's `TF_DIST=opentofu` build arg (with
 matching `TF_VERSION`/checksum args) to ship OpenTofu binaries instead — every
 image is written against the CLI surface both tools share; Caesium's Go never
 names the binary.

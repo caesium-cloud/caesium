@@ -3344,7 +3344,7 @@ else
   command -v just >/dev/null 2>&1 \
     || die "candidate image $CANDIDATE_IMAGE is absent and 'just' is not on PATH; build it with: CAESIUM_SKIP_IMAGE_BUILD=false just tag=$CANDIDATE_SHA build-release"
   log "candidate image $CANDIDATE_IMAGE absent; building it from this checkout"
-  CAESIUM_SKIP_IMAGE_BUILD=false just tag="$CANDIDATE_SHA" build-release
+  CAESIUM_SKIP_IMAGE_BUILD=false just tag="$CANDIDATE_SHA" builder build-release
   CANDIDATE_BUILT_HERE=true
 fi
 docker image inspect "$CANDIDATE_IMAGE" >/dev/null || die "candidate image $CANDIDATE_IMAGE is not present"

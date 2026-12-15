@@ -142,6 +142,21 @@ func (s *KubernetesTestSuite) TestCreateUsesDigestPinnedImage() {
 	s.backend.AssertExpectations(s.T())
 }
 
+// The nix-snapshotter CRI image service resolves this reference on the node.
+// The prefix and store path must reach the kubelet intact.
+func (s *KubernetesTestSuite) TestCreatePreservesNixSnapshotterImage() {
+	const image = "nix:0/nix/store/3n58xw4373jp0ljirf06d8077j15pc4j-hello.tar"
+	s.backend.On("Create", mock.MatchedBy(func(pod *v1.Pod) bool {
+		return len(pod.Spec.Containers) == 1 &&
+			pod.Spec.Containers[0].Image == image &&
+			pod.Spec.Containers[0].ImagePullPolicy == v1.PullIfNotPresent
+	})).Return().Once()
+
+	_, err := s.engine.Create(&atom.EngineCreateRequest{Name: testAtomID, Image: image})
+	s.Require().NoError(err)
+	s.backend.AssertExpectations(s.T())
+}
+
 func (s *KubernetesTestSuite) TestCreateAppliesSpec() {
 	req := &atom.EngineCreateRequest{
 		Name:    testAtomID,

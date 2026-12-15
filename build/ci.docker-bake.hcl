@@ -15,16 +15,13 @@ variable "TF_DIST" {
 }
 
 variable "TF_VERSION" {
-  default = "1.17.3"
+  default = ""
 }
 
 target "release" {
   context    = "."
   dockerfile = "build/Dockerfile"
   target     = "release"
-  args = {
-    BUILDER_IMAGE = BUILDER_IMAGE
-  }
   tags = ["caesiumcloud/caesium:${IMAGE_TAG}"]
 }
 

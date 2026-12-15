@@ -604,24 +604,34 @@ SETTINGS_SHA="$(printf '%s\n' \
 log "id=$ID attempt=$ATTEMPT first_side=$FIRST_SIDE base=$BASE_SHA candidate=$CANDIDATE_SHA artifacts=$ARTIFACTS workloads=$WORKLOADS repeats=$REPEATS"
 
 # ---------------------------------------------------------------------------
-# Per-SHA builders. just tag=$sha build-release depends on builder with that
-# tag, so each release is built by caesium-builder:$sha, not :latest.
+# Record the per-SHA harness image and the release compiler separately.
+# Older releases used the harness image as their compiler, too.
 # ---------------------------------------------------------------------------
 BUILDER_IMAGE="caesiumcloud/caesium-builder:latest"
 
 record_builder() {
-  local sha="$1" dest="$2"
+  local sha="$1" dest="$2" release="$3" src="$4"
   local img="caesiumcloud/caesium-builder:${sha}"
   if ! docker image inspect "$img" >/dev/null 2>&1; then
-    log "WARNING: $img is not present; cannot record the builder that produced this SHA"
+    log "WARNING: $img is not present; cannot record the harness builder for this SHA"
     printf '%s\n' '{"image_ref":"'"$img"'","image_id":"","go_version":""}' >"$dest"
     return 1
   fi
   local id go
   id="$(docker image inspect --format '{{.Id}}' "$img")"
-  go="$(docker run --rm --platform "$DOCKER_PLATFORM" "$img" go version | awk '{print $3}')"
-  printf '{"image_ref":"%s","image_id":"%s","go_version":"%s","toolchain_id":"%s@%s"}\n' \
-    "$img" "$id" "$go" "$img" "$id" >"$dest"
+  local toolchain
+  if [[ -f "$src/nix/caesium.nix" ]]; then
+    read -r go toolchain < <(docker run --rm --platform "$DOCKER_PLATFORM" --entrypoint cat "$release" /usr/share/caesium/toolchain) || {
+      log "Cannot read release compiler identity from $release"
+      printf '%s\n' '{}' >"$dest"
+      return 1
+    }
+  else
+    go="$(docker run --rm --platform "$DOCKER_PLATFORM" "$img" go version | awk '{print $3}')"
+    toolchain="$img@$id"
+  fi
+  printf '{"image_ref":"%s","image_id":"%s","go_version":"%s","toolchain_id":"%s"}\n' \
+    "$img" "$id" "$go" "$toolchain" >"$dest"
 }
 
 # ---------------------------------------------------------------------------
@@ -632,7 +642,7 @@ build_release() {
   log "building release image $dest from $src at $sha (just tag=$sha build-release)"
   (
     cd "$src"
-    CAESIUM_SKIP_IMAGE_BUILD=false just tag="$sha" build-release
+    CAESIUM_SKIP_IMAGE_BUILD=false just tag="$sha" builder build-release
   ) >&2 || return 1
   return 0
 }
@@ -716,8 +726,8 @@ if [[ "$CANDIDATE_BUILT" != "built" || "$BASE_BUILT" != "built" ]]; then
   log "WARNING: one or both images were supplied rather than built by this run"
 fi
 
-record_builder "$CANDIDATE_SHA" "$ARTIFACTS/candidate/builder.json" || true
-record_builder "$BASE_SHA" "$ARTIFACTS/base/builder.json" || true
+record_builder "$CANDIDATE_SHA" "$ARTIFACTS/candidate/builder.json" "$CANDIDATE_IMAGE" "$ROOT" || true
+record_builder "$BASE_SHA" "$ARTIFACTS/base/builder.json" "$BASE_IMAGE" "$BASE_WORKTREE" || true
 CANDIDATE_GO_VERSION="$(python3 -c "import json,pathlib; print(json.loads(pathlib.Path('$ARTIFACTS/candidate/builder.json').read_text()).get('go_version',''))")"
 BASE_GO_VERSION="$(python3 -c "import json,pathlib; print(json.loads(pathlib.Path('$ARTIFACTS/base/builder.json').read_text()).get('go_version',''))")"
 CANDIDATE_BUILDER_ID="$(python3 -c "import json,pathlib; print(json.loads(pathlib.Path('$ARTIFACTS/candidate/builder.json').read_text()).get('image_id',''))")"

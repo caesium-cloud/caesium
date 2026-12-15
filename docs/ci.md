@@ -354,10 +354,27 @@ reuses the loaded product images. A missing product or explicitly selected
 integration runner fails instead of rebuilding. Local runs compile current
 sources unless a precompiled runner is explicitly selected.
 
-Static CLI compilation and static-link checks run in `cli-static-build`;
-the `cli-static` target exports only `/cli/caesium` in a scratch image. CI
-extracts that executable at the same path and runs the native bare-host smoke
-test before publishing it.
+The flake builds the console and one static Linux executable per architecture.
+The release image, DinD test image and scratch `cli-static` target copy that
+same executable. Nix checks static linkage, help and job lint. CI compares
+`/cli/caesium` byte for byte with both server images and runs the native
+bare-host server smoke before publishing.
+The macOS jobs install Nix and use the same flake with the Darwin build tags,
+then check the architecture, system-library linkage and client behavior.
+The Intel job pins the Nix 2.35.6 installer and its SHA-256 because 2.36
+dropped the Intel macOS binary distribution.
+
+For `just build-cross` and multi-platform builds, the Nix stages compare
+BuildKit's `BUILDARCH` and `TARGETARCH`. When they differ, the builder
+disables Nix's target-specific syscall filter. The container adapter also
+excludes five libuv tests that depend on native process limits, executable
+paths or signal delivery under emulation. Both dqlite suites and the
+installed CLI checks still run. Native builds use the flake's unmodified
+libuv test selection and retain the syscall filter.
+
+The nightly fault-injection image uses the same Nix package with the
+`testfault` tag. The separate Linux test builder remains available for
+race, coverage and integration runners.
 
 The amd64 `robustness-image` job bakes the early-evidence runner on its own
 runner, in parallel with `images`. The connector handoff treats `Publish
@@ -585,8 +602,9 @@ Go's content-addressed build cache validates source/toolchain changes; no
 integration test result cache is reused. Module downloads remain in the
 builder layers rather than being hidden by an initially empty cache mount.
 
-Reagent builds start directly after path selection: their Dockerfile uses
-its own Go toolchain, so it never needs the Caesium builder artifact.
+Reagent builds start directly after path selection. Nix builds the nested
+module independently of the scheduler and verifies the Terraform download.
+Changes to the flake, lock file or Nix expressions select both build paths.
 Runtime roles and the reagent toolchain are uploaded separately. Infra and
 publish download only the roles; lint and unit tests download only the
 toolchain. Arm64 builds only the runtime roles because no arm64 lane
@@ -2014,11 +2032,9 @@ CANDIDATE_SHA=$(git rev-parse HEAD)
 PLATFORM=$(just --evaluate platform)
 just tag="$CANDIDATE_SHA" build-release
 docker build --platform "$PLATFORM" \
-  --build-arg BUILDER_IMAGE="caesiumcloud/caesium-builder:${CANDIDATE_SHA}" \
-  --build-arg CAESIUM_IMAGE="caesiumcloud/caesium:${CANDIDATE_SHA}" \
   --target instrumented-server \
   -t "caesiumcloud/caesium:${CANDIDATE_SHA}-testfault" \
-  -f build/Dockerfile.robustness .
+  -f build/Dockerfile .
 CAESIUM_ROBUSTNESS_RUN='^TestCore$' \
 CAESIUM_ROBUSTNESS_INSTRUMENTED_IMAGE="caesiumcloud/caesium:${CANDIDATE_SHA}-testfault" \
   just tag="$CANDIDATE_SHA" robustness-test
@@ -2234,9 +2250,10 @@ base/candidate comparison below for timing claims.
 
 ### Base/candidate performance comparison (distributed-testing W5/E3)
 
-`scripts/performance.sh` builds both SHAs with `just build-release`, records
-each side's `caesium-builder:$sha` image ID and `go version`, and refuses a
-dirty tree. `log` goes to stderr so a captured build status cannot look
+`scripts/performance.sh` builds both SHAs with `just builder build-release`
+and refuses a dirty tree. It records each harness image ID and reads the Go
+version and toolchain store path from the release image. For pre-flake
+revisions it gets the compiler identity from the builder image. `log` goes to stderr so a captured build status cannot look
 successful when `just` failed. Warm repetitions alternate between the two
 servers. Release images must be uninstrumented.
 
