@@ -14,7 +14,7 @@ RUN if [ "$BUILDARCH" != "$TARGETARCH" ]; then \
 COPY flake.nix flake.lock ./
 COPY nix/ nix/
 COPY build/patches/ build/patches/
-RUN nix build --no-link -L .#go .#dqlite
+RUN nix build --no-link --impure -L --file nix/container.nix go dqlite
 COPY ui/ ui/
 RUN nix build --no-link -L .#ui
 COPY go.mod go.sum caesium.go ./
@@ -25,7 +25,7 @@ COPY pkg/ pkg/
 COPY docs/examples/minimal.job.yaml docs/examples/minimal.job.yaml
 
 FROM source AS package
-RUN nix build -L .#caesium && cp result/bin/caesium /caesium && \
+RUN nix build --impure -L --file nix/container.nix caesium && cp result/bin/caesium /caesium && \
     go_path="$(nix build --no-link --print-out-paths .#go)" && \
     echo "$("$go_path/bin/go" env GOVERSION) $go_path" > /toolchain
 
@@ -47,7 +47,7 @@ ENTRYPOINT ["/bin/caesium"]
 # Nightly robustness only. Reuse the release derivation, adding one build tag.
 # The release, CLI and integration images have no dependency on this stage.
 FROM source AS instrumented-compile
-RUN nix build --impure -L --file nix/testfault.nix && \
+RUN nix build --impure -L --file nix/container.nix instrumented && \
     cp result/bin/caesium /caesium && \
     grep -q 'caesium-testfault-control' /caesium
 

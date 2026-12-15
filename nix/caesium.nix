@@ -46,7 +46,7 @@ buildGoModule {
   buildInputs = lib.optionals linux [
     dqlite
     target.sqlite
-    target.libuv
+    dqlite.libuv
     target.lz4
     target.zlib
   ];

@@ -32,6 +32,7 @@ stdenv.mkDerivation (final: {
     autoconf-archive
     pkg-config
   ];
+  passthru = { inherit libuv; };
   buildInputs = [
     libuv
     lz4
