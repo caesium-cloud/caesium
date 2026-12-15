@@ -3,6 +3,73 @@
   "kind": "package-diff-ratchet",
   "source": "integration",
   "measured_candidate_sha": "f1092a59f5e33defbdd5004647c9bbb1df8de0d7",
+  "go_1_27_5_refresh": {
+    "source_sha": "0f15150bd5ebed9b437bb07d2bbe6880c4a5f733",
+    "source_run": 49438588140,
+    "reason": "Go 1.27.5 counts statements within each range instead of duplicating a block count across split ranges. For these six unchanged packages, match the integration.out ranges on master by file and start/end coordinates to the Go 1.27.5 coverprofile. Keep the master hit flags and sum the new statement counts. All 521 ranges match one-to-one. Other floors and the diff policy are unchanged.",
+    "packages": {
+      "api": {
+        "old": {
+          "covered": 364,
+          "total": 471
+        },
+        "new": {
+          "covered": 209,
+          "total": 314
+        }
+      },
+      "api/rest/bind": {
+        "old": {
+          "covered": 468,
+          "total": 468
+        },
+        "new": {
+          "covered": 154,
+          "total": 154
+        }
+      },
+      "cmd/agentprofile": {
+        "old": {
+          "covered": 55,
+          "total": 118
+        },
+        "new": {
+          "covered": 28,
+          "total": 85
+        }
+      },
+      "cmd/incident": {
+        "old": {
+          "covered": 128,
+          "total": 149
+        },
+        "new": {
+          "covered": 61,
+          "total": 82
+        }
+      },
+      "internal/cluster": {
+        "old": {
+          "covered": 127,
+          "total": 224
+        },
+        "new": {
+          "covered": 105,
+          "total": 187
+        }
+      },
+      "pkg/dbtrace": {
+        "old": {
+          "covered": 34,
+          "total": 46
+        },
+        "new": {
+          "covered": 24,
+          "total": 31
+        }
+      }
+    }
+  },
   "baseline_refresh": {
     "previous_measured_candidate_sha": "095ce649346800b28cb465e7544df45ca2bdc897",
     "reason": "Remeasured on master f1092a59 after already-merged #449 (resource-right-sizing W1-\u03b1) added the default-off CAESIUM_RESOURCE_STATS_ENABLED paths (runtime resource samplers, OOM evidence, task-run and partition projections), which grew the statement denominators of the packages it touched (internal/atom/docker 385 -> 461, internal/run 7663 -> 7717, internal/job 2302 -> 2322, internal/worker 1757 -> 1776, internal/incident 1821 -> 1827, pkg/env 130 -> 132, internal/atom 0 -> 62) without taking any package below its floor; the unchanged journey reached none of the new paths, so the max-zero diff ratchet refused 18 changed files on master (run 36849067588). The same refresh enables CAESIUM_RESOURCE_STATS_ENABLED=true (100ms sampling) on the journey server, gives it the engine socket through --group-add while keeping UID 10001, and runs the applied fixture once with `caesium run start`, reading the run back over HTTP until it is terminal and through `caesium run partitions --json`; both reads must show a succeeded exit 0 with a sampled, nonzero peak-memory observation. That covers 7 of #449's 18 changed files; the 11 left are the Podman and Kubernetes engines, the remediation-gated incident pipeline and distributed-mode worker/owner code, which this single-node Docker local-mode journey cannot reach. The floors below were measured with that journey on f1092a59's unchanged Go source (two identical local lane runs; integration coverage 8.0 -> 12.7 %). No covered statement was lost and no percentage floor was lowered: 10 existing package floors are raised and 16 packages the journey now covers gain floors. Browser profiles and first-attempt journeys are complete.",
@@ -171,16 +238,16 @@
       "min_statements_covered": 10
     },
     "github.com/caesium-cloud/caesium/api": {
-      "min_percent": 69.6,
-      "min_statements_covered": 302
+      "min_percent": 66.6,
+      "min_statements_covered": 209
     },
     "github.com/caesium-cloud/caesium/api/middleware": {
       "min_percent": 7.6,
       "min_statements_covered": 34
     },
     "github.com/caesium-cloud/caesium/api/rest/bind": {
-      "min_percent": 95.1,
-      "min_statements_covered": 366
+      "min_percent": 100.0,
+      "min_statements_covered": 154
     },
     "github.com/caesium-cloud/caesium/api/rest/controller/dataset": {
       "min_percent": 0.7,
@@ -247,8 +314,8 @@
       "min_statements_covered": 4
     },
     "github.com/caesium-cloud/caesium/cmd/agentprofile": {
-      "min_percent": 29.3,
-      "min_statements_covered": 36
+      "min_percent": 32.9,
+      "min_statements_covered": 28
     },
     "github.com/caesium-cloud/caesium/cmd/auth": {
       "min_percent": 29.6,
@@ -287,8 +354,8 @@
       "min_statements_covered": 6
     },
     "github.com/caesium-cloud/caesium/cmd/incident": {
-      "min_percent": 51.9,
-      "min_statements_covered": 80
+      "min_percent": 74.4,
+      "min_statements_covered": 61
     },
     "github.com/caesium-cloud/caesium/cmd/job": {
       "min_percent": 18.6,
@@ -347,8 +414,8 @@
       "min_statements_covered": 41
     },
     "github.com/caesium-cloud/caesium/internal/cluster": {
-      "min_percent": 56.2,
-      "min_statements_covered": 126
+      "min_percent": 56.1,
+      "min_statements_covered": 105
     },
     "github.com/caesium-cloud/caesium/internal/event": {
       "min_percent": 46.9,
@@ -431,8 +498,8 @@
       "min_statements_covered": 167
     },
     "github.com/caesium-cloud/caesium/pkg/dbtrace": {
-      "min_percent": 71.7,
-      "min_statements_covered": 33
+      "min_percent": 77.4,
+      "min_statements_covered": 24
     },
     "github.com/caesium-cloud/caesium/pkg/dqlite": {
       "min_percent": 37.5,
