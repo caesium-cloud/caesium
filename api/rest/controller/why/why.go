@@ -50,7 +50,7 @@ func Get(c *echo.Context) error {
 	}
 
 	// Verify the job exists before touching the run.
-	if _, err = jsvc.Service(ctx).Get(jobID); err != nil {
+	if err = jsvc.Service(ctx).CheckExists(jobID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return echo.ErrNotFound
 		}

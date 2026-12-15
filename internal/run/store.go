@@ -6839,11 +6839,15 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 	if err != nil {
 		return nil, 0, false, err
 	}
+	callbacksByRun, err := s.loadCallbackRunsByJobRunID(db, runIDs)
+	if err != nil {
+		return nil, 0, false, err
+	}
 
 	runs = make([]*JobRun, 0, len(results))
 	for i := range results {
 		results[i].Tasks = tasksByRun[results[i].ID]
-		runValue, err := s.convertRunModel(&results[i].JobRun)
+		runValue, err := convertRunModelWithCallbacks(&results[i].JobRun, callbacksByRun[results[i].ID])
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -6979,11 +6983,18 @@ func (s *Store) loadRunWithDB(conn *gorm.DB, runID uuid.UUID) (*JobRun, error) {
 	return runValue, nil
 }
 
-func (s *Store) convertRunModel(model *models.JobRun) (*JobRun, error) {
-	return s.convertRunModelWithDB(s.db, model)
+func (s *Store) convertRunModelWithDB(conn *gorm.DB, model *models.JobRun) (*JobRun, error) {
+	if model == nil {
+		return nil, nil
+	}
+	callbackRuns, err := s.loadCallbackRunsWithDB(conn, model.ID)
+	if err != nil {
+		return nil, err
+	}
+	return convertRunModelWithCallbacks(model, callbackRuns)
 }
 
-func (s *Store) convertRunModelWithDB(conn *gorm.DB, model *models.JobRun) (*JobRun, error) {
+func convertRunModelWithCallbacks(model *models.JobRun, callbackRuns []*CallbackRun) (*JobRun, error) {
 	if model == nil {
 		return nil, nil
 	}
@@ -7026,9 +7037,8 @@ func (s *Store) convertRunModelWithDB(conn *gorm.DB, model *models.JobRun) (*Job
 	runValue.Tasks = collapseFanOutGroups(runValue.Tasks)
 	runValue.CacheHits, runValue.ExecutedTasks, runValue.TotalTasks = summarizeTasks(runValue.Tasks)
 
-	callbackRuns, err := s.loadCallbackRunsWithDB(conn, model.ID)
-	if err != nil {
-		return nil, err
+	if callbackRuns == nil {
+		callbackRuns = []*CallbackRun{}
 	}
 	runValue.Callbacks = callbackRuns
 
@@ -7276,36 +7286,80 @@ func summarizeTasks(tasks []*TaskRun) (cacheHits, executedTasks, totalTasks int)
 	return cacheHits, executedTasks, totalTasks
 }
 
+// callbackRunRow is a flat projection of callback_runs without the embedded
+// Callback and JobRun structs on models.CallbackRun, avoiding oversized GORM
+// scan-buffer allocations when loading empty or large callback lists.
+type callbackRunRow struct {
+	ID           uuid.UUID                `gorm:"column:id"`
+	JobRunID     uuid.UUID                `gorm:"column:job_run_id"`
+	CallbackID   uuid.UUID                `gorm:"column:callback_id"`
+	Status       models.CallbackRunStatus `gorm:"column:status"`
+	Error        string                   `gorm:"column:error"`
+	HTTPStatus   int                      `gorm:"column:http_status"`
+	ResponseBody string                   `gorm:"column:response_body"`
+	RetryCount   int                      `gorm:"column:retry_count"`
+	StartedAt    time.Time                `gorm:"column:started_at"`
+	CompletedAt  *time.Time               `gorm:"column:completed_at"`
+}
+
+var callbackRunSelectColumns = []string{
+	"id", "job_run_id", "callback_id", "status", "error",
+	"http_status", "response_body", "retry_count", "started_at", "completed_at",
+}
+
 func (s *Store) loadCallbackRunsWithDB(conn *gorm.DB, runID uuid.UUID) ([]*CallbackRun, error) {
-	var modelRuns []models.CallbackRun
+	var rows []callbackRunRow
 	if err := conn.
+		Table("callback_runs").
+		Select(callbackRunSelectColumns).
 		Where("job_run_id = ?", runID).
 		Order("started_at ASC").
-		Find(&modelRuns).Error; err != nil {
+		Find(&rows).Error; err != nil {
 		return nil, err
 	}
 
-	result := make([]*CallbackRun, 0, len(modelRuns))
-	for idx := range modelRuns {
-		result = append(result, convertCallbackRunModel(&modelRuns[idx]))
+	result := make([]*CallbackRun, 0, len(rows))
+	for idx := range rows {
+		result = append(result, convertCallbackRunRow(&rows[idx]))
 	}
 	return result, nil
 }
 
-func convertCallbackRunModel(model *models.CallbackRun) *CallbackRun {
-	if model == nil {
+func (s *Store) loadCallbackRunsByJobRunID(conn *gorm.DB, runIDs []uuid.UUID) (map[uuid.UUID][]*CallbackRun, error) {
+	out := make(map[uuid.UUID][]*CallbackRun)
+	if len(runIDs) == 0 {
+		return out, nil
+	}
+	var rows []callbackRunRow
+	if err := conn.
+		Table("callback_runs").
+		Select(callbackRunSelectColumns).
+		Where("job_run_id IN ?", runIDs).
+		Order("started_at ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for idx := range rows {
+		row := &rows[idx]
+		out[row.JobRunID] = append(out[row.JobRunID], convertCallbackRunRow(row))
+	}
+	return out, nil
+}
+
+func convertCallbackRunRow(row *callbackRunRow) *CallbackRun {
+	if row == nil {
 		return nil
 	}
 	return &CallbackRun{
-		ID:           model.ID,
-		CallbackID:   model.CallbackID,
-		Status:       CallbackStatus(model.Status),
-		Error:        model.Error,
-		HTTPStatus:   model.HTTPStatus,
-		ResponseBody: model.ResponseBody,
-		RetryCount:   model.RetryCount,
-		StartedAt:    model.StartedAt,
-		CompletedAt:  model.CompletedAt,
+		ID:           row.ID,
+		CallbackID:   row.CallbackID,
+		Status:       CallbackStatus(row.Status),
+		Error:        row.Error,
+		HTTPStatus:   row.HTTPStatus,
+		ResponseBody: row.ResponseBody,
+		RetryCount:   row.RetryCount,
+		StartedAt:    row.StartedAt,
+		CompletedAt:  row.CompletedAt,
 	}
 }
 

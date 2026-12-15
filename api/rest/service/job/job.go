@@ -27,6 +27,7 @@ type Job interface {
 	List(*ListRequest) (models.Jobs, error)
 	ListRecentRuns([]uuid.UUID, int) (map[uuid.UUID][]RunListSummary, error)
 	Get(uuid.UUID) (*models.Job, error)
+	CheckExists(uuid.UUID) error
 	GetByIDPrefix(string) (*models.Job, error)
 	Queue(uuid.UUID) ([]QueueItem, error)
 	CancelQueuedRun(uuid.UUID, uuid.UUID) error
@@ -282,6 +283,19 @@ func (j *jobService) Get(id uuid.UUID) (*models.Job, error) {
 	j.attachLatestRun(job)
 
 	return job, nil
+}
+
+// CheckExists verifies a non-deleted job with id exists without loading or
+// attaching its latest run, returning gorm.ErrRecordNotFound when absent.
+func (j *jobService) CheckExists(id uuid.UUID) error {
+	var found struct {
+		One int `gorm:"column:one"`
+	}
+	return j.db.WithContext(j.ctx).
+		Model(&models.Job{}).
+		Select("1 AS one").
+		Where("id = ?", id).
+		Take(&found).Error
 }
 
 // GetByIDPrefix resolves a job by full ID or unique canonical ID prefix

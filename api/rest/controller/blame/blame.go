@@ -26,7 +26,7 @@ func Get(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "bad request").Wrap(err)
 	}
 
-	if _, err = jsvc.Service(ctx).Get(jobID); err != nil {
+	if err = jsvc.Service(ctx).CheckExists(jobID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return echo.ErrNotFound
 		}
