@@ -2,6 +2,7 @@ package run
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"sort"
 	"testing"
@@ -519,6 +520,7 @@ func TestReadyMembershipSurvivesCloneAndCheckpoint(t *testing.T) {
 }
 
 func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
+	completions := make(map[uuid.UUID]completionRecord)
 	check := func(rs *RunState) {
 		t.Helper()
 		indegree := make(map[uuid.UUID]int)
@@ -533,7 +535,7 @@ func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
 		want, err := json.Marshal(runStateSnapshot{
 			Version: 1, Tasks: rs.tasks, Indegree: indegree,
 			Outcomes: outcomes, Ready: rs.ready, Sequence: rs.seq,
-			TerminalCount: rs.terminalCount, Total: rs.total, Completions: rs.completions,
+			TerminalCount: rs.terminalCount, Total: rs.total, Completions: completions,
 		})
 		require.NoError(t, err)
 		got, err := rs.Snapshot()
@@ -551,13 +553,17 @@ func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
 	check(rs)
 	rs.MarkDispatched(ids[0], "worker<&>", 1, 1234)
 	check(rs)
-	rs.ApplyCompletion(ids[0], TaskStatusSucceeded, nil)
+	first := rs.ApplyCompletion(ids[0], TaskStatusSucceeded, nil)
+	completions[ids[0]] = completionRecord{TerminalSequence: first.TerminalSequence}
 	check(rs)
-	rs.ApplyCompletion(ids[1], TaskStatusFailed, nil)
+	second := rs.ApplyCompletion(ids[1], TaskStatusFailed, nil)
+	completions[ids[1]] = completionRecord{TerminalSequence: second.TerminalSequence, Skipped: second.Skipped}
 	require.True(t, rs.IsComplete())
 	check(rs)
 	// A completion can outlive the original catalog task after expansion.
-	rs.completions[uuid.New()] = completionRecord{TerminalSequence: 17}
+	extra := uuid.New()
+	completions[extra] = completionRecord{TerminalSequence: 17}
+	rs.completions[extra] = completions[extra]
 	check(rs)
 }
 
@@ -637,5 +643,39 @@ func TestRunTopologyEdgeStorage(t *testing.T) {
 		for _, list := range lists {
 			require.Equal(t, len(list), cap(list))
 		}
+	}
+}
+
+func TestRunStateCompletionSequenceBoundaries(t *testing.T) {
+	for _, seq := range []int64{1, math.MaxUint32, math.MaxUint32 + 1, math.MaxInt64} {
+		topo, ids := linearTopo(2)
+		id := ids[0]
+		rs := NewRunState(topo, seq-1)
+		first := rs.ApplyCompletion(id, TaskStatusSucceeded, nil)
+		require.Equal(t, seq, first.TerminalSequence)
+		check := func(state *RunState, skips []SkippedTask) {
+			t.Helper()
+			blob, err := state.Snapshot()
+			require.NoError(t, err)
+			restored, err := Restore(topo, blob)
+			require.NoError(t, err)
+			for _, candidate := range []*RunState{state, state.Clone(), restored, restored.Clone()} {
+				again, err := candidate.Snapshot()
+				require.NoError(t, err)
+				require.Equal(t, blob, again)
+				result := candidate.ApplyCompletion(id, TaskStatusSucceeded, nil)
+				require.False(t, result.Applied)
+				require.Equal(t, seq, result.TerminalSequence)
+				require.Equal(t, skips, result.Skipped)
+			}
+		}
+		check(rs, nil)
+		staged := rs.Clone()
+		extra := []SkippedTask{{TaskID: uuid.New(), TerminalSequence: 42, Reason: "empty expansion"}}
+		staged.prependCompletionSkips(id, extra)
+		check(staged, extra)
+		check(rs, nil)
+		rs.ExpandTask(id, []ExpandedInstance{{TaskRunID: uuid.New()}})
+		check(rs, nil)
 	}
 }

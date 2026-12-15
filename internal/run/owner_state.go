@@ -37,7 +37,10 @@ type OwnerTaskState struct {
 	// v1 stores these separately. During execution the task owns its
 	// remaining predecessor count and Status doubles as its outcome.
 	hasOutcome bool
-	indegree   int
+	// A positive sequence with no skips fits in the padding before indegree
+	// for most tasks. Zero means to look in RunState.completions instead.
+	completionSeq uint32
+	indegree      int
 }
 
 // RunTopology is the immutable DAG shape for a run, loaded once at construction.
@@ -121,10 +124,12 @@ type RunState struct {
 	seqExhausted     bool  // a transition needed a sequence past math.MaxInt64; see SequenceExhausted
 	terminalCount    int
 	total            int
-	// completions records, per completed task, the durable effect its completion
-	// had, so a repeat delivery of the same completion replays that effect rather
-	// than a zero-valued one.  See ApplyCompletion.
+	// Only completions with skips, out-of-range sequences or no remaining
+	// task need a separate record. Both forms replay the same durable effect.
 	completions map[uuid.UUID]completionRecord
+	// Size the v1 completion map by recorded deliveries. A single failure
+	// can skip thousands of tasks with no delivery of their own.
+	inlineCompletions int
 
 	// Fan-out instance maps. Catalog edges stay on topo; in-group edges live
 	// here and are enumerated by traverseSuccessors. Not snapshotted — recovery
@@ -320,10 +325,9 @@ func (rs *RunState) ApplyCompletion(taskID uuid.UUID, status TaskStatus, branchS
 	var res CompletionResult
 	ts := rs.tasks[taskID]
 	if ts == nil || IsTerminal(ts.Status) {
-		if rec, ok := rs.completions[taskID]; ok {
-			res.TerminalSequence = rec.TerminalSequence
-			res.Skipped = append([]SkippedTask(nil), rec.Skipped...)
-		}
+		rec := rs.completion(taskID, ts)
+		res.TerminalSequence = rec.TerminalSequence
+		res.Skipped = append([]SkippedTask(nil), rec.Skipped...)
 		res.Complete = rs.terminalCount >= rs.total
 		return res
 	}
@@ -436,26 +440,49 @@ func (rs *RunState) ApplyCompletion(taskID uuid.UUID, status TaskStatus, branchS
 	res.Skipped = append(res.Skipped, skipped...)
 	res.Complete = rs.terminalCount >= rs.total
 
-	if rs.completions == nil {
-		rs.completions = make(map[uuid.UUID]completionRecord, rs.total)
-	}
-	rs.completions[taskID] = completionRecord{
+	rs.storeCompletion(taskID, ts, completionRecord{
 		TerminalSequence: res.TerminalSequence,
 		Skipped:          append([]SkippedTask(nil), res.Skipped...),
-	}
+	})
 	return res
+}
+
+func (rs *RunState) completion(id uuid.UUID, ts *OwnerTaskState) completionRecord {
+	if ts != nil && ts.completionSeq != 0 {
+		return completionRecord{TerminalSequence: int64(ts.completionSeq)}
+	}
+	return rs.completions[id]
+}
+
+// Only worker completions carry a durable replay record. A terminal row
+// applied during recovery must never gain one just because it has a sequence.
+func (rs *RunState) storeCompletion(id uuid.UUID, ts *OwnerTaskState, rec completionRecord) {
+	if ts != nil {
+		if ts.completionSeq != 0 {
+			rs.inlineCompletions--
+		}
+		if len(rec.Skipped) == 0 && rec.TerminalSequence > 0 && rec.TerminalSequence <= math.MaxUint32 {
+			ts.completionSeq = uint32(rec.TerminalSequence)
+			rs.inlineCompletions++
+			delete(rs.completions, id)
+			return
+		}
+		ts.completionSeq = 0
+	}
+	if rs.completions == nil {
+		rs.completions = make(map[uuid.UUID]completionRecord)
+	}
+	rs.completions[id] = rec
 }
 
 func (rs *RunState) prependCompletionSkips(id uuid.UUID, extra []SkippedTask) {
 	if rs == nil || len(extra) == 0 {
 		return
 	}
-	if rs.completions == nil {
-		rs.completions = make(map[uuid.UUID]completionRecord, rs.total)
-	}
-	rec := rs.completions[id]
+	ts := rs.tasks[id]
+	rec := rs.completion(id, ts)
 	rec.Skipped = append(append([]SkippedTask(nil), extra...), rec.Skipped...)
-	rs.completions[id] = rec
+	rs.storeCompletion(id, ts, rec)
 }
 
 // advanceSuccessors performs the breadth-first DAG advancement shared by the
@@ -942,6 +969,11 @@ func (rs *RunState) ExpandTask(taskID uuid.UUID, instances []ExpandedInstance) {
 	wasTerminal := false
 	if ts := rs.tasks[taskID]; ts != nil {
 		wasTerminal = IsTerminal(ts.Status)
+		if ts.completionSeq != 0 {
+			// Duplicate delivery still uses the old catalog identity.
+			rs.storeCompletion(taskID, nil, rs.completion(taskID, ts))
+			rs.inlineCompletions--
+		}
 		if ts.hasOutcome {
 			rs.detachOutcome(taskID, ts.Status)
 		}
@@ -1384,8 +1416,9 @@ func (rs *RunState) Snapshot() ([]byte, error) {
 		TerminalCount: rs.terminalCount,
 		Total:         rs.total,
 	}
-	if len(rs.completions) > 0 {
-		snap.Completions = make(map[string]completionRecord, len(rs.completions))
+	records := rs.inlineCompletions + len(rs.completions)
+	if records > 0 {
+		snap.Completions = make(map[string]completionRecord, records)
 	}
 	for id, ts := range rs.tasks {
 		key := id.String()
@@ -1396,7 +1429,9 @@ func (rs *RunState) Snapshot() ([]byte, error) {
 				snap.Outcomes[key] = ts.Status
 			}
 		}
-		if rec, ok := rs.completions[id]; ok {
+		if ts != nil && ts.completionSeq != 0 {
+			snap.Completions[key] = completionRecord{TerminalSequence: int64(ts.completionSeq)}
+		} else if rec, ok := rs.completions[id]; ok {
 			snap.Completions[key] = rec
 		}
 	}
@@ -1404,7 +1439,7 @@ func (rs *RunState) Snapshot() ([]byte, error) {
 		snap.Outcomes[id.String()] = status
 	}
 	// A completion may outlive its catalog node after expansion.
-	if len(snap.Completions) != len(rs.completions) {
+	if len(snap.Completions) != records {
 		for id, rec := range rs.completions {
 			if _, present := rs.tasks[id]; !present {
 				snap.Completions[id.String()] = rec
@@ -1470,6 +1505,14 @@ func Restore(topo RunTopology, blob []byte) (*RunState, error) {
 	if rs.tasks == nil {
 		rs.tasks = make(map[uuid.UUID]*OwnerTaskState)
 	}
+	// Reuse the decoded map for exceptions and release it entirely when
+	// all records fit on their tasks.
+	for id, rec := range rs.completions {
+		rs.storeCompletion(id, rs.tasks[id], rec)
+	}
+	if len(rs.completions) == 0 {
+		rs.completions = nil
+	}
 	for id, count := range snap.Indegree {
 		if ts := rs.tasks[id]; ts != nil {
 			ts.indegree = count
@@ -1513,15 +1556,16 @@ func (rs *RunState) Clone() *RunState {
 		return nil
 	}
 	out := &RunState{
-		topo:             rs.topo,
-		tasks:            make(map[uuid.UUID]*OwnerTaskState, len(rs.tasks)),
-		failures:         rs.failures,
-		detachedOutcomes: maps.Clone(rs.detachedOutcomes),
-		ready:            append([]uuid.UUID(nil), rs.ready...),
-		seq:              rs.seq,
-		seqExhausted:     rs.seqExhausted,
-		terminalCount:    rs.terminalCount,
-		total:            rs.total,
+		topo:              rs.topo,
+		tasks:             make(map[uuid.UUID]*OwnerTaskState, len(rs.tasks)),
+		failures:          rs.failures,
+		inlineCompletions: rs.inlineCompletions,
+		detachedOutcomes:  maps.Clone(rs.detachedOutcomes),
+		ready:             append([]uuid.UUID(nil), rs.ready...),
+		seq:               rs.seq,
+		seqExhausted:      rs.seqExhausted,
+		terminalCount:     rs.terminalCount,
+		total:             rs.total,
 	}
 	if len(rs.tasks) > 0 {
 		slab := make([]OwnerTaskState, len(rs.tasks))

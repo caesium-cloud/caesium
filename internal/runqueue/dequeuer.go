@@ -296,16 +296,13 @@ func (d *Dequeuer) reclaimStaleClaims(ctx context.Context) (bool, error) {
 		scope, reason = "held_reason = ?", models.RunQueueHeldReasonNamespaceQuota
 	}
 	const stale = "claimed_by <> '' AND (claimed_at IS NULL OR claimed_at < ?)"
-	var work struct {
-		Pending bool
-		Expired bool
-	}
-	err := d.db.WithContext(ctx).Raw(
-		"SELECT EXISTS (SELECT 1 FROM run_queue WHERE claimed_by = '' AND "+scope+") AS pending, "+
-			"EXISTS (SELECT 1 FROM run_queue WHERE "+stale+" AND "+scope+") AS expired",
-		reason, cutoff, reason).Scan(&work).Error
-	if err != nil || !work.Expired {
-		return work.Pending, err
+	query := d.db.WithContext(ctx).Raw(
+		"SELECT EXISTS (SELECT 1 FROM run_queue WHERE claimed_by = '' AND "+scope+"), "+
+			"EXISTS (SELECT 1 FROM run_queue WHERE "+stale+" AND "+scope+")",
+		reason, cutoff, reason)
+	pending, expired, err := scanQueueWork(query)
+	if err != nil || !expired {
+		return pending, err
 	}
 	// Recheck the lease and scope atomically in case the claim changed.
 	result := d.db.WithContext(ctx).Model(&models.RunQueue{}).
@@ -318,6 +315,24 @@ func (d *Dequeuer) reclaimStaleClaims(ctx context.Context) (bool, error) {
 		log.Warn("run queue dequeuer reclaimed stale claims", "count", result.RowsAffected, "cutoff", cutoff)
 	}
 	return true, nil
+}
+
+// Scan the two scalars without GORM's model reflection. Rows keeps the
+// retrying QueryContext path (Row bypasses it) and the reader is closed
+// before reclaimStaleClaims can request a write connection.
+func scanQueueWork(query *gorm.DB) (pending, expired bool, err error) {
+	rows, err := query.Rows()
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		return false, false, rows.Err()
+	}
+	if err := rows.Scan(&pending, &expired); err != nil {
+		return false, false, err
+	}
+	return pending, expired, rows.Close()
 }
 
 // promotion is what one claim-and-start attempt did.
