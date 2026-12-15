@@ -1379,31 +1379,33 @@ var errUnknownCheckpointVersion = fmt.Errorf("run state: unknown or missing chec
 // runStateSnapshot is the JSON-serializable form of a RunState's mutable state,
 // persisted in a run_checkpoints row.  Topology is NOT serialized — it is
 // reloaded from the catalog on recovery (constant for the run's lifetime).
-type runStateSnapshot = checkpointState[uuid.UUID]
+type runStateSnapshot = checkpointState[uuid.UUID, int, TaskStatus, completionRecord]
 
-// Decode straight into UUID maps. Encode with string keys to avoid repeatedly
-// marshaling and sorting the same UUID as a TextMarshaler in each map.
-type checkpointState[K comparable] struct {
-	Version       int                    `json:"version"`
-	Tasks         map[K]*OwnerTaskState  `json:"tasks"`
-	Indegree      map[K]int              `json:"indegree"`
-	Outcomes      map[K]TaskStatus       `json:"outcomes"`
-	Ready         []uuid.UUID            `json:"ready"`
-	Sequence      int64                  `json:"sequence"`
-	TerminalCount int                    `json:"terminal_count"`
-	Total         int                    `json:"total"`
-	Completions   map[K]completionRecord `json:"completions,omitempty"`
+// Decode into owned UUID maps. The synchronous encoder can borrow pointers
+// to existing values, avoiding reflective copies for each sorted map entry.
+type checkpointView = checkpointState[string, *int, *TaskStatus, *completionRecord]
+
+type checkpointState[K comparable, Degree, Outcome, Record any] struct {
+	Version       int                   `json:"version"`
+	Tasks         map[K]*OwnerTaskState `json:"tasks"`
+	Indegree      map[K]Degree          `json:"indegree"`
+	Outcomes      map[K]Outcome         `json:"outcomes"`
+	Ready         []uuid.UUID           `json:"ready"`
+	Sequence      int64                 `json:"sequence"`
+	TerminalCount int                   `json:"terminal_count"`
+	Total         int                   `json:"total"`
+	Completions   map[K]Record          `json:"completions,omitempty"`
 }
 
 // Snapshot serializes the mutable run state to a checkpoint blob (JSON in v1).
 // Project the per-task fields back into the separate v1 maps, formatting each
 // UUID once without building another UUID-to-string index.
 func (rs *RunState) Snapshot() ([]byte, error) {
-	snap := checkpointState[string]{
+	snap := checkpointView{
 		Version:       runStateSnapshotVersion,
 		Tasks:         make(map[string]*OwnerTaskState, rs.tasks.count()),
-		Indegree:      make(map[string]int, rs.tasks.count()),
-		Outcomes:      make(map[string]TaskStatus, min(rs.terminalCount, rs.tasks.count())),
+		Indegree:      make(map[string]*int, rs.tasks.count()),
+		Outcomes:      make(map[string]*TaskStatus, min(rs.terminalCount, rs.tasks.count())),
 		Ready:         rs.ready,
 		Sequence:      rs.seq,
 		TerminalCount: rs.terminalCount,
@@ -1411,31 +1413,37 @@ func (rs *RunState) Snapshot() ([]byte, error) {
 	}
 	records := rs.inlineCompletions + len(rs.completions)
 	if records > 0 {
-		snap.Completions = make(map[string]completionRecord, records)
+		snap.Completions = make(map[string]*completionRecord, records)
+	}
+	// Give the borrowed pointers one backing array through Marshal.
+	completions := make([]completionRecord, 0, records)
+	addCompletion := func(key string, rec completionRecord) {
+		completions = append(completions, rec)
+		snap.Completions[key] = &completions[len(completions)-1]
 	}
 	for id, ts := range rs.tasks.all {
 		key := id.String()
 		snap.Tasks[key] = ts
 		if ts != nil {
-			snap.Indegree[key] = ts.indegree
+			snap.Indegree[key] = &ts.indegree
 			if ts.hasOutcome {
-				snap.Outcomes[key] = ts.Status
+				snap.Outcomes[key] = &ts.Status
 			}
 		}
 		if ts != nil && ts.completionSeq != 0 {
-			snap.Completions[key] = completionRecord{TerminalSequence: int64(ts.completionSeq)}
+			addCompletion(key, completionRecord{TerminalSequence: int64(ts.completionSeq)})
 		} else if rec, ok := rs.completions[id]; ok {
-			snap.Completions[key] = rec
+			addCompletion(key, rec)
 		}
 	}
 	for id, status := range rs.detachedOutcomes {
-		snap.Outcomes[id.String()] = status
+		snap.Outcomes[id.String()] = &status
 	}
 	// A completion may outlive its catalog node after expansion.
 	if len(snap.Completions) != records {
 		for id, rec := range rs.completions {
 			if !rs.tasks.has(id) {
-				snap.Completions[id.String()] = rec
+				addCompletion(id.String(), rec)
 			}
 		}
 	}
@@ -1446,8 +1454,15 @@ func (rs *RunState) Snapshot() ([]byte, error) {
 // single acceptance test for a checkpoint: Restore and ValidateCheckpointBlob
 // both go through it, so "the validator said yes" and "Restore succeeded" can
 // never disagree.
-func parseRunStateSnapshot(blob []byte) (*runStateSnapshot, error) {
+func parseRunStateSnapshot(blob []byte, catalogSize int) (*runStateSnapshot, error) {
 	var snap runStateSnapshot
+	// A normal checkpoint has a task and an indegree per catalog entry.
+	// Bound the hint by the bytes available for UUID keys. Fan-out or a
+	// changed catalog may put a different number of tasks in the blob.
+	if n := min(catalogSize, len(blob)/36); n > 0 {
+		snap.Tasks = make(map[uuid.UUID]*OwnerTaskState, n)
+		snap.Indegree = make(map[uuid.UUID]int, n)
+	}
 	if err := json.Unmarshal(blob, &snap); err != nil {
 		// Check whether a version mismatch caused a schema unmarshal failure so
 		// callers still receive errUnknownCheckpointVersion for foreign versions.
@@ -1475,14 +1490,14 @@ func parseRunStateSnapshot(blob []byte) (*runStateSnapshot, error) {
 // and the run resurrects work it already finished.  Validating first lets the
 // caller drop the sequence filter in the same breath it drops the checkpoint.
 func ValidateCheckpointBlob(blob []byte) error {
-	_, err := parseRunStateSnapshot(blob)
+	_, err := parseRunStateSnapshot(blob, 0)
 	return err
 }
 
 // Restore rebuilds a RunState from a checkpoint blob produced by Snapshot,
 // rehydrating the immutable topology from topo (reloaded from the catalog).
 func Restore(topo RunTopology, blob []byte) (*RunState, error) {
-	snap, err := parseRunStateSnapshot(blob)
+	snap, err := parseRunStateSnapshot(blob, len(topo.Order))
 	if err != nil {
 		return nil, err
 	}
