@@ -426,3 +426,24 @@ func TestStoreListOptionalFieldsAndSingleReader(t *testing.T) {
 	require.Equal(t, []*TaskRun{}, r.Tasks)
 	require.Equal(t, []*CallbackRun{}, r.Callbacks)
 }
+
+func TestCatalogTopologySkipsTiesWithOneReader(t *testing.T) {
+	f := newListFixture(t)
+	conn, err := f.db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	db := f.db.WithContext(ctx)
+	start := time.Now().UTC()
+	require.NoError(t, db.Model(&models.Task{}).Where("job_id = ?", f.jobID).Update("created_at", start).Error)
+	later, last := uuid.New(), uuid.New()
+	require.NoError(t, db.Create(&models.Task{ID: later, JobID: f.jobID, AtomID: f.atomID, Name: "later", CreatedAt: start.Add(time.Second)}).Error)
+	require.NoError(t, db.Create(&models.Task{ID: last, JobID: f.jobID, AtomID: f.atomID, Name: "last", Position: 1, CreatedAt: start}).Error)
+	topo, err := NewStore(db).LoadRunTopology(f.addRun(t, string(StatusRunning)))
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{later}, topo.Adjacency[f.taskAlpha])
+	require.Equal(t, []uuid.UUID{later}, topo.Adjacency[f.taskBeta])
+	require.Equal(t, []uuid.UUID{last}, topo.Adjacency[later])
+	require.Empty(t, topo.Adjacency[last])
+}

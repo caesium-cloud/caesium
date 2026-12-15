@@ -105,77 +105,89 @@ func (s *Store) LoadRunTopology(runID uuid.UUID) (RunTopology, error) {
 	return buildRunTopology(nodes), nil
 }
 
-// catalogTopologyNodes enumerates the live job catalog in dispatch order.
-func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
-	// Keep the model scope for soft deletes, but avoid scanning task
-	// definitions, JSON payloads and embedded associations into memory.
-	// GORM builds each projected row separately. Keep pointers in the
-	// growing result slice instead of copying every row as the slice grows.
-	var tasks []*struct {
-		ID          uuid.UUID
-		Position    int
-		CreatedAt   time.Time
-		TriggerRule string
-	}
-	if err := s.db.Model(&models.Task{}).
+type catalogTask struct {
+	id          uuid.UUID
+	position    int
+	createdAt   time.Time
+	triggerRule string
+}
+
+// Close the task cursor before loading edges, even with a single reader.
+// Keep the model scope on both queries to exclude soft-deleted rows.
+func (s *Store) catalogTasks(jobID uuid.UUID) ([]catalogTask, error) {
+	rows, err := s.db.Model(&models.Task{}).
 		Select("id", "position", "created_at", "trigger_rule").
 		Where("job_id = ?", jobID).
 		Order("position asc").
-		Order("created_at asc").
-		Find(&tasks).Error; err != nil {
+		Order("created_at asc").Rows()
+	if err != nil {
 		return nil, err
 	}
-	if len(tasks) == 0 {
-		return nil, nil
-	}
-
-	var allEdges []struct {
-		FromTaskID uuid.UUID
-		ToTaskID   uuid.UUID
-	}
-	if err := s.db.Model(&models.TaskEdge{}).
-		Select("from_task_id", "to_task_id").
-		Where("job_id = ?", jobID).Find(&allEdges).Error; err != nil {
-		return nil, err
-	}
-
-	var edgesByFrom map[uuid.UUID][]uuid.UUID
-	var implicit []uuid.UUID
-	if len(allEdges) > 0 {
-		edgesByFrom = make(map[uuid.UUID][]uuid.UUID, len(tasks))
-		for _, e := range allEdges {
-			edgesByFrom[e.FromTaskID] = append(edgesByFrom[e.FromTaskID], e.ToTaskID)
+	defer func() { _ = rows.Close() }()
+	var tasks []catalogTask
+	var task catalogTask
+	for rows.Next() {
+		if err := rows.Scan(&task.id, &task.position, &task.createdAt, &task.triggerRule); err != nil {
+			return nil, err
 		}
-	} else {
-		// At most one successor per task, and none for the last task.
-		implicit = make([]uuid.UUID, len(tasks)-1)
+		tasks = append(tasks, task)
+	}
+	return tasks, rows.Err()
+}
+
+// catalogTopologyNodes enumerates the live job catalog in dispatch order.
+func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
+	tasks, err := s.catalogTasks(jobID)
+	if err != nil || len(tasks) == 0 {
+		return nil, err
+	}
+	rows, err := s.db.Model(&models.TaskEdge{}).
+		Select("from_task_id", "to_task_id").
+		Where("job_id = ?", jobID).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var edgesByFrom map[uuid.UUID][]uuid.UUID
+	var from, to uuid.UUID
+	for rows.Next() {
+		if err := rows.Scan(&from, &to); err != nil {
+			return nil, err
+		}
+		if edgesByFrom == nil {
+			edgesByFrom = make(map[uuid.UUID][]uuid.UUID, len(tasks))
+		}
+		edgesByFrom[from] = append(edgesByFrom[from], to)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
-	nodes := make([]topologyNode, 0, len(tasks))
-	for i := range tasks {
-		t := tasks[i]
-		rule := t.TriggerRule
+	nodes := make([]topologyNode, len(tasks))
+	for i, task := range tasks {
+		rule := task.triggerRule
 		if rule == "" {
 			rule = jobdefschema.TriggerRuleAllSuccess
 		}
-		var successors []uuid.UUID
-		if len(allEdges) > 0 {
-			successors = edgesByFrom[t.ID]
-		} else {
-			// Match successorEdgesTx implicit sequential chaining: first later
-			// task with strictly greater (position, created_at).
-			for j := i + 1; j < len(tasks); j++ {
-				if tasks[j].Position > t.Position || tasks[j].CreatedAt.After(t.CreatedAt) {
-					implicit[i] = tasks[j].ID
-					successors = implicit[i : i+1 : i+1]
+		nodes[i] = topologyNode{taskID: task.id, triggerRule: rule, successors: edgesByFrom[task.id]}
+	}
+	if edgesByFrom == nil {
+		// Each group tied on position and creation time shares the first
+		// strictly later successor. Avoid rescanning the group for each tie.
+		implicit := make([]uuid.UUID, len(tasks)-1)
+		for i, task := range tasks[:len(tasks)-1] {
+			if i > 0 && task.position == tasks[i-1].position && task.createdAt.Equal(tasks[i-1].createdAt) {
+				nodes[i].successors = nodes[i-1].successors
+				continue
+			}
+			for _, next := range tasks[i+1:] {
+				if next.position > task.position || next.createdAt.After(task.createdAt) {
+					implicit[i] = next.id
+					nodes[i].successors = implicit[i : i+1 : i+1]
 					break
 				}
 			}
 		}
-		if successors == nil {
-			successors = []uuid.UUID{}
-		}
-		nodes = append(nodes, topologyNode{taskID: t.ID, triggerRule: rule, successors: successors})
 	}
 	return nodes, nil
 }
