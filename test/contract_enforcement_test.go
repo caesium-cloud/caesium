@@ -181,7 +181,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: export
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo contract producer"]
     outputSchema:
       type: object
@@ -218,7 +218,7 @@ trigger:
       %s: "$.tasks[0].output.%s"
 steps:
   - name: consume
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo contract consumer"]
 `, alias, team, producerAlias, paramName, outputKey)
 }
@@ -236,7 +236,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: export
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo contract dataset producer"]
     outputSchema:
       type: object
@@ -264,7 +264,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: consume
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo contract dataset consumer"]
     datasets:
       consumes:

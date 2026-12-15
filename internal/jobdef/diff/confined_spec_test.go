@@ -27,7 +27,7 @@ func TestLoadDatabaseSpecsConfinedBaseline(t *testing.T) {
 		return schema.Definition{
 			Metadata: schema.Metadata{Alias: alias, Namespace: namespace},
 			Trigger:  schema.Trigger{Type: schema.TriggerHTTP, Configuration: trigger},
-			Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.23", Command: []string{"true"}}},
+			Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.25", Command: []string{"true"}}},
 		}
 	}
 	insertDiffDefinition(t, db, definition("mkt-shared", "marketing", map[string]any{"path": "/hooks/shared", "secret": "finance-secret"}))
@@ -77,7 +77,7 @@ func TestLoadDatabaseSpecsConfinedBaselineIsOneSnapshot(t *testing.T) {
 	insertDiffDefinition(t, reader, schema.Definition{
 		Metadata: schema.Metadata{Alias: "mkt", Namespace: "marketing"},
 		Trigger:  schema.Trigger{Type: schema.TriggerHTTP, Configuration: map[string]any{"path": "/hooks/mkt", "secret": "marketing-secret"}},
-		Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.23", Command: []string{"true"}}},
+		Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.25", Command: []string{"true"}}},
 	})
 	var job models.Job
 	require.NoError(t, reader.Where("alias = ?", "mkt").First(&job).Error)
@@ -164,8 +164,8 @@ func TestLoadDatabaseSpecsEdgeReadSharesTheStepSnapshot(t *testing.T) {
 		Metadata: schema.Metadata{Alias: "pipeline"},
 		Trigger:  schema.Trigger{Type: schema.TriggerHTTP, Configuration: map[string]any{"path": "/hooks/pipeline"}},
 		Steps: []schema.Step{
-			{Name: "a", Engine: schema.EngineDocker, Image: "alpine:3.23", Command: []string{"true"}, Next: []string{"b"}},
-			{Name: "b", Engine: schema.EngineDocker, Image: "alpine:3.23", Command: []string{"true"}},
+			{Name: "a", Engine: schema.EngineDocker, Image: "alpine:3.25", Command: []string{"true"}, Next: []string{"b"}},
+			{Name: "b", Engine: schema.EngineDocker, Image: "alpine:3.25", Command: []string{"true"}},
 		},
 	})
 	var job models.Job
@@ -184,7 +184,7 @@ func TestLoadDatabaseSpecsEdgeReadSharesTheStepSnapshot(t *testing.T) {
 		require.NoError(t, writer.Create(&models.Atom{
 			ID:        atomID,
 			Engine:    models.AtomEngineDocker,
-			Image:     "alpine:3.23",
+			Image:     "alpine:3.25",
 			Command:   `["true"]`,
 			CreatedAt: now,
 			UpdatedAt: now,

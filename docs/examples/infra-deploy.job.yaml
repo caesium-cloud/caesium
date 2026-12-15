@@ -72,7 +72,7 @@
 #   * `tfcache` is first mounted by `warm-cache` (caesiumcloud/tf-warm) and
 #     each `tfstate-<stack>` by its own `plan-<stack>` (caesiumcloud/tf-runner)
 #     — reagent images, correct with no operator action.
-#   * `src` is first mounted by `prepare`, which runs stock alpine:3.23 as
+#   * `src` is first mounted by `prepare`, which runs stock alpine:3.25 as
 #     root and has no /src in its image, so the volume would come up root:root
 #     and `checkout` (uid 10001) could not write it. `prepare` therefore hands
 #     the volume over explicitly: after clearing the tree it runs
@@ -175,16 +175,16 @@ steps:
   # makes that safe.
   # `prepare` is also the FIRST container to mount `src`, and on docker/podman
   # that is what a fresh named volume's ownership is copied from. Stock
-  # alpine:3.23 has no /src, so the mount point is created root:root and
+  # alpine:3.25 has no /src, so the mount point is created root:root and
   # `checkout` — every reagent image runs as UID 10001 — could not write it.
   # The reagent images bake 10001:10001 ownership of /src, /cache and /state
   # into their own filesystems, but that never reaches a volume a NON-reagent image
   # mounted first. So this step hands the volume over explicitly with
-  # `chown`/`chmod` (both ship in alpine:3.23, and this container runs as
+  # `chown`/`chmod` (both ship in alpine:3.25, and this container runs as
   # root).
   # Ownership is set once and survives every later run.
   - name: prepare
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command:
       - "sh"

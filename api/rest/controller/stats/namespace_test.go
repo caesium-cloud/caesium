@@ -108,7 +108,7 @@ func seedStatsJob(t *testing.T, db *gorm.DB, alias, namespace string, statuses [
 		require.NoError(t, db.Create(run).Error)
 		if status == "failed" {
 			require.NoError(t, db.Create(&models.TaskRun{ID: uuid.New(), JobRunID: run.ID, TaskID: task.ID, AtomID: task.AtomID, Engine: "docker",
-				Image: "busybox:1.36.1", Command: "false", Status: "failed"}).Error)
+				Image: "busybox:1.38.0", Command: "false", Status: "failed"}).Error)
 		}
 	}
 	return job.ID

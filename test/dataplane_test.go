@@ -48,8 +48,8 @@ func (s *IntegrationTestSuite) TestPinDigestsMissOnMovedTag() {
 	// Two distinct, repo-pinned images so the moved tag resolves to a genuinely
 	// different content digest. (Both ship a POSIX sh.)
 	const (
-		imageA = "alpine:3.23"
-		imageB = "busybox:1.36.1"
+		imageA = "alpine:3.25"
+		imageB = "busybox:1.38.0"
 	)
 	s.dockerPull(cli, imageA)
 	s.dockerPull(cli, imageB)
@@ -117,7 +117,7 @@ func (s *IntegrationTestSuite) TestPinDigestsHitOnStableTag() {
 	cli := s.dockerClient()
 	defer func() { _ = cli.Close() }()
 
-	const imageA = "alpine:3.23"
+	const imageA = "alpine:3.25"
 	s.dockerPull(cli, imageA)
 
 	stableTag := fmt.Sprintf("caesium-pindigest-%d:stable", time.Now().UnixNano())
@@ -200,11 +200,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: producer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true; echo '##caesium::output {\"val\": \"42\"}'"]
     next: consumer
   - name: consumer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo got=$CAESIUM_OUTPUT_PRODUCER_VAL && echo '##caesium::output {\"done\": \"yes\"}'"]
     dependsOn: producer
 `, alias)
@@ -237,11 +237,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: producer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "false || true; echo '##caesium::output {\"val\": \"42\"}'"]
     next: consumer
   - name: consumer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo got=$CAESIUM_OUTPUT_PRODUCER_VAL && echo '##caesium::output {\"done\": \"yes\"}'"]
     dependsOn: producer
 `, alias)
@@ -285,11 +285,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: producer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"val\": \"42\"}'"]
     next: consumer
   - name: consumer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo got=$CAESIUM_OUTPUT_PRODUCER_VAL && echo '##caesium::output {\"done\": \"yes\"}'"]
     dependsOn: producer
 `, alias)
@@ -320,11 +320,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: producer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"val\": \"99\"}'"]
     next: consumer
   - name: consumer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo got=$CAESIUM_OUTPUT_PRODUCER_VAL && echo '##caesium::output {\"done\": \"yes\"}'"]
     dependsOn: producer
 `, alias)

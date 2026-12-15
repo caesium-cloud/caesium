@@ -88,7 +88,7 @@ binding means writing the remaining four images; Caesium requires no changes.
 Four images implement the five roles (`git-source` doubles as materialize for
 every binding). All four are Go binaries on `terraform-exec` +
 `terraform-json` (no shelling out to `terraform` and scraping text), pinned to
-Terraform **1.15.9**. Set the Dockerfile's `TF_DIST=opentofu` build arg (with
+Terraform **1.17.3**. Set the Dockerfile's `TF_DIST=opentofu` build arg (with
 matching `TF_VERSION`/checksum args) to ship OpenTofu binaries instead — every
 image is written against the CLI surface both tools share; Caesium's Go never
 names the binary.
@@ -777,7 +777,7 @@ rule to hold onto is:
   images, so those are correct with no operator action.
 
   `src` is the one that is not. `prepare` mounts it first, and it runs stock
-  `alpine:3.23` (to `find /src -mindepth 1 -delete`) which has no `/src` in its
+  `alpine:3.25` (to `find /src -mindepth 1 -delete`) which has no `/src` in its
   image, so a brand-new volume would come up `root:root` and `checkout` —
   running as 10001 — could not write it. **`prepare` therefore hands the volume
   over explicitly**: after clearing the tree it runs
@@ -786,7 +786,7 @@ rule to hold onto is:
   chown 10001:10001 /src && chmod 0775 /src
   ```
 
-  Both binaries ship in `alpine:3.23` and that container runs as root, so it costs
+  Both binaries ship in `alpine:3.25` and that container runs as root, so it costs
   nothing; ownership is set once and survives every later run. If you copy the
   manifest, keep the `chown` — or replace `prepare` with an image that already
   owns `/src` as 10001. (A reagent image cannot be dropped in as-is: `pkg/jobdef`'s
@@ -830,7 +830,7 @@ its ownership"* — has one exception, and it is Caesium's own doing. When a
 does not already exist, `internal/atom/docker`'s engine creates it itself,
 before your step's container ever starts, using a short-lived helper
 container (`ensureVolumeSubPath`). That helper always runs stock
-`alpine:3.23` as root — it has no way to know your step's declared user — so
+`alpine:3.25` as root — it has no way to know your step's declared user — so
 a **newly created** subPath sub-directory would otherwise come up
 `root:root 0755`, denying any non-root step that does not already bake the
 mount target with its own ownership, exactly the way a fresh `src` volume
@@ -873,7 +873,7 @@ the default:
 > mount conversion now maps `SubPath` onto `mount.VolumeOptions.Subpath` for
 > named-volume mounts (creating the sub-directory on the volume first, via a
 > short-lived helper container — `CAESIUM_DOCKER_SUBPATH_HELPER_IMAGE`,
-> default `alpine:3.23`, controls its image for air-gapped/private-registry
+> default `alpine:3.25`, controls its image for air-gapped/private-registry
 > installs) and onto the joined host path for bind mounts. `subPath` values
 > are validated as a relative path within the mount (`filepath.IsLocal`) —
 > `subPath: ../../etc` is rejected outright, on both mount kinds, rather than
@@ -1129,7 +1129,7 @@ Ordered by damage:
 | **A published output name that does not survive the environment transport** — `vpcId` reaching a consumer as `TF_VAR_vpcid`, or `vpc-id`/`vpc_id` folding together, so Terraform uses a default and the run is green with wrong inputs | The server-generated JSON name index (`CAESIUM_OUTPUT_NAME_INDEX_<STEP>`) restores mixed-case and dashed names as `TF_VAR_<original>`, and its mapping is verified as exact before any variable is exported. `caesium_output_name_index_required=1` makes an old/incompatible server fail explicitly. `tf-apply` still refuses a pair that folds onto one env suffix and names that are not Terraform identifiers ([Published output names](#published-output-names-round-trip-through-a-json-index)). |
 | **`IMPORT_OUTPUTS_FROM` naming a producer that never ran** — a typo or a non-predecessor imports zero variables and the stack plans against defaults | Every named step must have published its `caesium_outputs_published` sentinel, or the phase fails naming the missing step. |
 | **A retry re-applying a stale saved plan** after an apply succeeded but a post-apply step failed | `tf-apply` writes a durable apply receipt before its post-apply work; a matching receipt makes the retry republish outputs instead of re-applying ([A successful apply is recoverable](#a-successful-apply-is-recoverable)). Requires `ARTIFACT_DIR` on the state volume. |
-| **A fresh volume unwritable by the reagent images** (they run as UID 10001) | The images own `/src`, `/cache`, `/state` as `10001:10001` 0775, which covers any named volume a reagent image mounts first — `tfcache` and every `tfstate-<stack>` in the reference manifests. `src` is mounted first by the `alpine:3.23` `prepare` step, which hands it over with `chown 10001:10001 /src && chmod 0775 /src`. A PVC needs `fsGroup: 10001` cluster-side; a bind mount needs a host `chown`. All of it in [Volume ownership](#volume-ownership-the-reagent-images-run-as-uid-10001). |
+| **A fresh volume unwritable by the reagent images** (they run as UID 10001) | The images own `/src`, `/cache`, `/state` as `10001:10001` 0775, which covers any named volume a reagent image mounts first — `tfcache` and every `tfstate-<stack>` in the reference manifests. `src` is mounted first by the `alpine:3.25` `prepare` step, which hands it over with `chown 10001:10001 /src && chmod 0775 /src`. A PVC needs `fsGroup: 10001` cluster-side; a bind mount needs a host `chown`. All of it in [Volume ownership](#volume-ownership-the-reagent-images-run-as-uid-10001). |
 | **Drift invisible to deploy runs** | Accepted by design (§3.2); mitigated only by the mandatory drift job. |
 | **Fingerprint nondeterminism** — absolute paths, mtimes, unsorted traversal, or locale differences split the cache and re-apply everything | `tf-discover`'s determinism requirement: relative paths only, sorted traversal, no mtimes; regression-tested (`TestInfraDiscoverFingerprintIsDeterministic`). |
 | **Sensitive values in dqlite** | The two `tf-runner` requirements above — typed field access, not `jq`. |

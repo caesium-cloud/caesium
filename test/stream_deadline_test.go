@@ -68,17 +68,17 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: start
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command: ["true"]
     next: [plain, scrubbed]
   - name: plain
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     dependsOn: [start]
     command: ["sh", "-c", "for i in 0 1 2 3 4; do echo deadline-$i; sleep 10; done; echo deadline-finished"]
   - name: scrubbed
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     dependsOn: [start]
     env:

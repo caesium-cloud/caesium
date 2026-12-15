@@ -910,10 +910,10 @@ if caesium_cli_container_can_write_socket /tmp/sock img docker --user=501:20; th
         if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
             self.skipTest("docker daemon not available")
         if subprocess.run(
-            ["docker", "image", "inspect", "alpine:3.23"],
+            ["docker", "image", "inspect", "alpine:3.25"],
             capture_output=True,
         ).returncode != 0:
-            self.skipTest("alpine:3.23 is not present locally")
+            self.skipTest("alpine:3.25 is not present locally")
         sock = Path("/var/run/docker.sock")
         desktop = Path.home() / ".docker/run/docker.sock"
         if not sock.exists() and desktop.exists():
@@ -933,7 +933,7 @@ if caesium_cli_container_can_write_socket /tmp/sock img docker --user=501:20; th
                 f"{uid}:{gid}",
                 "--entrypoint",
                 "/bin/sh",
-                "alpine:3.23",
+                "alpine:3.25",
                 "-c",
                 "test -w /var/run/docker.sock",
             ],
@@ -943,7 +943,7 @@ if caesium_cli_container_can_write_socket /tmp/sock img docker --user=501:20; th
         script = f"""
 CAESIUM_CLI_WRAPPER_SOURCED=1
 . "{SCRIPT}"
-if caesium_cli_container_can_write_socket {sock} alpine:3.23 docker --user={uid}:{gid}; then echo yes; else echo no; fi
+if caesium_cli_container_can_write_socket {sock} alpine:3.25 docker --user={uid}:{gid}; then echo yes; else echo no; fi
 """
         result = subprocess.run(
             ["sh", "-c", script],

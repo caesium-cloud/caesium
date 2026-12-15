@@ -36,7 +36,7 @@ func TestReplayNamespaceGuardRunsBeforeResume(t *testing.T) {
 	require.NoError(t, db.Create(&models.JobRun{ID: replayRunID, JobID: jobID, Namespace: "finance", Status: string(runstorage.StatusRunning),
 		Quarantine: true, ReplayFingerprint: &fingerprint, TriggerType: "replay", StartedAt: now, CreatedAt: now, UpdatedAt: now}).Error)
 	require.NoError(t, db.Create(&models.TaskRun{ID: uuid.New(), JobRunID: replayRunID, TaskID: uuid.New(), AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: `["sh","-c","echo replay"]`,
+		Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: `["sh","-c","echo replay"]`,
 		Status: string(runstorage.TaskStatusPending), Attempt: 1, MaxAttempts: 1, Quarantine: true, ReplaySafe: true,
 		CreatedAt: now, UpdatedAt: now}).Error)
 

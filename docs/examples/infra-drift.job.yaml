@@ -50,7 +50,7 @@
 # stores, and both jobs first mount them with reagent images (tf-warm, tf-runner),
 # so they need no operator action. `src` here is this job's OWN volume
 # (caesium-infra-drift-src) and is first mounted by `prepare`, which runs stock
-# alpine:3.23 — so, exactly as in infra-deploy.job.yaml, `prepare` chowns the
+# alpine:3.25 — so, exactly as in infra-deploy.job.yaml, `prepare` chowns the
 # mount to 10001 after clearing it. See
 # docs/infrastructure-deployment.md#volume-ownership-the-reagent-images-run-as-uid-10001.
 #
@@ -146,12 +146,12 @@ volumes:
         pvc: caesium-infra-deploy-tfstate-app-web-rwx
 steps:
   # First container to mount `src`, so on docker/podman it decides the fresh
-  # named volume's ownership — and stock alpine:3.23 has no /src, so without
+  # named volume's ownership — and stock alpine:3.25 has no /src, so without
   # the chown the volume would come up root:root and `checkout` (uid 10001)
   # could not write it. The reagent images' baked 10001 ownership of /src does
   # not reach a volume a non-reagent image mounted first.
   - name: prepare
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command:
       - "sh"

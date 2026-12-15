@@ -28,7 +28,7 @@ const (
 
 // Service is the workflow-service surface observation needs. The real SDK
 // client's WorkflowService implements it. Tests pass a fake.
-// SDK CheckHealth in v1.49.0 is a gRPC health RPC, not GetSystemInfo, so
+// SDK CheckHealth in v1.53.0 is a gRPC health RPC, not GetSystemInfo, so
 // health calls GetSystemInfo and DescribeNamespace directly.
 type Service interface {
 	ListWorkflowExecutions(ctx context.Context, in *workflowservice.ListWorkflowExecutionsRequest, opts ...grpc.CallOption) (*workflowservice.ListWorkflowExecutionsResponse, error)

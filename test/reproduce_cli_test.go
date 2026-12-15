@@ -163,7 +163,7 @@ func (s *IntegrationTestSuite) TestReproduceCLIDryRunAndRunMode() {
 		"--task", "transform",
 		"--json",
 		"--diff",
-		"--image", "alpine:3.23",
+		"--image", "alpine:3.25",
 		"--server", s.caesiumURL,
 	)
 	s.Require().NoError(overrideErr, "stderr: %s", overrideErrOut)
@@ -225,7 +225,7 @@ func (s *IntegrationTestSuite) TestReproduceCLIShellImageFallbackOnShelllessImag
 		return stdout.String(), stderr.String(), err
 	}
 
-	stdout, stderr, err := run("busybox:1.36.1-musl")
+	stdout, stderr, err := run("busybox:1.38.0-musl")
 	s.Equal(5, reproduceExitCode(err), "shell exit code must propagate; stderr: %s", stderr)
 	s.Contains(stdout, "env=fixture-literal")
 	s.Contains(stdout, "scratch-marker")
@@ -274,7 +274,7 @@ func (s *IntegrationTestSuite) TestReproduceCLIShellSignalCleansUpContainers() {
 	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
 		cmd := exec.CommandContext(s.T().Context(), s.cliPath,
 			"reproduce", runID, "--job-id", jobID, "--task", "transform",
-			"--shell", "--image", tag, "--shell-image", "busybox:1.36.1-musl", "--server", s.caesiumURL)
+			"--shell", "--image", tag, "--shell-image", "busybox:1.38.0-musl", "--server", s.caesiumURL)
 		cmd.Dir = s.projectRoot
 		cmd.Env = os.Environ()
 		stdin, err := cmd.StdinPipe()
@@ -353,12 +353,12 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: produce
-    image: alpine:3.23
+    image: alpine:3.25
     cache: { pinDigests: true }
     command: ["sh","-c","echo '##caesium::output {\"rows\":\"7\",\"source\":\"raw\"}'"]
     next: transform
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     cache: { pinDigests: true }
     env:
       LITERAL_ENV: fixture-literal

@@ -188,11 +188,11 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "extracting"]
     next: load
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "loading"]
     dependsOn: extract
 `, alias)
@@ -264,7 +264,7 @@ trigger:
 steps:
   - name: needs-cluster
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hi"]
 `
 	path := filepath.Join(dir, "job.yaml")
@@ -317,7 +317,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: sleeper
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, fmt.Sprintf("sleep 60 # %s", marker))
 
@@ -383,7 +383,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: sleeper
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, fmt.Sprintf("sleep 60 # %s", marker))
 
@@ -461,7 +461,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, alias, fmt.Sprintf("echo %s-%s", v, marker))
 	}
@@ -546,7 +546,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, rootAlias, fmt.Sprintf("echo root-%s", marker))
 
@@ -562,7 +562,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, alias, fmt.Sprintf("echo nested-%s-%s", v, marker))
 	}

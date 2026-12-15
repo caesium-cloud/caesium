@@ -88,7 +88,7 @@ func seedNamespacedTaskRun(t *testing.T, store *run.Store, namespace string, qua
 	require.NoError(t, db.Create(trigger).Error)
 	job := &models.Job{ID: uuid.New(), Alias: "iso-job-" + uuid.NewString()[:8], Namespace: namespace, TriggerID: trigger.ID, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(job).Error)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atom).Error)
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "step", CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(task).Error)
@@ -96,7 +96,7 @@ func seedNamespacedTaskRun(t *testing.T, store *run.Store, namespace string, qua
 	require.NoError(t, db.Create(jobRun).Error)
 	tr := &models.TaskRun{
 		ID: uuid.New(), JobRunID: jobRun.ID, TaskID: task.ID, AtomID: atom.ID, Engine: models.AtomEngineDocker,
-		Image: "busybox:1.36.1", Command: `["true"]`, Status: string(run.TaskStatusPending), Quarantine: quarantine,
+		Image: "busybox:1.38.0", Command: `["true"]`, Status: string(run.TaskStatusPending), Quarantine: quarantine,
 		ReplaySafe: quarantine, Attempt: 1, MaxAttempts: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	require.NoError(t, db.Create(tr).Error)

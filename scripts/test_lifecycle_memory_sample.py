@@ -377,17 +377,30 @@ set -euo pipefail
 ROOT={ROOT}
 source "$ROOT/scripts/lifecycle-snapshot-phase.sh"
 set -m
-( sleep 30 & echo $! > {art}/child; wait ) &
+# The controller can wait only for the group leader. Have that leader
+# reap its own child on TERM so kill -0 cannot race an orphaned zombie.
+(
+  set +m
+  sleep 30 &
+  child=$!
+  trap 'wait "$child" || true; exit 0' TERM
+  echo "$child" > "{art}/child"
+  wait "$child"
+) &
 pgid=$!
-sleep 0.2
+for _ in {{1..100}}; do
+  [[ -s "{art}/child" ]] && break
+  sleep 0.02
+done
+child=$(cat "{art}/child")
+kill -0 "$child"
 lc_stop_phase_group "$pgid"
-child=$(cat {art}/child)
 if kill -0 "$child" 2>/dev/null; then
   echo "child still alive" >&2
   exit 1
 fi
 '''
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         controller = CONTROLLER.read_text()
         self.assertIn('lc_stop_phase_group "${LC_PHASE_PID:-}"', controller)

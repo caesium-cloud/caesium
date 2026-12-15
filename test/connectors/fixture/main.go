@@ -120,7 +120,7 @@ func validateVersions(sdk, cliOutput, server string) (versionMatrix, error) {
 		return versionMatrix{}, errors.New("temporal CLI version output is unrecognized")
 	}
 	observed := versionMatrix{SDK: strings.TrimPrefix(sdk, "v"), CLI: matched[1], Server: server}
-	if observed.SDK != "1.49.0" || observed.CLI != "1.9.1" || observed.Server != "1.32.0" || matched[2] != observed.Server {
+	if observed.SDK != "1.53.0" || observed.CLI != "1.9.1" || observed.Server != "1.32.0" || matched[2] != observed.Server {
 		return versionMatrix{}, errors.New("observed Temporal versions do not match qualified fixture matrix")
 	}
 	return observed, nil

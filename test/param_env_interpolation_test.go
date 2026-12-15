@@ -115,7 +115,7 @@ trigger:
       SHA: "$.sha"
 steps:
   - name: echo-ref
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo GIT_REF=$GIT_REF"]
     env:
       GIT_REF: "${CAESIUM_PARAM_SHA}"

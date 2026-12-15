@@ -92,7 +92,7 @@ function buildQueueDefinition(alias: string): FixtureDefinition {
     steps: [
       {
         name: "hold",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", "sleep 30"],
       },
     ],

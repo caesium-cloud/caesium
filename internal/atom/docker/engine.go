@@ -47,7 +47,7 @@ const createRequestTimeout = 30 * time.Second
 // (internal/guardrails/guardrails_test.go); the env default keeps that pin
 // while letting an air-gapped or private-registry install point the helper
 // at a mirrored reference instead.
-const subPathHelperImage = "alpine:3.23"
+const subPathHelperImage = "alpine:3.25"
 
 // subPathHelperMountDir is where the helper container mounts the volume
 // (whole, unscoped) so it can create the sub-directory beneath it.
@@ -303,7 +303,7 @@ func (e *dockerEngine) ensureImagePresent(imageRef string) (string, error) {
 
 // resolvePresentPinnedImage maps a name@digest pin onto an image the local
 // daemon can already run. Docker's classic store registers manifest digests
-// under the original repository (alpine:3.23@sha256:...), not a locally retagged
+// under the original repository (alpine:3.25@sha256:...), not a locally retagged
 // name (caesium-pindigest:stable@sha256:...). Config IDs are likewise not
 // name@digest references.
 func (e *dockerEngine) resolvePresentPinnedImage(imageRef string) (string, bool, error) {

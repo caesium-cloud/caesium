@@ -21,7 +21,7 @@ trigger:
     expression: "*/5 * * * *"
 steps:
   - name: step-one
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hello"]
 `)
 	defs, err := CollectDefinitions([]string{dir}, false)
@@ -49,7 +49,7 @@ trigger:
     expression: "*/5 * * * *"
 steps:
   - name: greet
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hi"]
 `)
 	defs, err := CollectDefinitions([]string{dir}, false)
@@ -66,7 +66,7 @@ metadata:
   alias: broken-job
 steps:
   - name: bad
-    image: alpine:3.23
+    image: alpine:3.25
     command: [unclosed bracket
 `)
 	_, err := CollectDefinitions([]string{dir}, false)
@@ -122,7 +122,7 @@ metadata:
 trigger: {type: http, configuration: {path: bad-duration}}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: echo hello
 `)
 	_, err := CollectDefinitions([]string{dir}, false)
@@ -138,14 +138,14 @@ apiVersion: v1
 kind: Job
 metadata: {alias: valid}
 trigger: {type: http, configuration: {path: valid}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 	writeFile(t, dir, "b-invalid.job.yaml", `
 apiVersion: v1
 kind: Job
 metadata: {alias: invalid, taskTimeout: banana}
 trigger: {type: http, configuration: {path: invalid}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 	defs, err := CollectDefinitions([]string{dir}, false)
 	require.Error(t, err)
@@ -159,13 +159,13 @@ apiVersion: v1
 kind: Job
 metadata: {alias: valid}
 trigger: {type: http, configuration: {path: valid}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 ---
 apiVersion: v1
 kind: Job
 metadata: {alias: invalid}
 trigger: {type: http, configuration: {path: invalid}}
-steps: [{name: run, image: alpine:3.23, command: echo hello}]
+steps: [{name: run, image: alpine:3.25, command: echo hello}]
 `)
 	defs, err := CollectDefinitions([]string{dir}, false)
 	require.Error(t, err)
@@ -207,7 +207,7 @@ apiVersion: v1
 kind: Job
 metadata: {alias: caesium-job}
 trigger: {type: http, configuration: {path: caesium-job}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 
 	defs, err := CollectDefinitions([]string{dir}, true)
@@ -222,7 +222,7 @@ apiVersion: v1
 kind: job
 metadata: {alias: typo-job}
 trigger: {type: http, configuration: {path: typo-job}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 
 	defs, err := CollectDefinitions([]string{dir}, true)
@@ -239,7 +239,7 @@ apiVersion: &version v1
 kind: &kind Job
 metadata: {alias: aliased-header}
 trigger: {type: http, configuration: {path: aliased-header}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 	writeFile(t, dir, "merged.yaml", `
 <<: &job-header
@@ -247,7 +247,7 @@ steps: [{name: run, image: alpine:3.23}]
   kind: Job
 metadata: {alias: merged-header}
 trigger: {type: http, configuration: {path: merged-header}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 	defs, err := CollectDefinitions([]string{dir}, true)
 	require.NoError(t, err)
@@ -263,14 +263,14 @@ apiVersion: v1
 kind: Job
 metadata: {alias: valid}
 trigger: {type: http, configuration: {path: valid}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 	writeFile(t, dir, "b-invalid.job.yaml", `
 apiVersion: v1
 knd: Job
 metadata: {alias: invalid}
 trigger: {type: http, configuration: {path: invalid}}
-steps: [{name: run, image: alpine:3.23}]
+steps: [{name: run, image: alpine:3.25}]
 `)
 	defs, err := CollectDefinitions([]string{dir}, false)
 	require.Error(t, err)

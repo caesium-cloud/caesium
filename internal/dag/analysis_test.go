@@ -13,9 +13,9 @@ func TestAnalyzeSequential(t *testing.T) {
 		Metadata:   jobdef.Metadata{Alias: "seq"},
 		Trigger:    jobdef.Trigger{Type: "cron", Configuration: map[string]any{"cron": "* * * * *"}},
 		Steps: []jobdef.Step{
-			{Name: "a", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.23"},
-			{Name: "b", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.23"},
-			{Name: "c", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.23"},
+			{Name: "a", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.25"},
+			{Name: "b", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.25"},
+			{Name: "c", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.25"},
 		},
 	}
 
@@ -45,10 +45,10 @@ func TestAnalyzeFanOut(t *testing.T) {
 		Metadata:   jobdef.Metadata{Alias: "fan"},
 		Trigger:    jobdef.Trigger{Type: "cron", Configuration: map[string]any{"cron": "* * * * *"}},
 		Steps: []jobdef.Step{
-			{Name: "start", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.23", Next: []string{"a", "b"}},
-			{Name: "a", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.23", DependsOn: []string{"start"}, Next: []string{"join"}},
-			{Name: "b", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.23", DependsOn: []string{"start"}, Next: []string{"join"}},
-			{Name: "join", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.23", DependsOn: []string{"a", "b"}},
+			{Name: "start", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.25", Next: []string{"a", "b"}},
+			{Name: "a", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.25", DependsOn: []string{"start"}, Next: []string{"join"}},
+			{Name: "b", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.25", DependsOn: []string{"start"}, Next: []string{"join"}},
+			{Name: "join", Type: jobdef.StepTypeTask, Engine: "docker", Image: "alpine:3.25", DependsOn: []string{"a", "b"}},
 		},
 	}
 

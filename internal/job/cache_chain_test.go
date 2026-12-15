@@ -25,7 +25,7 @@ func chainArgs(chain, predHash, predOutput string) cache.HashInput {
 	return cache.HashInput{
 		JobAlias:           "chain-job",
 		TaskName:           "mid",
-		Image:              "alpine:3.23",
+		Image:              "alpine:3.25",
 		Command:            []string{"sh", "-c", "true"},
 		Env:                map[string]string{"STATIC": "1"},
 		PredecessorHashes:  []string{predHash},

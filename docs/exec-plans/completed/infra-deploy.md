@@ -347,7 +347,7 @@ load-bearing "edit one stack, re-apply one stack" test).
       caused by adding `chain: values` is no longer mis-explained as "cause is
       outside the persisted hash inputs".
 - [x] A5. Integration scenario for the chain break on a plain pipeline (no
-      Terraform, `alpine:3.23` only): job with `upstream` (env derived from a run
+      Terraform, `alpine:3.25` only): job with `upstream` (env derived from a run
       param, constant output) → `mid` (`cache: {version: 1, chain: values}`) →
       `leaf` (default chain). Run twice with a changed param: `upstream` re-runs,
       `mid` is `cached`, `leaf` under transitive re-runs; change `upstream`'s
@@ -380,7 +380,7 @@ load-bearing "edit one stack, re-apply one stack" test).
       Done (W1-α): `source → discover-{a,b} → propose-{a,b} → apply-{a,b}` plus
       the §5.5 `warm` role (emits nothing, feeds every propose/apply) and a
       default-chain `control` consumer of it, over a docker/podman named volume,
-      alpine:3.23 only; the test asserts the fixture contains neither
+      alpine:3.25 only; the test asserts the fixture contains neither
       `caesiumcloud/` nor `terraform`. Per spec §5.5 (which overrides the item
       text) BOTH propose and apply carry `chain: values`, and apply also
       `ttl: never`. Fix round 1 (review I-3): the fingerprint-bump scenario alone
@@ -854,7 +854,7 @@ has no warnings channel, while the server lint response already carries
       > `infra-drift.job.yaml`, that `IMPORT_OUTPUTS_FROM` in a drift job is
       > now an ERROR rather than a silent no-op.
       > Fix round 1 (G-β): `prepare` is the first mounter of `src` in BOTH
-      > manifests and runs stock `alpine:3.23` (no `/src` in the image, running
+      > manifests and runs stock `alpine:3.25` (no `/src` in the image, running
       > as root), so a brand-new volume came up `root:root` and `checkout`
       > (uid 10001) could not write it — the loose end G-α flagged. Rather
       > than a documented one-time `docker volume create` + throwaway-reagent-run
@@ -881,7 +881,7 @@ renders the summary and shows the reference.
       counts, per-resource address/action table, the artifact reference's
       digest/size/path with no download). Vitest tests for both renderers and
       the fallback; one Playwright scenario in `ui/e2e/` driven by an
-      `alpine:3.23` step that echoes the three keys (no Terraform).
+      `alpine:3.25` step that echoes the three keys (no Terraform).
       Files: new `ui/src/features/jobs/ProposalPanel.tsx`, new
       `ui/src/features/jobs/proposal-renderers.ts`,
       `ui/src/features/jobs/TaskDetailPanel.tsx`,
@@ -1210,7 +1210,7 @@ Per-stream conditional gates:
   `just unit-test`.
 - Machine-readable CLI output (`--json`, `why`, `cache list`): assert stdout via
   `runCLIStdout`, never `runCLIRaw`.
-- Fixtures use canonical pinned image references (`alpine:3.23`, digest-pinned
+- Fixtures use canonical pinned image references (`alpine:3.25`, digest-pinned
   `caesiumcloud/*`) or the image-pin guardrail fails.
 - This plan's checkbox ticked, the per-stream `## Progress` bullet appended for
   the active wave, and any cross-linked doc refreshed in the same PR.

@@ -46,7 +46,7 @@ local_reagent_toolchain_ref := if podman == "true" { "localhost/" + reagent_tool
 # build/Dockerfile.reagents's ARG defaults. Changing TF_VERSION or TF_DIST also
 # requires the matching TF_SHA256_LINUX_* build-args (checksum-verified).
 tf_dist := env("CAESIUM_TF_DIST", "terraform")
-tf_version := env("CAESIUM_TF_VERSION", "1.15.9")
+tf_version := env("CAESIUM_TF_VERSION", "1.17.3")
 publish_image_ref := repo + "/" + image
 publish_builder_ref := repo + "/" + builder_image
 sock := env("CAESIUM_SOCK", default_sock)
@@ -86,7 +86,7 @@ agent_api_external_url := env("CAESIUM_AGENT_API_EXTERNAL_URL", "http://172.17.0
 # Keycloak lane (identity-and-access G1; docs/ci.md "Keycloak lane"). The
 # image is digest-pinned because quay.io re-pushes its version tags. Bump it
 # by replacing the version AND the digest (an index covering amd64 + arm64).
-keycloak_image := "quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85"
+keycloak_image := "quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406"
 keycloak_port := "8180"
 keycloak_it_container := "caesium-keycloak-test"
 keycloak_server_container := "caesium-server-keycloak-test"
@@ -123,8 +123,8 @@ k8s_registry_name := "caesium-dev-registry"
 # refuses to claim one).
 robustness_image := repo + "/caesium-robustness"
 local_robustness_ref := if podman == "true" { "localhost/" + robustness_image } else { robustness_image }
-robustness_kind_image := env("CAESIUM_ROBUSTNESS_KIND_IMAGE", "kindest/node:v1.36.1")
-robustness_task_image := env("CAESIUM_ROBUSTNESS_TASK_IMAGE", "alpine:3.23")
+robustness_kind_image := env("CAESIUM_ROBUSTNESS_KIND_IMAGE", "kindest/node:v1.37.0")
+robustness_task_image := env("CAESIUM_ROBUSTNESS_TASK_IMAGE", "alpine:3.25")
 evidence_dir := env("CAESIUM_EVIDENCE_DIR", repo_dir + "/.tmp/evidence")
 robustness_artifacts := env("CAESIUM_ROBUSTNESS_ARTIFACTS", evidence_dir + "/robustness")
 replacement_artifacts := env("CAESIUM_REPLACEMENT_ARTIFACTS", evidence_dir + "/pod-replacement")
@@ -1955,7 +1955,7 @@ early-evidence: integration-test-sql-budget robustness-test check-evidence
 lane_evidence_dir := env("CAESIUM_LANE_EVIDENCE_DIR", repo_dir + "/.tmp/lane-evidence")
 fuzz_seconds := env("CAESIUM_FUZZ_SECONDS", "10s")
 lifecycle_prev_image := env("CAESIUM_LIFECYCLE_PREV_IMAGE", "caesiumcloud/caesium:v0.1.0")
-lifecycle_kind_image := env("CAESIUM_LIFECYCLE_KIND_IMAGE", "kindest/node:v1.33.1")
+lifecycle_kind_image := env("CAESIUM_LIFECYCLE_KIND_IMAGE", "kindest/node:v1.37.0")
 
 # Refuse to run a lane anywhere but a clean checkout of the named candidate.
 lane-candidate-check:
@@ -2423,7 +2423,7 @@ load-test: builder
         -sample-rate "${CAESIUM_LOAD_SAMPLE_RATE-5s}" \
         -timeout "${CAESIUM_LOAD_TIMEOUT-30m}" \
         -engine "${CAESIUM_LOAD_ENGINE:-docker}" \
-        -image "${CAESIUM_LOAD_IMAGE:-busybox:1.36.1}" \
+        -image "${CAESIUM_LOAD_IMAGE:-busybox:1.38.0}" \
         -output "${CAESIUM_LOAD_OUTPUT:-}" \
         -json-output "${CAESIUM_LOAD_JSON_OUTPUT:-}"
 
@@ -2536,7 +2536,7 @@ clean-worktrees:
         echo "removed $removable worktree(s), kept $kept."
     fi
 
-# Real Temporal 1.32.0 / CLI 1.9.1 / SDK 1.49.0 fixture self-qualification.
+# Real Temporal 1.32.0 / CLI 1.9.1 / SDK 1.53.0 fixture self-qualification.
 # This uses tracked integration-up-agent; F2 adds connector HTTP/browser routes.
 connectors-fixture-check: integration-runner
     CAESIUM_CONTAINER_CLI={{ container_cli }} CAESIUM_PLATFORM={{ platform }} \

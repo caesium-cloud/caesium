@@ -50,7 +50,7 @@ func TestRequestFencesServiceRepositoryHostAndLength(t *testing.T) {
 
 func TestFixtureStateRefusesForeignIdentityAndIncompleteBytes(t *testing.T) {
 	state := fixtureState{SchemaVersion: 1, Alias: "coverage-owned", SourceID: "coverage-owned",
-		URL: "git://owned-fixture:9418/coverage.git", Ref: "main", Path: manifestPath, Image: "alpine:3.23"}
+		URL: "git://owned-fixture:9418/coverage.git", Ref: "main", Path: manifestPath, Image: "alpine:3.25"}
 	if err := validateState(state); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestNativeGitCreatesAndAdvertisesActualCommittedManifest(t *testing.T) {
 	}
 	repo := filepath.Join(root, "coverage.git")
 	state := fixtureState{SchemaVersion: 1, Alias: "coverage-owned", SourceID: "coverage-owned",
-		URL: "git://owned-fixture:9418/coverage.git", Ref: "main", Path: manifestPath, Image: "alpine:3.23"}
+		URL: "git://owned-fixture:9418/coverage.git", Ref: "main", Path: manifestPath, Image: "alpine:3.25"}
 	if err := initialize(t.Context(), repo, state); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestNativeUploadPackWrapperAdvertisesActualHeadAndJoins(t *testing.T) {
 	}
 	repo := filepath.Join(root, "coverage.git")
 	state := fixtureState{SchemaVersion: 1, Alias: "coverage-owned", SourceID: "coverage-owned",
-		URL: "git://owned-fixture:9418/coverage.git", Ref: "main", Path: manifestPath, Image: "alpine:3.23"}
+		URL: "git://owned-fixture:9418/coverage.git", Ref: "main", Path: manifestPath, Image: "alpine:3.25"}
 	if err := initialize(t.Context(), repo, state); err != nil {
 		t.Fatal(err)
 	}

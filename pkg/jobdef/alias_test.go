@@ -10,7 +10,7 @@ import (
 
 func aliasDefinition(alias string) *Definition {
 	var def Definition
-	manifest := "apiVersion: v1\nkind: Job\nmetadata:\n  alias: placeholder\ntrigger:\n  type: cron\n  configuration:\n    cron: \"* * * * *\"\nsteps:\n  - name: a\n    image: busybox:1.36.1\n"
+	manifest := "apiVersion: v1\nkind: Job\nmetadata:\n  alias: placeholder\ntrigger:\n  type: cron\n  configuration:\n    cron: \"* * * * *\"\nsteps:\n  - name: a\n    image: busybox:1.38.0\n"
 	if err := yaml.Unmarshal([]byte(manifest), &def); err != nil {
 		panic(err)
 	}

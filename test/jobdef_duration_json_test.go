@@ -32,7 +32,7 @@ func (s *IntegrationTestSuite) TestJobdefJSONDurationStringsAcceptsDocumentedSyn
 		"trigger": {"type": "cron", "configuration": {"cron": "0 0 1 1 *"}},
 		"steps": [{
 			"name": "extract",
-			"image": "alpine:3.23",
+			"image": "alpine:3.25",
 			"command": ["sh", "-c", "echo ok"],
 			"retries": 1,
 			"retryDelay": "1s"
@@ -111,7 +111,7 @@ func (s *IntegrationTestSuite) TestJobdefJSONDurationStringsRejectInvalidWithFie
 		"kind": "Job",
 		"metadata": {"alias": %q},
 		"trigger": {"type": "cron", "configuration": {"cron": "0 0 1 1 *"}},
-		"steps": [{"name": "extract", "image": "alpine:3.23", "retryDelay": "not-a-duration"}]
+		"steps": [{"name": "extract", "image": "alpine:3.25", "retryDelay": "not-a-duration"}]
 	}]}`, alias)
 
 	var lintResp struct {

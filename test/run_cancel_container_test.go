@@ -250,7 +250,7 @@ trigger:
     path: "/hooks/%s"
 steps:
   - name: hold
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, alias, hook, fmt.Sprintf("sleep 120 # %s", marker))
 
@@ -350,7 +350,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: hold
-    image: alpine:3.23
+    image: alpine:3.25
     retries: 1
     command: ["sh", "-c", %q]
 `, alias, fmt.Sprintf("sleep 120 # %s", marker))

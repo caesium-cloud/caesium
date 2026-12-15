@@ -93,12 +93,12 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: produce
-    image: alpine:3.23
+    image: alpine:3.25
     cache: { pinDigests: true }
     command: ["sh","-c","echo '##caesium::output {\"rows\":\"7\",\"source\":\"raw\"}'"]
     next: transform
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     cache: { pinDigests: true }
     env:
       LITERAL_ENV: fixture-literal
@@ -131,7 +131,7 @@ steps:
 	s.Equal(1, desc.SchemaVersion)
 	s.Equal("transform", desc.Baseline.TaskName)
 	s.Require().NoError(uuid.Validate(desc.Baseline.TaskID))
-	s.Equal("alpine:3.23", desc.Runtime.Image)
+	s.Equal("alpine:3.25", desc.Runtime.Image)
 	// Every engine records a digest: docker resolves via the local daemon,
 	// while podman and kubernetes resolve through the engine-independent
 	// registry client (a manifest HEAD against Docker Hub for this public
@@ -400,7 +400,7 @@ func seedDescriptorScopeFixture(t *testing.T, conn *gorm.DB, alias string) (uuid
 	require.NoError(t, conn.Create(&models.Atom{
 		ID:        atomID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","echo ok"]`,
 		Spec:      datatypes.JSON([]byte(`{}`)),
 		CreatedAt: now,
@@ -431,13 +431,13 @@ func seedDescriptorScopeFixture(t *testing.T, conn *gorm.DB, alias string) (uuid
 		TaskID:              taskID,
 		AtomID:              atomID,
 		Engine:              models.AtomEngineDocker,
-		Image:               "alpine:3.23",
+		Image:               "alpine:3.25",
 		Command:             `["sh","-c","echo ok"]`,
 		Status:              "succeeded",
 		Result:              "success",
 		Output:              datatypes.JSON([]byte(`{"clean":"yes"}`)),
 		ReplaySafe:          true,
-		ExecutionDescriptor: datatypes.JSON([]byte(`{"schemaVersion":1,"baseline":{"taskName":"transform"},"runtime":{"image":"alpine:3.23"}}`)),
+		ExecutionDescriptor: datatypes.JSON([]byte(`{"schemaVersion":1,"baseline":{"taskName":"transform"},"runtime":{"image":"alpine:3.25"}}`)),
 		StartedAt:           &now,
 		CompletedAt:         &done,
 		CreatedAt:           now,

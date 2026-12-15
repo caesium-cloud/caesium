@@ -178,7 +178,7 @@ test("real Console approval survives duplicate clicks, advances the second Caesi
   const definitions = ["connector-fixture-publish", "connector-fixture-notify"].map(alias => ({
     apiVersion: "v1", kind: "Job", metadata: { alias, cache: false },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "work", image: "alpine:3.23", command: ["sh", "-c", "echo console-approved-publication"] }],
+    steps: [{ name: "work", image: "alpine:3.25", command: ["sh", "-c", "echo console-approved-publication"] }],
   }));
   const applied = await request.post("/v1/jobdefs/apply", { headers: authHeaders(adminKey()), data: { definitions } });
   expect(applied.ok()).toBe(true);

@@ -51,7 +51,7 @@ func fakeTerraform(t *testing.T, exitCode int) (execPath, recordPath string) {
 
 	script := `#!/bin/sh
 if [ "$1" = "version" ]; then
-  echo '{"terraform_version":"1.15.9","platform":"linux_amd64","provider_selections":{},"terraform_outdated":false}'
+  echo '{"terraform_version":"1.17.3","platform":"linux_amd64","provider_selections":{},"terraform_outdated":false}'
   exit 0
 fi
 echo "$*" >> "` + recordPath + `"

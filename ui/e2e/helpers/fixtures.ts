@@ -235,7 +235,7 @@ export function failOnUnexpectedPageErrors(options?: { allowNetworkLevelErrors?:
 /**
  * A real, live-executed DAG with one root step fanning out into `width`
  * independent parallel leaf steps that all join into a single final step.
- * Every step is a fast `alpine:3.23` no-op so the whole run completes quickly
+ * Every step is a fast `alpine:3.25` no-op so the whole run completes quickly
  * even at moderate width. Used by scale coverage to exercise a wide DAG against
  * the real backend (not a synthetic/mocked one) before any synthetic
  * partition-count coverage layers on top of it.
@@ -254,14 +254,14 @@ export function buildFanDefinition(alias: string, width: number): FixtureDefinit
       {
         name: "root",
         engine: "docker",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", "true"],
         next: leaves,
       },
       ...leaves.map((name) => ({
         name,
         engine: "docker",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", "true"],
         dependsOn: ["root"],
         next: ["join"],
@@ -269,7 +269,7 @@ export function buildFanDefinition(alias: string, width: number): FixtureDefinit
       {
         name: "join",
         engine: "docker",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", "true"],
         dependsOn: leaves,
       },

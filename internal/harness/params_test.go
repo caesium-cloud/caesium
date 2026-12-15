@@ -115,7 +115,7 @@ trigger:
     date: "2026-09-14"
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "true"]
     env:
       DAY: "${CAESIUM_PARAM_DATE}"

@@ -34,11 +34,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: step-ok
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo ok"]
     next: step-fail
   - name: step-fail
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "exit 1"]
     dependsOn: step-ok
 `, alias)

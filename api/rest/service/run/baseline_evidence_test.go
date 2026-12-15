@@ -29,7 +29,7 @@ func TestConfinedRunReadsWithholdLegacyBaselineEvidence(t *testing.T) {
 	require.NoError(t, db.Create(trigger).Error)
 	job := &models.Job{ID: uuid.New(), Alias: "legacy-baseline", Namespace: "finance", TriggerID: trigger.ID, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(job).Error)
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	require.NoError(t, db.Create(atom).Error)
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "load"}
 	require.NoError(t, db.Create(task).Error)
@@ -42,7 +42,7 @@ func TestConfinedRunReadsWithholdLegacyBaselineEvidence(t *testing.T) {
 		Bound: ptr(15668.5), Message: message}})
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&models.TaskRun{ID: uuid.New(), JobRunID: runID, TaskID: task.ID, AtomID: atom.ID,
-		Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "[]", Status: "failed",
+		Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "[]", Status: "failed",
 		Error: "violates its declared data assertions: " + message, DataViolations: datatypes.JSON(violations)}).Error)
 
 	// The run list pages only task counters; Get and Latest carry the verdicts.

@@ -14,7 +14,7 @@ attempts="${GOLANGCI_LINT_INSTALL_ATTEMPTS:-6}"
 case "$version" in
   v[0-9]*) ;;
   *)
-    echo "golangci-lint: version must look like v2.13.2, got '$version'" >&2
+    echo "golangci-lint: version must look like v2.16.0, got '$version'" >&2
     exit 1
     ;;
 esac
@@ -43,8 +43,8 @@ esac
 
 # Official release archives. Update both digests when bumping the version.
 case "${ver}-${arch}" in
-  2.13.2-amd64) sum=2277d43b98ec0054280f2ac26b53268bae97682444678a59a657dd565da021d6 ;;
-  2.13.2-arm64) sum=a2a4e0065aa41be71f7c5ac90f271b61751331e5d04314e62afe4027855f0893 ;;
+  2.16.0-amd64) sum=9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758 ;;
+  2.16.0-arm64) sum=528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066 ;;
   *)
     echo "golangci-lint: no checksum for ${version} linux/${arch}" >&2
     exit 1

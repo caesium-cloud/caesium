@@ -38,7 +38,7 @@ volumes:                         # Optional BYO storage declarations.
 steps:
   - name: step-one
     engine: docker               # "docker" (default), "podman", or "kubernetes"
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo hello"]
     rateLimit:                   # Optional. Consumes a metadata.rateLimits resource.
       resource: warehouse-api
@@ -161,7 +161,7 @@ metadata:
       window: 1m
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     rateLimit:
       resource: warehouse-api
       units: 2
@@ -209,7 +209,7 @@ A step-level mark applies to one task:
 steps:
   - name: summarize
     replaySafe: true
-    image: alpine:3.23
+    image: alpine:3.25
 ```
 
 Caesium records the effective value on the baseline `TaskRun` when that task runs. Later applies cannot retroactively authorize an older unsafe baseline, and `replaySafe` is excluded from the cache identity hash because it is control-plane metadata, not an execution input.
@@ -279,11 +279,11 @@ volumes:
       kubernetes: {pvc: ci-shared-rwx}
 steps:
   - name: produce
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo data > /work/out.txt && echo '##caesium::output {\"path\":\"/work/out.txt\"}'"]
     volumeMounts: [{volume: work, path: /work}]
   - name: consume
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [produce]
     command: ["cat", "$CAESIUM_OUTPUT_PRODUCE_PATH"]
     volumeMounts: [{volume: work, path: /work, readOnly: true}]
@@ -323,7 +323,7 @@ trigger:
   configuration: {cron: "*/30 * * * *"}
 steps:
   - name: extract-orders
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "... && echo '##caesium::output {\"processed_through\": \"2026-07-04T00:00:00Z\"}'"]
     datasets:
       consumes: [raw.vendor_orders]
@@ -360,7 +360,7 @@ metadata:
   cache: false                      # a cache hit evaluates nothing
 steps:
   - name: load-orders
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "... && echo '##caesium::metrics {\"dataset\":\"warehouse/orders\",\"rowCount\":10400,\"max_event_time\":\"2026-07-03T01:12:00Z\"}'"]
     datasets:
       produces:
@@ -378,7 +378,7 @@ metadata:
   onUpstreamHold: skip              # skip (default) | run | park
 steps:
   - name: build-report
-    image: alpine:3.23
+    image: alpine:3.25
     datasets:
       consumes: [warehouse/orders]  # the admission gate reads this
 ```
@@ -491,7 +491,7 @@ Causal tooling is fan-out aware — each verb answers about the group or names o
 ```yaml
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema:
       type: object
       properties:
@@ -501,7 +501,7 @@ steps:
     command: ["sh", "-c", "echo '##caesium::output {\"row_count\": 5000, \"source\": \"warehouse\"}'"]
 
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [extract]
     inputSchema:
       extract:
@@ -554,13 +554,13 @@ volumes:
     source: { bind: { path: /srv/caesium/shared } }   # BYO storage
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     volumeMounts:
       - { volume: shared, path: /data }
     command: ["sh", "-c", "dd if=/dev/zero of=/data/out.bin bs=1M count=128 && echo \"##caesium::output-ref {\\\"key\\\":\\\"frame\\\",\\\"path\\\":\\\"/data/out.bin\\\",\\\"digest\\\":\\\"sha256:$(sha256sum /data/out.bin | cut -d' ' -f1)\\\",\\\"size\\\":134217728}\""]
 
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [extract]
     volumeMounts:
       - { volume: shared, path: /data }
@@ -808,19 +808,19 @@ steps:
 ```yaml
 steps:
   - name: setup
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo setup"]
     next: [branch-a, branch-b]
   - name: branch-a
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo a"]
     dependsOn: setup
   - name: branch-b
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo b"]
     dependsOn: setup
   - name: join
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo join"]
     dependsOn: [branch-a, branch-b]
     triggerRule: all_success
@@ -855,7 +855,7 @@ trigger:
     cron: "0 * * * *"
 steps:
   - name: produce
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema:
       type: object
       properties:
@@ -864,7 +864,7 @@ steps:
       required: [count, status]
     command: ["sh", "-c", "echo '##caesium::output {\"count\": 42, \"status\": \"ok\"}'"]
   - name: consume
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [produce]
     inputSchema:
       produce:

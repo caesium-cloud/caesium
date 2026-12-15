@@ -52,7 +52,7 @@ func seedWorkerSecretTask(t *testing.T, namespace string, task models.Task) *wor
 	require.NoError(t, db.Create(f.job).Error)
 	spec, err := json.Marshal(container.Spec{Env: map[string]string{"TOKEN": "secret://env/C4_TOKEN", "PLAIN": "x"}})
 	require.NoError(t, err)
-	f.atom = &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sh","-c","true"]`, Spec: datatypes.JSON(spec), CreatedAt: now, UpdatedAt: now}
+	f.atom = &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sh","-c","true"]`, Spec: datatypes.JSON(spec), CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(f.atom).Error)
 	task.ID, task.JobID, task.AtomID, task.Name, task.CreatedAt, task.UpdatedAt = uuid.New(), f.job.ID, f.atom.ID, "secret", now, now
 	f.task = &task
@@ -260,7 +260,7 @@ func seedQuarantinedVaultTask(t *testing.T, namespace string) (*gorm.DB, *run.St
 	require.NoError(t, db.Create(job).Error)
 	spec, err := json.Marshal(container.Spec{Env: map[string]string{"TOKEN": ref}})
 	require.NoError(t, err)
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sh","-c","true"]`, Spec: datatypes.JSON(spec), CreatedAt: now, UpdatedAt: now}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sh","-c","true"]`, Spec: datatypes.JSON(spec), CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atomModel).Error)
 	task := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atomModel.ID, Name: "deploy", ReplaySafe: true, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(task).Error)

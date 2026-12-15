@@ -223,11 +223,11 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"a\",\"b\",\"c\"]'"]
     next: [load]
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     command:
       - sh

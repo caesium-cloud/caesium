@@ -151,7 +151,7 @@ bindings:
 	f.mktPolicy, f.sharedPolicy = notifPolicy("marketing", f.mktChannel), notifPolicy("*", f.sharedChannel)
 	profile := func(namespace string) uuid.UUID {
 		id := uuid.New()
-		mk(&models.AgentProfile{ID: id, Namespace: namespace, Name: "prof-" + id.String()[:8], Image: "busybox:1.36.1",
+		mk(&models.AgentProfile{ID: id, Namespace: namespace, Name: "prof-" + id.String()[:8], Image: "busybox:1.38.0",
 			Engine: models.AtomEngine("docker"), CreatedAt: now, UpdatedAt: now})
 		return id
 	}

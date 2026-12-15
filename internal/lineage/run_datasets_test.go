@@ -87,7 +87,7 @@ func (s *ImpactSuite) createTaskRunInNewJobRun(job *models.Job, taskName string)
 	s.Require().NoError(s.db.Create(jr).Error)
 	tr := &models.TaskRun{
 		ID: uuid.New(), JobRunID: jr.ID, TaskID: task.ID, AtomID: task.AtomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "[]", Status: "succeeded",
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "[]", Status: "succeeded",
 	}
 	s.Require().NoError(s.db.Create(tr).Error)
 	return tr

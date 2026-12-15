@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// verifiedManifest is the exact document Terraform 1.15.9 writes for the
+// verifiedManifest is the exact document Terraform 1.17.3 writes for the
 // hermetic fixture's network stack. It is reproduced verbatim because the whole
 // reason this parser exists is that `terraform modules -json` loses the two
 // fields shown here: the fully-qualified Key and the resolved Dir.
@@ -121,7 +121,7 @@ func TestModuleName(t *testing.T) {
 	}
 }
 
-// installedManifest is the document Terraform 1.15.9 writes when TF_DATA_DIR is
+// installedManifest is the document Terraform 1.17.3 writes when TF_DATA_DIR is
 // an absolute path and the root module declares a git module alongside a local
 // one. Captured by running `terraform get` under the pinned CLI — the absolute
 // Dir on the fetched module is the whole point.

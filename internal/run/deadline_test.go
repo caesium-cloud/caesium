@@ -26,7 +26,7 @@ func TestTaskExecutionDeadlineUsesFrozenPolicyAndDurableAnchor(t *testing.T) {
 	require.NoError(t, db.Create(job).Error)
 	runRecord, err := store.Start(job.ID, nil)
 	require.NoError(t, err)
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	taskModel := &models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atomModel.ID, Name: "work"}
 	require.NoError(t, db.Create(atomModel).Error)
 	require.NoError(t, db.Create(taskModel).Error)

@@ -1014,10 +1014,10 @@ trigger:
     path: %s
 steps:
   - name: emit
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo %s step=emit token=$CAESIUM_PARAM_TOKEN; exit $CAESIUM_PARAM_EXIT"]
   - name: finish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo %s step=finish token=$CAESIUM_PARAM_TOKEN"]
 `, historyAlias(suffix), historyAlias(suffix), marker, marker)
 }
@@ -1038,7 +1038,7 @@ trigger:
     path: %s
 steps:
   - name: hold
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo %s token=$CAESIUM_PARAM_TOKEN; sleep $CAESIUM_PARAM_SLEEP"]
 `, queueAlias(suffix), queueAlias(suffix), marker)
 }
@@ -1056,7 +1056,7 @@ trigger:
     path: %s
 steps:
   - name: work
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo %s token=$CAESIUM_PARAM_TOKEN; sleep $CAESIUM_PARAM_SLEEP"]
 `, inflightAlias(suffix), inflightAlias(suffix), marker)
 }
@@ -2447,7 +2447,7 @@ const (
 
 // classifyIsolationProbe mirrors classify_isolation_probe in
 // scripts/lifecycle-tests.sh. docker run uses 125 when it cannot start the
-// container and 127 when the contained command is not found; alpine:3.23's
+// container and 127 when the contained command is not found; alpine:3.25's
 // nc -z returns 1 when the TCP connect fails. Keep the two in lockstep.
 func classifyIsolationProbe(exitCode int) string {
 	switch exitCode {

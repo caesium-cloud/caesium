@@ -12,7 +12,7 @@ import (
 
 // cache_chain_test.go drives `cache.chain: values` and `cache.ttl: never`
 // through the real surface (infra-deploy A5): the live server, the real CLI
-// binary, and an ordinary alpine:3.23 pipeline with no Terraform anywhere.
+// binary, and an ordinary alpine:3.25 pipeline with no Terraform anywhere.
 //
 // The behaviour under test is the one the whole feature exists for. A shared
 // upstream step's identity hash is computed BEFORE it runs, so it can only
@@ -57,15 +57,15 @@ trigger:
     cron: "0 0 31 2 *"
 steps:
   - name: noisy
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo warming revision=%[2]s"]
     next: [mid, direct]
   - name: producer
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo '##caesium::output {\"token\": \"%[3]s\"}'"]
     next: [mid, direct]
   - name: mid
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [noisy, producer]
     cache:
       version: 1
@@ -74,11 +74,11 @@ steps:
     command: ["sh","-c","echo '##caesium::output {\"plan\": \"plan-for-'$CAESIUM_OUTPUT_PRODUCER_TOKEN'\"}'"]
     next: [leaf]
   - name: direct
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [noisy, producer]
     command: ["sh","-c","echo direct token=$CAESIUM_OUTPUT_PRODUCER_TOKEN"]
   - name: leaf
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [mid]
     command: ["sh","-c","echo leaf plan=$CAESIUM_OUTPUT_MID_PLAN"]
 `, alias, revision, token)

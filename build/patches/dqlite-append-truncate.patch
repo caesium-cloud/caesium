@@ -1,8 +1,8 @@
 diff --git a/src/raft.h b/src/raft.h
-index da75344..194ae80 100644
+index e7adc4f..1349f06 100644
 --- a/src/raft.h
 +++ b/src/raft.h
-@@ -2185,4 +2185,19 @@ RAFT_API unsigned raft_fixture_n_recv(struct raft_fixture *f,
+@@ -2171,4 +2171,19 @@ RAFT_API unsigned raft_fixture_n_recv(struct raft_fixture *f,
   */
  RAFT_API void raft_fixture_make_unavailable(struct raft_fixture *f, unsigned i);
  
@@ -23,7 +23,7 @@ index da75344..194ae80 100644
 +
  #endif /* RAFT_H */
 diff --git a/src/raft/fixture.c b/src/raft/fixture.c
-index 5ba4c19..50926ab 100644
+index 459c40b..83109e3 100644
 --- a/src/raft/fixture.c
 +++ b/src/raft/fixture.c
 @@ -34,6 +34,7 @@
@@ -33,8 +33,8 @@ index 5ba4c19..50926ab 100644
 +	bool closed;               /* If true, raft_close() has already run. */
  	raft_id id;                /* Server ID. */
  	char address[16];          /* Server address (stringified ID). */
- 	struct raft_tracer tracer; /* Tracer. */
-@@ -267,6 +268,37 @@ static int ioMethodStart(struct raft_io *raft_io,
+ 	struct raft_io io;         /* In-memory raft_io implementation. */
+@@ -266,6 +267,37 @@ static int ioMethodStart(struct raft_io *raft_io,
  	return 0;
  }
  
@@ -72,7 +72,7 @@ index 5ba4c19..50926ab 100644
  /* Flush an append entries request, appending its entries to the local in-memory
   * log. */
  static void ioFlushAppend(struct io *s, struct append *append)
-@@ -306,6 +338,9 @@ done:
+@@ -305,6 +337,9 @@ done:
  		append->req->cb(append->req, status);
  	}
  	raft_free(append);
@@ -82,7 +82,7 @@ index 5ba4c19..50926ab 100644
  }
  
  static void ioFlushTruncate(struct io *io, struct truncate *r)
-@@ -548,8 +583,83 @@ static void ioFlushAll(struct io *io)
+@@ -547,8 +582,83 @@ static void ioFlushAll(struct io *io)
  	}
  }
  
@@ -166,7 +166,7 @@ index 5ba4c19..50926ab 100644
  	if (cb != NULL) {
  		cb(raft_io);
  	}
-@@ -1069,6 +1179,7 @@ static int serverInit(struct raft_fixture *f, unsigned i, struct raft_fsm *fsm)
+@@ -1054,6 +1164,7 @@ static int serverInit(struct raft_fixture *f, unsigned i, struct raft_fsm *fsm)
  	}
  	f->servers[i] = s;
  	s->alive = true;
@@ -174,7 +174,7 @@ index 5ba4c19..50926ab 100644
  	s->id = i + 1;
  	sprintf(s->address, "%" PRIu64, s->id);
  	rv = ioInit(&s->io, i, &f->time);
-@@ -1090,7 +1201,10 @@ static int serverInit(struct raft_fixture *f, unsigned i, struct raft_fsm *fsm)
+@@ -1072,7 +1183,10 @@ static int serverInit(struct raft_fixture *f, unsigned i, struct raft_fsm *fsm)
  
  static void serverClose(struct raft_fixture_server *s)
  {
@@ -186,7 +186,7 @@ index 5ba4c19..50926ab 100644
  	ioClose(&s->io);
  	raft_free(s);
  }
-@@ -2148,3 +2262,46 @@ void raft_fixture_make_unavailable(struct raft_fixture *f, unsigned i)
+@@ -2130,3 +2244,46 @@ void raft_fixture_make_unavailable(struct raft_fixture *f, unsigned i)
  	struct raft *r = &f->servers[i]->raft;
  	convertToUnavailable(r);
  }
@@ -234,10 +234,10 @@ index 5ba4c19..50926ab 100644
 +	return 0;
 +}
 diff --git a/src/raft/replication.c b/src/raft/replication.c
-index d8711d7..5775dd0 100644
+index f749a6b..51c73bf 100644
 --- a/src/raft/replication.c
 +++ b/src/raft/replication.c
-@@ -576,6 +576,24 @@ out:
+@@ -580,6 +580,24 @@ out:
  	index = request->index;
  	raft_free(request);
  	if (status != 0) {
@@ -262,7 +262,7 @@ index d8711d7..5775dd0 100644
  		if (index <= logLastIndex(r->log)) {
  			logTruncate(r->log, index);
  		}
-@@ -1025,9 +1043,13 @@ out:
+@@ -1029,9 +1047,13 @@ out:
  	logRelease(r->log, request->index, request->args.entries,
  		   request->args.n_entries);
  

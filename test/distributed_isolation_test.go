@@ -36,7 +36,7 @@ func isolationDefinition(alias, namespace string, env map[string]string, steps i
 	for i := range steps {
 		def.Steps = append(def.Steps, schema.Step{
 			Name:    fmt.Sprintf("step-%d", i),
-			Image:   "alpine:3.23",
+			Image:   "alpine:3.25",
 			Command: isolationCommand(want),
 			Spec:    container.Spec{Env: env},
 		})
@@ -279,7 +279,7 @@ func (s *IntegrationTestSuite) lintOnNode(baseURL, namespace, ref string) []stri
 	s.T().Helper()
 	body := fmt.Sprintf(`{"definitions":[{"apiVersion":"v1","kind":"Job","metadata":{"alias":"c2-fence-probe","namespace":%q},`+
 		`"trigger":{"type":"cron","configuration":{"cron":"0 0 31 2 *"}},`+
-		`"steps":[{"name":"use","image":"alpine:3.23","env":{"TOKEN":%q}}]}]}`, namespace, ref)
+		`"steps":[{"name":"use","image":"alpine:3.25","env":{"TOKEN":%q}}]}]}`, namespace, ref)
 	resp, err := s.doJSONRequest(http.MethodPost, baseURL+"/v1/jobdefs/lint", strings.NewReader(body))
 	s.Require().NoError(err)
 	defer func() { _ = resp.Body.Close() }()

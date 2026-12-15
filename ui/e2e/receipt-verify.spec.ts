@@ -56,7 +56,7 @@ type ReceiptFixture = FixtureDefinition & {
   }>;
 };
 
-const shellImage = "debian:12-slim";
+const shellImage = "debian:13-slim";
 
 test("operator can inspect receipts and verify a committed receipt against drift", async ({ page, request }) => {
   test.slow();

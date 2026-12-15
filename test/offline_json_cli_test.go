@@ -23,7 +23,7 @@ trigger:
     expression: "*/5 * * * *"
 steps:
   - name: hello
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "lint-ok"]
 `)
 	defer os.RemoveAll(good)
@@ -74,7 +74,7 @@ trigger:
     expression: "*/5 * * * *"
 steps:
   - name: hello
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "offline-json"]
 `)
 	defer os.RemoveAll(dir)
@@ -119,7 +119,7 @@ trigger:
     expression: "*/5 * * * *"
 steps:
   - name: hello
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "offline-json"]
 `)
 	defer os.RemoveAll(dir)

@@ -25,7 +25,7 @@ function definition(alias: string, namespace: string) {
     kind: "Job",
     metadata: { alias, namespace },
     trigger: { type: "cron", configuration: { cron: "0 3 * * *", timezone: "UTC" } },
-    steps: [{ name: "only", engine: "docker", image: "alpine:3.23", command: ["sh", "-c", "echo ok"] }],
+    steps: [{ name: "only", engine: "docker", image: "alpine:3.25", command: ["sh", "-c", "echo ok"] }],
   };
 }
 

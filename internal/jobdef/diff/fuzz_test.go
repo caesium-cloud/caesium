@@ -46,7 +46,7 @@ func singleYAMLDocument(data []byte) bool {
 }
 
 func FuzzDecodeDefinitions(f *testing.F) {
-	f.Add([]byte("apiVersion: v1\nkind: Job\nmetadata:\n  alias: test\ntrigger:\n  type: cron\n  configuration:\n    cron: \"* * * * *\"\nsteps:\n  - name: step1\n    engine: docker\n    image: alpine:3.23\n"))
+	f.Add([]byte("apiVersion: v1\nkind: Job\nmetadata:\n  alias: test\ntrigger:\n  type: cron\n  configuration:\n    cron: \"* * * * *\"\nsteps:\n  - name: step1\n    engine: docker\n    image: alpine:3.25\n"))
 	f.Add([]byte(""))
 	f.Add([]byte("not yaml at all: [[["))
 	f.Add([]byte("apiVersion: v1\nkind: Job\n"))
@@ -55,7 +55,7 @@ func FuzzDecodeDefinitions(f *testing.F) {
 	// yields exactly the second (len(viaDecode)==1, decodeErr==nil);
 	// schema.Parse looks only at the blank first document and rejects it.
 	// Both are correct; this must NOT be compared, and must pass.
-	f.Add([]byte("{}\n---\napiVersion: v1\nkind: Job\nmetadata:\n  alias: test\ntrigger:\n  type: cron\n  configuration:\n    cron: \"* * * * *\"\nsteps:\n  - name: step1\n    engine: docker\n    image: alpine:3.23\n"))
+	f.Add([]byte("{}\n---\napiVersion: v1\nkind: Job\nmetadata:\n  alias: test\ntrigger:\n  type: cron\n  configuration:\n    cron: \"* * * * *\"\nsteps:\n  - name: step1\n    engine: docker\n    image: alpine:3.25\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		tmp, err := os.CreateTemp("", "fuzz-def-*.yaml")
 		if err != nil {

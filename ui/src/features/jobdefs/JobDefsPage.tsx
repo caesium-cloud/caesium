@@ -44,13 +44,13 @@ volumes:
 steps:
   - name: plan
     engine: kubernetes
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     command: ["terraform", "plan", "-out=/work/tf.plan"]
     volumeMounts:
       - {volume: work, path: /work}
   - name: apply
     engine: kubernetes
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     dependsOn: [plan]
     serviceAccountName: caesium-deployer
     volumeMounts:

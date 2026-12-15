@@ -265,7 +265,7 @@ trigger:
       order_id: $.order.id
 steps:
   - name: record
-    image: debian:12-slim
+    image: debian:13-slim
     command: ["sh", "-c", "echo event-trigger"]
 `, alias)
 }
@@ -284,7 +284,7 @@ trigger:
         source: %s
 steps:
   - name: record
-    image: debian:12-slim
+    image: debian:13-slim
     command: ["sh", "-c", "echo webhook-event-trigger"]
 `, alias, source)
 }

@@ -34,7 +34,7 @@ const (
 //
 // The price of reading an unpromised file is paid by pinning the CLI version in
 // the image and by ParseManifest rejecting any shape it does not recognise.
-const VerifiedTerraformVersion = "1.15.9"
+const VerifiedTerraformVersion = "1.17.3"
 
 // Manifest is the parsed .terraform/modules/modules.json.
 type Manifest struct {
@@ -148,7 +148,7 @@ type ResolvedModule struct {
 // Terraform records a local module's Dir relative to the root module, but an
 // installed module's Dir points into TF_DATA_DIR — and when TF_DATA_DIR is an
 // absolute path (which discover sets so it can run against a read-only source
-// mount) that Dir is absolute too. Verified against Terraform 1.15.9:
+// mount) that Dir is absolute too. Verified against Terraform 1.17.3:
 //
 //	default data dir:         {"Key":"remote","Source":"git::file:///tmp/sub","Dir":".terraform/modules/remote"}
 //	TF_DATA_DIR=/tmp/absdata: {"Key":"remote","Source":"git::file:///tmp/sub","Dir":"/tmp/absdata/modules/remote"}

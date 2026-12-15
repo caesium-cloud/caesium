@@ -36,7 +36,7 @@ export async function requireConnectorBrowserLane(request: APIRequestContext): P
   expect(await features.json()).toMatchObject({ connectors_enabled: true, connectors_ready: true });
   const health = await request.get(`${controlURL}/health`);
   expect(health.ok(), "real Temporal worker must answer a live Query").toBe(true);
-  expect(await health.json()).toMatchObject({ ready: true, sdk: "1.49.0", cli: "1.9.1", server: "1.32.0" });
+  expect(await health.json()).toMatchObject({ ready: true, sdk: "1.53.0", cli: "1.9.1", server: "1.32.0" });
   const evidence = await request.get(`${controlURL}/evidence`);
   expect(evidence.ok()).toBe(true);
   const events = await evidence.json() as Record<string, unknown>[];

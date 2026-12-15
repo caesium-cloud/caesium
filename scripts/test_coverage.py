@@ -1269,16 +1269,16 @@ save()
         archive = self.art / "task.tar"
         with tarfile.open(archive, "w") as tar:
             for name, data in ((config_id+".json", config), ("manifest.json", json.dumps([
-                {"Config": config_id+".json", "RepoTags": ["alpine:3.23"], "Layers": []}]).encode())):
+                {"Config": config_id+".json", "RepoTags": ["alpine:3.25"], "Layers": []}]).encode())):
                 info = tarfile.TarInfo(name); info.size = len(data); tar.addfile(info, io.BytesIO(data))
         inputs = self.art / "runtime-prereqs.json"
         inputs.write_text(json.dumps({"schema_version": 1, "platform": "linux/amd64",
             "docker_socket": "/var/run/docker.sock", "task_archive": str(archive),
             "task_archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-            "task_image_id": "sha256:"+config_id, "task_image_ref": "alpine:3.23",
-            "task_image_supplier_ref": "docker.io/library/alpine:3.23@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0",
-            "kind_image_ref": "kindest/node:v1.36.1",
-            "kind_image_supplier_ref": "kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5",
+            "task_image_id": "sha256:"+config_id, "task_image_ref": "alpine:3.25",
+            "task_image_supplier_ref": "docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc",
+            "kind_image_ref": "kindest/node:v1.37.0",
+            "kind_image_supplier_ref": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5",
             "kind_image_id": IMAGE_ID, "podman_service_image_id": IMAGE_ID,
             "podman_privileged_approved": True}))
         self.env["CAESIUM_COVERAGE_BACKEND_INPUTS"] = str(inputs)

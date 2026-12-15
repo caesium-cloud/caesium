@@ -50,7 +50,7 @@ test("watching a run complete refreshes its asynchronous callback result", async
     }],
     steps: [{
       name: "wait-for-viewer",
-      image: "alpine:3.23",
+      image: "alpine:3.25",
       command: ["sh", "-c", "sleep 12; echo callback after viewer is open"],
     }],
   } as FixtureDefinition;

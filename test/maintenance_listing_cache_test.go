@@ -46,10 +46,10 @@ trigger:
   configuration: {cron: "0 0 31 2 *", timezone: UTC, catchup: false}
 steps:
   - name: step-a
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
   - name: step-b
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, alias, command("a"), command("b"))
 	jobID := s.maintenanceApply(alias, manifest)
@@ -243,7 +243,7 @@ func (s *IntegrationTestSuite) TestPublicListingsOrderByAndRefuseInvalidTerms() 
 			owned := map[string]string{}
 			for _, suffix := range []string{"a", "z"} {
 				name := prefix + "-" + suffix
-				payload := fmt.Sprintf(`{"name":%q,"image":"alpine:3.23","engine":"docker"}`, name)
+				payload := fmt.Sprintf(`{"name":%q,"image":"alpine:3.25","engine":"docker"}`, name)
 				if endpoint == "notifications/channels" {
 					payload = fmt.Sprintf(`{"name":%q,"type":"webhook","config":{"url":"https://example.invalid/"},"enabled":false}`, name)
 				}

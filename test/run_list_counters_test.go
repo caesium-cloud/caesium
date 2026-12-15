@@ -35,10 +35,10 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: alpha
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"val\": \"1\"}'"]
   - name: beta
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"val\": \"2\"}'"]
 `, alias)
 
@@ -80,7 +80,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: boom
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "exit 1"]
 `, failAlias)
 	failDir := s.writeJobManifest(failManifest)

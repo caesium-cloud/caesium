@@ -19,7 +19,7 @@ trigger:
     cron: "0 6 * * *"
 steps:
   - name: load
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     env:
       REGION: eu
     mounts:
@@ -28,7 +28,7 @@ steps:
         target: /in
     next: [publish]
   - name: publish
-    image: busybox:1.36.1
+    image: busybox:1.38.0
 `
 
 // Every field a document holds is compared, including the ones the reduced
@@ -38,7 +38,7 @@ func TestDocumentsShowFieldsTheReducedSpecOmits(t *testing.T) {
 		"env":        {"REGION: eu", "REGION: us"},
 		"mount":      {"target: /in", "target: /out"},
 		"edge":       {"next: [publish]", "next: []"},
-		"step image": {"- name: publish\n    image: busybox:1.36.1", "- name: publish\n    image: alpine:3.23"},
+		"step image": {"- name: publish\n    image: busybox:1.38.0", "- name: publish\n    image: alpine:3.25"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			text, err := Documents([]byte(documentBase), []byte(strings.Replace(documentBase, edit[0], edit[1], 1)))
@@ -184,7 +184,7 @@ func TestMaskedDocumentMasksByKey(t *testing.T) {
 		"quoted ref":     {document: `TOKEN: "secret://env/TOKEN"`, kept: "secret://env/TOKEN"},
 		"boolean":        {document: "automountServiceAccountToken: true", kept: "automountServiceAccountToken: true"},
 		"ordinary key":   {document: "REGION: eu", kept: "REGION: eu"},
-		"image":          {document: "image: busybox:1.36.1", kept: "image: busybox:1.36.1"},
+		"image":          {document: "image: busybox:1.38.0", kept: "image: busybox:1.38.0"},
 		"null":           {document: "PASSWORD: null", kept: "PASSWORD: null"},
 	} {
 		t.Run(name, func(t *testing.T) {

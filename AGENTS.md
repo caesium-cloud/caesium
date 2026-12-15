@@ -54,7 +54,7 @@ caesium job apply --path jobs/          # Deploy to server
 - Keep modules cohesive; prefer `internal/` for non-public code. `internal/guardrails/guardrails_test.go` enforces the import boundaries between `cmd/`, `api/`, `internal/`, and `pkg/`.
 - Job definition schema is in `pkg/jobdef/definition.go`.
 - Example manifests are in `docs/examples/*.job.yaml`.
-- Base images are pinned repo-wide (`alpine:3.23`, `busybox:1.36.1`, `curlimages/curl:8.12.1`); a bare `alpine` anywhere in `.go/.yaml/.md/.ts` fails the unit tests.
+- Base images are pinned repo-wide (`alpine:3.25`, `busybox:1.38.0`, `curlimages/curl:8.24.0`); a bare `alpine` anywhere in `.go/.yaml/.md/.ts` fails the unit tests.
 
 ## Testing Guidelines
 - Unit tests live beside code or under package directories; name files `*_test.go`.

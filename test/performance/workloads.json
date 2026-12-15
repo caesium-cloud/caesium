@@ -20,7 +20,7 @@
         "concurrency": 2,
         "sample-rate": "1s",
         "timeout": "6m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -53,7 +53,7 @@
         "api-read-rate": 2,
         "lifecycle": true,
         "timeout": "8m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -96,7 +96,7 @@
         "poll-interval": "500ms",
         "lifecycle": true,
         "timeout": "10m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -140,7 +140,7 @@
         "allow-run-failures": true,
         "lifecycle": true,
         "timeout": "8m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -171,7 +171,7 @@
         "poll-interval": "500ms",
         "lifecycle": true,
         "timeout": "12m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -206,7 +206,7 @@
         "poll-interval": "500ms",
         "lifecycle": true,
         "timeout": "12m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -249,7 +249,7 @@
         "allow-run-failures": true,
         "lifecycle": true,
         "timeout": "12m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -287,7 +287,7 @@
         "cache": "miss",
         "lifecycle": true,
         "timeout": "10m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -327,7 +327,7 @@
         "cache": "hit",
         "lifecycle": true,
         "timeout": "10m",
-        "image": "alpine:3.23"
+        "image": "alpine:3.25"
       },
       "expect": {
         "exit_code": 0,
@@ -363,7 +363,7 @@
         "subscribers": 4,
         "lifecycle": true,
         "timeout": "10m",
-        "image": "alpine:3.23",
+        "image": "alpine:3.25",
         "require-sustained": true
       },
       "expect": {

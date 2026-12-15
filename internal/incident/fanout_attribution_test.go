@@ -52,7 +52,7 @@ func seedFanOutFailure(t *testing.T, db *gorm.DB) (jobID, runID, taskID uuid.UUI
 		id := uuid.New()
 		tr := &models.TaskRun{
 			ID: id, JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-			Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "sh",
+			Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "sh",
 			Status: r.status, LogText: r.log, Error: r.err, Attempt: 1,
 			PartitionValue: r.value, PartitionIndex: i, PartitionCount: len(rows),
 			CreatedAt: now, UpdatedAt: now,

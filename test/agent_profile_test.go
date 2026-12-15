@@ -185,7 +185,7 @@ func (s *IntegrationTestSuite) TestAgentProfileLintRejectsCrossNamespaceReferenc
 		"kind": "Job",
 		"metadata": {"alias": %q, "namespace": %q, "remediation": %s},
 		"trigger": {"type": "cron", "configuration": {"expression": "0 * * * *"}},
-		"steps": [{"name": "extract", "image": "busybox:1.36.1"}]
+		"steps": [{"name": "extract", "image": "busybox:1.38.0"}]
 	}]}`, alias, namespace, remediation)
 	}
 	lint := func(payload string) []string {
@@ -378,7 +378,7 @@ func (s *IntegrationTestSuite) TestJobdefLintVerifiesRemediationProfileReference
 		"kind": "Job",
 		"metadata": {"alias": %q, "remediation": {"profile": %q, "classes": ["unknown"]}},
 		"trigger": {"type": "cron", "configuration": {"expression": "0 * * * *"}},
-		"steps": [{"name": "extract", "image": "busybox:1.36.1"}]
+		"steps": [{"name": "extract", "image": "busybox:1.38.0"}]
 	}]}`, alias, profileName)
 
 	var lintResp struct {
@@ -401,7 +401,7 @@ func (s *IntegrationTestSuite) TestJobdefLintVerifiesRemediationProfileReference
 		"kind": "Job",
 		"metadata": {"alias": %q, "remediation": {"profile": "does-not-exist-%d", "classes": ["unknown"]}},
 		"trigger": {"type": "cron", "configuration": {"expression": "0 * * * *"}},
-		"steps": [{"name": "extract", "image": "busybox:1.36.1"}]
+		"steps": [{"name": "extract", "image": "busybox:1.38.0"}]
 	}]}`, missingAlias, time.Now().UnixNano())
 
 	resp, err = s.doJSONRequest(http.MethodPost, s.caesiumURL+"/v1/jobdefs/lint", strings.NewReader(invalidDef))

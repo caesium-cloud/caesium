@@ -49,7 +49,7 @@ func TestValidateModeFlagsConflictsExitTwo(t *testing.T) {
 
 func TestDockerRunShellArgsUsesInteractiveEntrypointAndExactEnv(t *testing.T) {
 	args := dockerRunShellArgs(ireproduce.ShellRequest{
-		Image:    "alpine:3.23",
+		Image:    "alpine:3.25",
 		Shell:    ireproduce.DefaultShell,
 		Platform: "linux/amd64",
 		TTY:      true,
@@ -73,7 +73,7 @@ func TestDockerRunShellArgsUsesInteractiveEntrypointAndExactEnv(t *testing.T) {
 		"--workdir\x00/work",
 		"-e\x00A=1\x00-e\x00B=2",
 		"--mount\x00type=bind,source=/host/data,target=/data,readonly",
-		"alpine:3.23",
+		"alpine:3.25",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("docker args %q missing %q", joined, want)
@@ -273,7 +273,7 @@ func TestEnsureShellImagePullsOnlyWhenMissing(t *testing.T) {
 		}
 		return "", nil
 	}
-	req := ireproduce.ShellRequest{ShellImage: "busybox:1.36.1-musl"}
+	req := ireproduce.ShellRequest{ShellImage: "busybox:1.38.0-musl"}
 	if err := ensureShellImage(context.Background(), req); err != nil || strings.Join(calls, ",") != "image,pull" {
 		t.Fatalf("missing image: err=%v calls=%v", err, calls)
 	}
@@ -302,7 +302,7 @@ func TestGracefulCommandCancelsWithSIGTERM(t *testing.T) {
 
 func TestShellImageFlagDefault(t *testing.T) {
 	f := Cmd.Flags().Lookup("shell-image")
-	if f == nil || f.DefValue != "busybox:1.36.1-musl" {
-		t.Fatalf("shell-image flag = %+v, want default busybox:1.36.1-musl", f)
+	if f == nil || f.DefValue != "busybox:1.38.0-musl" {
+		t.Fatalf("shell-image flag = %+v, want default busybox:1.38.0-musl", f)
 	}
 }

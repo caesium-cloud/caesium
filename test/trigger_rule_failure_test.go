@@ -104,21 +104,21 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"p0\",\"p1\"]'"]
     next: [gate, tolerant]
   - name: gate
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo gate failing; exit 1"]
     dependsOn: [list]
     next: [tolerant, strict]
   - name: tolerant
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
     dependsOn: [list, gate]
     triggerRule: all_done
 %s  - name: strict
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo strict ran"]
     dependsOn: [gate]
     triggerRule: all_success

@@ -31,7 +31,7 @@ trigger:
     cron: "0 2 * * *"
 steps:
   - name: export
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo export"]
     outputSchema:
       type: object
@@ -59,7 +59,7 @@ trigger:
       upstream_rows: "$.tasks[0].output.row_count"
 steps:
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo load"]
 `, consumerAlias, producerAlias)
 

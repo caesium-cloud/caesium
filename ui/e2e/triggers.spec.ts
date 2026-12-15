@@ -16,7 +16,7 @@ function futureCronDefinition(alias: string, cron: string): FixtureDefinition {
     kind: "Job",
     metadata: { alias },
     trigger: { type: "cron", configuration: { cron, timezone: "UTC" } },
-    steps: [{ name: "scheduled", engine: "docker", image: "alpine:3.23", command: ["sh", "-c", "true"] }],
+    steps: [{ name: "scheduled", engine: "docker", image: "alpine:3.25", command: ["sh", "-c", "true"] }],
   } as FixtureDefinition;
 }
 
@@ -29,7 +29,7 @@ function cacheDefinition(alias: string): FixtureDefinition {
     steps: [{
       name: "cached",
       engine: "docker",
-      image: "alpine:3.23",
+      image: "alpine:3.25",
       command: ["sh", "-c", "true"],
       cache: { ttl: "13h" },
     }],

@@ -24,7 +24,7 @@
 #   CAESIUM_LIFECYCLE_ID="lifecycle-$(uuidgen | tr '[:upper:]' '[:lower:]' | tr -d - | cut -c1-12)" \
 #   CAESIUM_LIFECYCLE_ARTIFACTS="$(mktemp -d)" \
 #   CAESIUM_LIFECYCLE_CANDIDATE_IMAGE="caesiumcloud/caesium:$CANDIDATE_SHA" \
-#   CAESIUM_LIFECYCLE_KIND_IMAGE=kindest/node:v1.33.1 \
+#   CAESIUM_LIFECYCLE_KIND_IMAGE=kindest/node:v1.37.0 \
 #     bash scripts/lifecycle-tests.sh
 #
 # Leave the candidate image unbuilt: the harness builds it itself (`just
@@ -310,8 +310,8 @@ PY
   case "$LC_ART/" in "$ROOT/"*) cluster_die "cluster artifacts must be outside the candidate checkout" ;; esac
   LC_KUBE="$LC_ART/kubeconfig"
   LC_VALUES="$ROOT/helm/caesium/ci/test-values-lifecycle.yaml"
-  LC_TASK="${CAESIUM_LIFECYCLE_TASK_IMAGE:-alpine:3.23}"
-  LC_KIND="${CAESIUM_LIFECYCLE_KIND_IMAGE:-kindest/node:v1.33.1}"
+  LC_TASK="${CAESIUM_LIFECYCLE_TASK_IMAGE:-alpine:3.25}"
+  LC_KIND="${CAESIUM_LIFECYCLE_KIND_IMAGE:-kindest/node:v1.37.0}"
   LC_RUNNER="caesium-lifecycle-runner:$LC_ID"
   LC_OWNED=0
   LC_STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -528,7 +528,7 @@ PY
     >"$LC_ART/cluster-logs/compile.log" 2>&1 || cluster_die "integration-tagged lifecycle runner did not compile"
   [[ -x "$LC_ART/lifecycle.test" ]] || cluster_die "runner binary absent"
   docker build -t "$LC_RUNNER" -f - "$LC_ART" >"$LC_ART/cluster-logs/build-runner.log" 2>&1 <<'DOCKERFILE' || cluster_die "runner image build failed"
-FROM alpine:3.23
+FROM alpine:3.25
 COPY lifecycle.test /lifecycle.test
 RUN chmod 0555 /lifecycle.test
 DOCKERFILE
@@ -3036,7 +3036,7 @@ case "$(uname -m)" in
   *) HOST_ARCH="$(uname -m)" ;;
 esac
 PLATFORM="${CAESIUM_PLATFORM:-linux/$HOST_ARCH}"
-TASK_IMAGE="${CAESIUM_LIFECYCLE_TASK_IMAGE:-alpine:3.23}"
+TASK_IMAGE="${CAESIUM_LIFECYCLE_TASK_IMAGE:-alpine:3.25}"
 
 mkdir -p "$CAESIUM_LIFECYCLE_ARTIFACTS"
 ARTIFACTS="$(cd "$CAESIUM_LIFECYCLE_ARTIFACTS" && pwd)"
@@ -3585,7 +3585,7 @@ PY
 # classify_isolation_probe prints exactly one of reached|connect-fail|blocked
 # for a `docker run ... nc -z` exit status. docker itself uses 125 (could not
 # run the container), 126 (contained command not executable) and 127
-# (contained command not found); alpine:3.23 nc -z uses 1 when the TCP connect
+# (contained command not found); alpine:3.25 nc -z uses 1 when the TCP connect
 # fails. Anything other than 0 or 1 means the probe never executed and
 # cannot prove isolation. The Go twin is classifyIsolationProbe in
 # test/lifecycle/standalone_test.go; keep the two in lockstep

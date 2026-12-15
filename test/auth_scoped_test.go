@@ -93,7 +93,7 @@ func (s *IntegrationTestSuite) scopedJobDefinitionPayload(alias string, prune bo
   "kind": "Job",
   "metadata": {"alias": %q},
   "trigger": {"type": "cron", "configuration": {"cron": "0 2 * * *"}},
-  "steps": [{"name": "run", "image": "alpine:3.23", "engine": %q, "command": ["sh", "-c", "echo scoped-ok"]}]
+  "steps": [{"name": "run", "image": "alpine:3.25", "engine": %q, "command": ["sh", "-c", "echo scoped-ok"]}]
 }], "prune": %t}`, alias, s.engineType, prune)
 }
 

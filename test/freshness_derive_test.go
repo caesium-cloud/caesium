@@ -389,7 +389,7 @@ trigger:
     OUTPUT_TOKEN: "%s"
 steps:
   - name: refresh
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo \"##caesium::output {\\\"wm\\\":\\\"$OUT_TOKEN\\\"}\""]
     env:
       OUT_TOKEN: "${CAESIUM_PARAM_OUTPUT_TOKEN}"
@@ -498,7 +498,7 @@ trigger:
   configuration: {}
 steps:
   - name: refresh
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"wm\":\"%s\"}'"]
     datasets:
       produces:
@@ -534,7 +534,7 @@ trigger:
   configuration: {}
 steps:
   - name: refresh
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::output {\"wm_a\":\"%s\",\"wm_b\":\"%s\"}'"]
     datasets:
       consumes:

@@ -92,7 +92,7 @@ func seedRateLimitedFanOutGroup(t *testing.T, db *gorm.DB, n int) (uuid.UUID, uu
 
 	atomID := uuid.New()
 	require.NoError(t, db.Create(&models.Atom{
-		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23",
+		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25",
 		Command: `["echo","ok"]`, CreatedAt: now, UpdatedAt: now,
 	}).Error)
 
@@ -114,7 +114,7 @@ func seedRateLimitedFanOutGroup(t *testing.T, db *gorm.DB, n int) (uuid.UUID, uu
 		id := uuid.New()
 		require.NoError(t, db.Create(&models.TaskRun{
 			ID: id, JobRunID: runID, TaskID: taskID, AtomID: atomID,
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","ok"]`,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","ok"]`,
 			Status: string(run.TaskStatusPending), Priority: run.PriorityNormalValue,
 			Attempt: 1, MaxAttempts: 1, OutstandingPredecessors: 0,
 			PartitionValue: string(rune('a' + i)), PartitionIndex: i, PartitionCount: n,

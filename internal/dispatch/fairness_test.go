@@ -66,7 +66,7 @@ func seedOwnedRunWithPendingTasks(t *testing.T, db *gorm.DB, leaseStore *run.Lea
 	require.NoError(t, db.Create(&models.Atom{
 		ID:        atomID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","true"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -110,7 +110,7 @@ func seedOwnedRunWithPendingTasks(t *testing.T, db *gorm.DB, leaseStore *run.Lea
 			TaskID:                  taskID,
 			AtomID:                  atomID,
 			Engine:                  models.AtomEngineDocker,
-			Image:                   "alpine:3.23",
+			Image:                   "alpine:3.25",
 			Command:                 `["sh","-c","true"]`,
 			Status:                  string(run.TaskStatusPending),
 			OutstandingPredecessors: 0,
@@ -820,7 +820,7 @@ namespaces:
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}).Error)
-	require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}).Error)
+	require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}).Error)
 	require.NoError(t, db.Create(&models.JobRun{
 		ID: runA, JobID: jobID, Namespace: "alpha", TriggerID: triggerID,
 		TriggerType: string(models.TriggerTypeCron), Status: string(run.StatusRunning),
@@ -840,7 +840,7 @@ namespaces:
 		}).Error)
 		tr := &models.TaskRun{
 			ID: uuid.New(), JobRunID: runA, TaskID: tid, AtomID: atomID,
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`,
 			Status: string(run.TaskStatusPending), OutstandingPredecessors: 0,
 			CreatedAt: ts, UpdatedAt: ts,
 		}

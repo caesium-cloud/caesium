@@ -84,36 +84,36 @@ volumes:
         pvc: %[5]s-rwx
 steps:
   - name: source
-    image: alpine:3.23
+    image: alpine:3.25
     command: ['sh','-c','echo "##caesium::output {\"tree\": \"shared-source\"}"']
     next: [discover-a, discover-b, warm]
 
   - name: warm
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [source]
     command: ['sh','-c','echo warming dependency cache rev=%[6]s']
     next: [propose-a, propose-b, apply-a, apply-b, control]
 
   - name: control
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [warm]
     command: ['sh','-c','echo transitive control saw the warm step']
 
   - name: discover-a
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [source]
     command: ['sh','-c','echo "##caesium::output {\"fingerprint\": \"%[2]s\"}"']
     next: [propose-a]
 
   - name: discover-b
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [source]
     command: ['sh','-c','echo "##caesium::output {\"fingerprint\": \"%[3]s\"}"']
     next: [propose-b]
 
   - name: propose-a
     type: branch
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [discover-a, warm]
     cache:
       version: 1
@@ -125,7 +125,7 @@ steps:
 
   - name: propose-b
     type: branch
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [discover-b, warm]
     cache:
       version: 1
@@ -136,7 +136,7 @@ steps:
     next: [apply-b]
 
   - name: apply-a
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [propose-a, warm]
     cache:
       version: 1
@@ -148,7 +148,7 @@ steps:
     next: [apply-b]
 
   - name: apply-b
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [propose-b, apply-a, warm]
     cache:
       version: 1
@@ -188,7 +188,7 @@ func (s *IntegrationTestSuite) TestGenericUnitPipelineCachesPerUnit() {
 
 	manifest := unitPipelineManifest(alias, "sha-a-1", "sha-b-1", "endpoint-v1", "warm-r1")
 	// The genericity guarantee, asserted rather than merely intended: this
-	// binding is five shell contracts over alpine:3.23 images; if a reagent image leaks
+	// binding is five shell contracts over alpine:3.25 images; if a reagent image leaks
 	// into this fixture the test stops proving the pattern is tool-agnostic.
 	s.Require().NotContains(manifest, "caesiumcloud/",
 		"the generic binding must never reference a reagent image")

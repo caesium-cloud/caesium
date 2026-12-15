@@ -134,7 +134,7 @@ func TestReconstructLegacyDescriptorKeepsParamRefLiteral(t *testing.T) {
 }
 
 func TestReconstructOutputRefUsesBuildOutputEnvShape(t *testing.T) {
-	desc := testDescriptor("load", "alpine:3.23")
+	desc := testDescriptor("load", "alpine:3.25")
 	desc.DAG.Predecessors = []EdgeRef{{TaskID: "22222222-2222-2222-2222-222222222222", TaskName: "extract.step"}}
 	ref := containerOutputRef("/data/out.parquet")
 	desc.DAG.PredecessorOutputs = map[string]map[string]string{
@@ -205,7 +205,7 @@ func TestReconstructLocalImageIDDoesNotPinNameAtDigest(t *testing.T) {
 }
 
 func TestReconstructResolveSecretsInjectsLocalValueBeforeSetEnvOverride(t *testing.T) {
-	desc := testDescriptor("transform", "alpine:3.23")
+	desc := testDescriptor("transform", "alpine:3.25")
 	desc.ContainerSpec.Env = map[string]string{
 		"SECRET_ENV": "secret://env/DB_PASSWORD",
 	}
@@ -254,7 +254,7 @@ func TestReconstructResolveSecretsInjectsLocalValueBeforeSetEnvOverride(t *testi
 }
 
 func TestReconstructResolveSecretsOmitOnFailureOrProviderMismatch(t *testing.T) {
-	desc := testDescriptor("transform", "alpine:3.23")
+	desc := testDescriptor("transform", "alpine:3.25")
 	desc.ContainerSpec.Env = map[string]string{
 		"MISSING_SECRET":  "secret://env/MISSING",
 		"MISMATCH_SECRET": "secret://vault/secret/data/db?field=password",
@@ -298,7 +298,7 @@ func TestReconstructResolveSecretsOmitOnFailureOrProviderMismatch(t *testing.T) 
 }
 
 func TestReconstructResolveSecretsWarnsOnComparableDrift(t *testing.T) {
-	desc := testDescriptor("transform", "alpine:3.23")
+	desc := testDescriptor("transform", "alpine:3.25")
 	desc.ContainerSpec.Env = map[string]string{
 		"VAULT_SECRET": "secret://vault/secret/data/db?field=password",
 		"K8S_SECRET":   "secret://k8s/default/db/password",
@@ -359,7 +359,7 @@ func TestReconstructResolveSecretsWarnsOnComparableDrift(t *testing.T) {
 }
 
 func TestReconstructMountRemapAndKubernetesSkip(t *testing.T) {
-	desc := testDescriptor("transform", "alpine:3.23")
+	desc := testDescriptor("transform", "alpine:3.25")
 	desc.ContainerSpec.Mounts = []container.Mount{{
 		Type:   container.MountTypeBind,
 		Source: "/prod/data",
@@ -508,7 +508,7 @@ func testDescriptor(taskName, image string) *Descriptor {
 }
 
 func TestPredecessorProjectionPreservesFallbackAndDescriptorOwnership(t *testing.T) {
-	desc := testDescriptor("load", "alpine:3.23")
+	desc := testDescriptor("load", "alpine:3.25")
 	ref := containerOutputRef("/recorded/frame")
 	desc.DAG.Predecessors = []EdgeRef{{TaskID: "named-id", TaskName: "extract.step"}, {TaskID: "empty-id", TaskName: "empty"}, {TaskID: "no-name"}}
 	desc.DAG.PredecessorOutputs = map[string]map[string]string{

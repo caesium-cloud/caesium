@@ -268,7 +268,7 @@ func newCrossStepFixture(t *testing.T, nPreds int) *crossStepFixture {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	preds := make([]*models.Task, 0, nPreds)

@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "install-golangci-lint.sh"
 DOCKERFILE = ROOT / "build" / "Dockerfile.build"
-VERSION = "v2.13.2"
+VERSION = "v2.16.0"
 
 
 def write_executable(path, text):
@@ -86,7 +86,7 @@ case "$machine" in
   aarch64|arm64) arch=arm64 ;;
   *) echo "fake tar: unsupported $machine" >&2; exit 1 ;;
 esac
-dir="$dest/golangci-lint-2.13.2-linux-$arch"
+dir="$dest/golangci-lint-2.16.0-linux-$arch"
 mkdir -p "$dir"
 cat > "$dir/golangci-lint" <<'EOF'
 #!/bin/sh
@@ -95,7 +95,7 @@ if [ "$n" -le "${VERSION_FAIL_UNTIL:-0}" ]; then
   echo "golangci-lint: version check failed" >&2
   exit 1
 fi
-echo "golangci-lint has version 2.13.2"
+echo "golangci-lint has version 2.16.0"
 exit 0
 EOF
 chmod 0755 "$dir/golangci-lint"
@@ -133,14 +133,14 @@ printf '%s\\n' "$1" >> "$SLEEP_LOG"
         machine = os.uname().machine
         arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
         url = ("https://github.com/golangci/golangci-lint/releases/download/"
-               "v2.13.2/golangci-lint-2.13.2-linux-" + arch + ".tar.gz")
+               "v2.16.0/golangci-lint-2.16.0-linux-" + arch + ".tar.gz")
         self.assertEqual(self.urls(), [url, url, url])
         self.assertNotIn("release-assets.githubusercontent.com", "\n".join(self.urls()))
         self.assertEqual(self.sleeps.read_text().splitlines(), ["1", "2"])
         version = subprocess.run([str(self.bindir / "golangci-lint"), "version"],
                                  capture_output=True, text=True, env={**os.environ, "CURL_COUNT": str(self.count)})
         self.assertEqual(version.returncode, 0, version.stderr)
-        self.assertIn("2.13.2", version.stdout)
+        self.assertIn("2.16.0", version.stdout)
 
     def test_checksum_mismatch_does_not_install(self):
         result = self.run_install(attempts="3", sha_mode="verify")
@@ -169,7 +169,7 @@ printf '%s\\n' "$1" >> "$SLEEP_LOG"
     def test_dockerfile_retries_from_the_release_page(self):
         text = DOCKERFILE.read_text()
         self.assertIn("COPY scripts/install-golangci-lint.sh", text)
-        self.assertIn("sh /tmp/install-golangci-lint.sh v2.13.2", text)
+        self.assertIn("sh /tmp/install-golangci-lint.sh v2.16.0", text)
         self.assertNotIn("golangci/golangci-lint/HEAD/install.sh", text)
         self.assertNotIn("golangci/golangci-lint/master/install.sh", text)
 

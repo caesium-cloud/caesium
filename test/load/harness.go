@@ -176,7 +176,7 @@ func defaultConfig() config {
 		outputFile:   envOrDefault("CAESIUM_LOAD_OUTPUT", ""),
 		jsonFile:     envOrDefault("CAESIUM_LOAD_JSON_OUTPUT", ""),
 		timeout:      envDurOrDefault("CAESIUM_LOAD_TIMEOUT", 30*time.Minute),
-		image:        envOrDefault("CAESIUM_LOAD_IMAGE", "busybox:1.36.1"),
+		image:        envOrDefault("CAESIUM_LOAD_IMAGE", "busybox:1.38.0"),
 		apiKey:       envOrDefault("CAESIUM_MANUAL_TRIGGER_API_KEY", ""),
 		engine:       envOrDefault("CAESIUM_LOAD_ENGINE", "docker"),
 
@@ -402,7 +402,7 @@ type stepDef struct {
 // All tasks sleep for taskDuration seconds and emit one caesium::output line.
 func buildDAGSteps(fanOut, depth int, taskDuration time.Duration, engine string) []stepDef {
 	// Use floating-point seconds so sub-second durations are honored;
-	// busybox:1.36.1 sleep accepts decimal values. Floor at 1ms so we never
+	// busybox:1.38.0 sleep accepts decimal values. Floor at 1ms so we never
 	// emit "sleep 0".
 	sleepSec := taskDuration.Seconds()
 	if sleepSec < 0.001 {
@@ -415,7 +415,7 @@ func buildDAGSteps(fanOut, depth int, taskDuration time.Duration, engine string)
 			{
 				Name:    "task-root",
 				Engine:  engine,
-				Image:   "busybox:1.36.1",
+				Image:   "busybox:1.38.0",
 				Command: []string{"sh", "-c", fmt.Sprintf("sleep %g && echo '##caesium::output {\"done\":\"1\"}'", sleepSec)},
 			},
 		}
@@ -432,7 +432,7 @@ func buildDAGSteps(fanOut, depth int, taskDuration time.Duration, engine string)
 	steps = append(steps, stepDef{
 		Name:    rootName,
 		Engine:  engine,
-		Image:   "busybox:1.36.1",
+		Image:   "busybox:1.38.0",
 		Command: []string{"sh", "-c", fmt.Sprintf("sleep %g && echo '##caesium::output {\"step\":\"root\"}'", sleepSec)},
 		Next:    rootNexts,
 	})
@@ -451,7 +451,7 @@ func buildDAGSteps(fanOut, depth int, taskDuration time.Duration, engine string)
 			steps = append(steps, stepDef{
 				Name:      name,
 				Engine:    engine,
-				Image:     "busybox:1.36.1",
+				Image:     "busybox:1.38.0",
 				Command:   []string{"sh", "-c", fmt.Sprintf("sleep %g && echo '##caesium::output {\"step\":\"%s\"}'", sleepSec, name)},
 				DependsOn: dependsOn,
 				Next:      []string{nextName},
@@ -474,7 +474,7 @@ func buildDAGSteps(fanOut, depth int, taskDuration time.Duration, engine string)
 		steps = append(steps, stepDef{
 			Name:      name,
 			Engine:    engine,
-			Image:     "busybox:1.36.1",
+			Image:     "busybox:1.38.0",
 			Command:   []string{"sh", "-c", fmt.Sprintf("sleep %g && echo '##caesium::output {\"step\":\"%s\"}'", sleepSec, name)},
 			DependsOn: dependsOn,
 			Next:      []string{"task-join"},
@@ -485,7 +485,7 @@ func buildDAGSteps(fanOut, depth int, taskDuration time.Duration, engine string)
 	steps = append(steps, stepDef{
 		Name:      "task-join",
 		Engine:    engine,
-		Image:     "busybox:1.36.1",
+		Image:     "busybox:1.38.0",
 		Command:   []string{"sh", "-c", fmt.Sprintf("sleep %g && echo '##caesium::output {\"done\":\"1\"}'", sleepSec)},
 		DependsOn: joinDeps,
 	})

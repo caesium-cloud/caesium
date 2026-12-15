@@ -23,7 +23,7 @@ import (
 const validMetrics = "# TYPE caesium_db_busy_retries_total counter\ncaesium_db_busy_retries_total 0\n# TYPE caesium_db_writes_total counter\ncaesium_db_writes_total{category=\"task_run_status\"} 5\n# TYPE caesium_db_statements_total counter\ncaesium_db_statements_total{category=\"task_run_status\"} 2\n"
 
 func fixtureConfig(server string) config {
-	return config{serverURL: server, jobCount: 3, fanOut: 2, depth: 2, taskDuration: time.Millisecond, concurrency: 1, sampleRate: 25 * time.Millisecond, timeout: 3 * time.Second, engine: "docker", image: "busybox:1.36.1"}
+	return config{serverURL: server, jobCount: 3, fanOut: 2, depth: 2, taskDuration: time.Millisecond, concurrency: 1, sampleRate: 25 * time.Millisecond, timeout: 3 * time.Second, engine: "docker", image: "busybox:1.38.0"}
 }
 
 // These HTTP fixtures exercise the complete harness driver and JSON reporter;
@@ -945,7 +945,7 @@ func openConfig(server string) config {
 	return config{
 		serverURL: server, jobCount: 2, fanOut: 1, depth: 1, taskDuration: time.Millisecond,
 		concurrency: 1, sampleRate: 50 * time.Millisecond, timeout: 60 * time.Second,
-		engine: "docker", image: "busybox:1.36.1",
+		engine: "docker", image: "busybox:1.38.0",
 		mode: modeOpen, rate: 20, arrivalWindow: 500 * time.Millisecond,
 		maxInFlight: 16, lateBudget: time.Second, drainTimeout: 10 * time.Second,
 		reconcileWorkers: 8, pollInterval: 20 * time.Millisecond,

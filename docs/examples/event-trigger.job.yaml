@@ -23,11 +23,11 @@ trigger:
       priority: normal
 steps:
   - name: summarize-event
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
       - echo "deployment ${CAESIUM_PARAM_COMMIT:-unknown} by ${CAESIUM_PARAM_ACTOR:-unknown} for ${CAESIUM_PARAM_ENVIRONMENT:-unknown}"
   - name: notify
-    image: debian:12-slim
+    image: debian:13-slim
     command: ["sh", "-c", "echo deployment event processed"]

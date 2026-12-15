@@ -60,7 +60,7 @@ func seedFannedRun(t *testing.T, db *gorm.DB, store *run.Store) (uuid.UUID, uuid
 	runRecord, err := store.Start(job.ID, &trigger.ID)
 	require.NoError(t, err)
 
-	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
+	atomModel := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, db.Create(atomModel).Error)
 
 	task := &models.Task{

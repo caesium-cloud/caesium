@@ -32,10 +32,10 @@ func seedImpactGraph(t *testing.T, ns string) *gorm.DB {
 
 	mkTaskRun := func() *models.TaskRun {
 		atomID := uuid.New()
-		require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23"}).Error)
+		require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25"}).Error)
 		tr := &models.TaskRun{
 			ID: uuid.New(), JobRunID: jobRun.ID, TaskID: uuid.New(), AtomID: atomID,
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "[]", Status: "succeeded", Attempt: 1,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "[]", Status: "succeeded", Attempt: 1,
 		}
 		require.NoError(t, db.Create(tr).Error)
 		return tr

@@ -264,7 +264,7 @@ func (s *ImpactSuite) TestStepNameFromFacet() {
 			Timestamp: time.Now().UTC(),
 			Payload: marshalFacet(taskRunPayload{
 				ID: tr.ID, JobRunID: jobRun.ID, TaskID: tr.TaskID,
-				Engine: "docker", Image: "alpine:3.23", Status: "succeeded",
+				Engine: "docker", Image: "alpine:3.25", Status: "succeeded",
 			}),
 		})
 		s.Require().NoError(err)
@@ -337,7 +337,7 @@ func (s *ImpactSuite) createJobAndRunWithRepo(alias, commit, repo string) (*mode
 	s.Require().NoError(s.db.Create(&models.Atom{
 		ID:     atomID,
 		Engine: models.AtomEngineDocker,
-		Image:  "alpine:3.23",
+		Image:  "alpine:3.25",
 	}).Error)
 
 	task := &models.Task{
@@ -364,7 +364,7 @@ func (s *ImpactSuite) createJobAndRunWithRepo(alias, commit, repo string) (*mode
 		TaskID:    task.ID,
 		AtomID:    atomID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   "[]",
 		Status:    "succeeded",
 		ClaimedBy: "",
@@ -379,7 +379,7 @@ func (s *ImpactSuite) createJobAndRunWithRepo(alias, commit, repo string) (*mode
 func (s *ImpactSuite) createTaskWithRun(jobID, jobRunID uuid.UUID, name string, inputSchema, outputSchema []byte) *models.TaskRun {
 	atomID := uuid.New()
 	s.Require().NoError(s.db.Create(&models.Atom{
-		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23",
+		ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25",
 	}).Error)
 	task := &models.Task{
 		ID:           uuid.New(),
@@ -392,7 +392,7 @@ func (s *ImpactSuite) createTaskWithRun(jobID, jobRunID uuid.UUID, name string, 
 	s.Require().NoError(s.db.Create(task).Error)
 	tr := &models.TaskRun{
 		ID: uuid.New(), JobRunID: jobRunID, TaskID: task.ID, AtomID: atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "[]",
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "[]",
 		Status: "succeeded", Attempt: 1,
 	}
 	s.Require().NoError(s.db.Create(tr).Error)
@@ -427,7 +427,7 @@ func (s *ImpactSuite) TestMapperPersistsAndLinksImpact() {
 	for _, tr := range []*models.TaskRun{extractRun, transformRun} {
 		payload := taskRunPayload{
 			ID: tr.ID, JobRunID: jobRun.ID, TaskID: tr.TaskID,
-			Engine: "docker", Image: "alpine:3.23", Status: "succeeded",
+			Engine: "docker", Image: "alpine:3.25", Status: "succeeded",
 		}
 		evt := event.Event{
 			Type:      event.TypeTaskSucceeded,

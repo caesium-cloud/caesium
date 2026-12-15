@@ -18,7 +18,7 @@ trigger:
 steps:
   - name: extract
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -34,7 +34,7 @@ steps:
 
   - name: transform-a
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -49,7 +49,7 @@ steps:
 
   - name: transform-b
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -64,7 +64,7 @@ steps:
 
   - name: load
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -83,7 +83,7 @@ steps:
 
   - name: notify
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c

@@ -33,7 +33,7 @@ func (s *IntegrationTestSuite) TestConnectorsCorrelation() {
 	var ready map[string]any
 	s.fixtureRequest(http.MethodGet, "/health", nil, &ready)
 	s.Require().Equal(true, ready["ready"])
-	s.Require().Equal("1.49.0", ready["sdk"])
+	s.Require().Equal("1.53.0", ready["sdk"])
 	s.Require().Equal("1.9.1", ready["cli"])
 	s.Require().Equal("1.32.0", ready["server"])
 	provenance := false
@@ -58,7 +58,7 @@ func (s *IntegrationTestSuite) TestConnectorsCorrelation() {
 	observer, err := ctemporal.NewObserverFromClient(c, "default", "", 3*time.Second, 100, 65536)
 	s.Require().NoError(err)
 	alias := fmt.Sprintf("connector-correlation-%d", time.Now().UnixNano())
-	manifest := fmt.Sprintf("apiVersion: v1\nkind: Job\nmetadata:\n  alias: %s\n  concurrency:\n    maxRuns: 1\n    strategy: queue\ntrigger:\n  type: cron\n  configuration:\n    cron: '0 0 1 1 *'\nsteps:\n  - name: work\n    image: alpine:3.23\n    command: [sh, -c, 'sleep 8; echo correlation-work']\n", alias)
+	manifest := fmt.Sprintf("apiVersion: v1\nkind: Job\nmetadata:\n  alias: %s\n  concurrency:\n    maxRuns: 1\n    strategy: queue\ntrigger:\n  type: cron\n  configuration:\n    cron: '0 0 1 1 *'\nsteps:\n  - name: work\n    image: alpine:3.25\n    command: [sh, -c, 'sleep 8; echo correlation-work']\n", alias)
 	dir := s.writeJobManifest(manifest)
 	defer os.RemoveAll(dir)
 	s.runCLI("job", "apply", "--path", dir, "--server", s.caesiumURL)

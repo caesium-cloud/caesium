@@ -71,7 +71,7 @@ func TestPutThenGet_HashInputBlobPersists(t *testing.T) {
 	in := HashInput{
 		JobAlias: "j",
 		TaskName: "t",
-		Image:    "alpine:3.23",
+		Image:    "alpine:3.25",
 		Env:      map[string]string{"FOO": "bar"},
 	}
 	blob, err := in.CanonicalJSON(in.Compute())

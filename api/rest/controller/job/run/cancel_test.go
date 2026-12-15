@@ -88,23 +88,23 @@ func TestCancelRunningRunPreservesFinishedTasksAndLeavesOthers(t *testing.T) {
 	succeededRow := uuid.New()
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: succeededRow, JobRunID: runID, TaskID: succeededTask, AtomID: atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`,
 		Status: string(runstorage.TaskStatusSucceeded), Result: "kept",
 		Output: datatypes.JSON(`{"kept":"marker"}`), CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: runningTask, AtomID: atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sleep"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sleep"]`,
 		Status: string(runstorage.TaskStatusRunning), ClaimedBy: "worker-1", CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: pendingTask, AtomID: atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`,
 		Status: string(runstorage.TaskStatusPending), CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: otherRunID, TaskID: otherTask, AtomID: atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["sleep"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["sleep"]`,
 		Status: string(runstorage.TaskStatusRunning), ClaimedBy: "worker-2", CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	require.NoError(t, db.Create(&models.RunLease{
@@ -285,7 +285,7 @@ func seedCancelAtom(t *testing.T, db *gorm.DB, now time.Time) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	require.NoError(t, db.Create(&models.Atom{
-		ID: id, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+		ID: id, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`,
 		CreatedAt: now, UpdatedAt: now,
 	}).Error)
 	return id

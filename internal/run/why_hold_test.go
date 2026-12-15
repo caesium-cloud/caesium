@@ -317,7 +317,7 @@ func TestWhyHoldSkippedRunWithoutProvenanceDegrades(t *testing.T) {
 		require.NoError(t, db.Create(&models.Task{ID: taskID, JobID: jobID, Name: "read"}).Error)
 		require.NoError(t, db.Create(&models.TaskRun{
 			ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-			Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+			Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`,
 			Status: string(TaskStatusSkipped), Error: taskError, Attempt: 1,
 			CreatedAt: now, UpdatedAt: now,
 		}).Error)
@@ -420,7 +420,7 @@ func TestWhyHoldAdmittedPastAHold(t *testing.T) {
 			require.NoError(t, db.Where("job_id = ?", jobID).Find(&tasks).Error)
 			require.NoError(t, db.Create(&models.TaskRun{
 				ID: uuid.New(), JobRunID: created.ID, TaskID: tasks[0].ID, AtomID: tasks[0].AtomID,
-				Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`,
+				Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`,
 				Status: string(TaskStatusSucceeded), Attempt: 1, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 			}).Error)
 

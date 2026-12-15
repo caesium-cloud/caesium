@@ -291,7 +291,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: kill
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command: ["sh", "-c", "exit 137"]
 `, alias)
@@ -343,7 +343,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     cache: {enabled: false}
     command: ["sh", "-c", "echo '##caesium::partitions [\"healthy\",\"oom\"]'"]
     next: [measure]

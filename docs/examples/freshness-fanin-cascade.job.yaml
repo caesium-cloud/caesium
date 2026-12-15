@@ -27,7 +27,7 @@ steps:
   # Fan-in: consume both upstreams, produce the enriched mart.
   - name: join-orders-customers
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -50,7 +50,7 @@ steps:
   # with its own, looser freshness SLO.
   - name: rollup-daily
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c

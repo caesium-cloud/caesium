@@ -10,7 +10,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 RUN ldd /out/caesium-integration.test | tr -s '[:blank:]' '\n' | grep '^/' | \
     xargs -I % sh -c 'mkdir -p /runtime$(dirname %); cp % /runtime%'
 
-FROM alpine:3.23 AS integration-runner
+FROM alpine:3.25 AS integration-runner
 RUN apk add --no-cache ca-certificates git tzdata libuv lz4-libs sqlite-libs gpgme docker-cli
 COPY --from=compile /runtime/ /
 COPY --from=compile /out/caesium-integration.test /usr/local/bin/

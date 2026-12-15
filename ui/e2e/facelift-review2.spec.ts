@@ -32,7 +32,7 @@ async function fixture(request: Parameters<typeof applyDefinitions>[0], twoRuns 
   await applyDefinitions(request, {
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "Extract_Case", engine, image: "alpine:3.23", command: ["sh", "-c", "echo 'hello && world'"] }],
+    steps: [{ name: "Extract_Case", engine, image: "alpine:3.25", command: ["sh", "-c", "echo 'hello && world'"] }],
   });
   const job = await findJobByAlias(request, alias);
   await triggerJob(request, job.id);
@@ -252,8 +252,8 @@ test("second pass: real partition retry reopens the run through SSE before REST 
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
     steps: [
-      { name: "list", engine, image: "alpine:3.23", command: ["sh", "-c", `echo '##caesium::partitions ["one"]'`], next: ["work"] },
-      { name: "work", engine, image: "alpine:3.23", command: ["sh", "-c", "sleep 12; exit 1"], dependsOn: ["list"], fanOut: { from: "list", env: "CAESIUM_PARTITION", failurePolicy: "continue", maxPartitions: 8, maxParallel: 1 } },
+      { name: "list", engine, image: "alpine:3.25", command: ["sh", "-c", `echo '##caesium::partitions ["one"]'`], next: ["work"] },
+      { name: "work", engine, image: "alpine:3.25", command: ["sh", "-c", "sleep 12; exit 1"], dependsOn: ["list"], fanOut: { from: "list", env: "CAESIUM_PARTITION", failurePolicy: "continue", maxPartitions: 8, maxParallel: 1 } },
     ],
   });
   const job = await findJobByAlias(request, alias);
@@ -388,7 +388,7 @@ test("second pass SYNTHETIC browser capability: all copy actions work without Cl
   expect(await copied()).toContain("hello && world");
   // Create a real HTTP trigger without firing it.
   const alias = `copy-webhook-${uniqueSuffix()}`;
-  await applyDefinitions(request, { apiVersion: "v1", kind: "Job", metadata: { alias }, trigger: { type: "http", configuration: { path: `/review/${alias}`, auth: { scheme: "none" } } }, steps: [{ name: "noop", engine, image: "alpine:3.23", command: ["true"] }] });
+  await applyDefinitions(request, { apiVersion: "v1", kind: "Job", metadata: { alias }, trigger: { type: "http", configuration: { path: `/review/${alias}`, auth: { scheme: "none" } } }, steps: [{ name: "noop", engine, image: "alpine:3.25", command: ["true"] }] });
   await page.goto("/triggers");
   const row = page.getByTestId("trigger-card").filter({ hasText: alias });
   await row.getByRole("button", { name: "Copy webhook URL", exact: true }).click();

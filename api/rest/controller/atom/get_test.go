@@ -51,7 +51,7 @@ func TestGetKnownAtomReturnsIt(t *testing.T) {
 	db := useTestDB(t, nil)
 	id := uuid.New()
 	now := time.Now().UTC()
-	require.NoError(t, db.Create(&models.Atom{ID: id, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", CreatedAt: now, UpdatedAt: now}).Error)
+	require.NoError(t, db.Create(&models.Atom{ID: id, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", CreatedAt: now, UpdatedAt: now}).Error)
 
 	rec := getAtom(t, id.String())
 

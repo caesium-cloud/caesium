@@ -19,8 +19,8 @@ func (s *IntegrationTestSuite) TestJobdefLintSummaryReportsStepCount() {
 		"metadata": {"alias": %q},
 		"trigger": {"type": "cron", "configuration": {"expression": "0 * * * *"}},
 		"steps": [
-			{"name": "extract", "image": "busybox:1.36.1"},
-			{"name": "load", "image": "busybox:1.36.1", "dependsOn": ["extract"]}
+			{"name": "extract", "image": "busybox:1.38.0"},
+			{"name": "load", "image": "busybox:1.38.0", "dependsOn": ["extract"]}
 		]
 	}]}`, alias)
 

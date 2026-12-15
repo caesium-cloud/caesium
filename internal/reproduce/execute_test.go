@@ -169,7 +169,7 @@ func TestExecuteUsesImageOverrideForPullAndSynthesizedDefinition(t *testing.T) {
 }
 
 func TestExecutePassesRemappedMountsToSynthesizedDefinition(t *testing.T) {
-	desc := basicDescriptor("alpine:3.23")
+	desc := basicDescriptor("alpine:3.25")
 	desc.ContainerSpec.Mounts = testBindMount("/recorded/data", "/data")
 	desc.ContainerSpec.ResolvedVolumeMounts = testPVCMount("claim", "/claim")
 	env, err := Reconstruct(context.Background(), desc, ReconstructOptions{
@@ -209,7 +209,7 @@ func TestExecutePassesRemappedMountsToSynthesizedDefinition(t *testing.T) {
 func TestBuildShellRequestUsesDefaultShellAndClonesEnvelope(t *testing.T) {
 	env := &Envelope{
 		TaskName: "transform",
-		Image:    "alpine:3.23",
+		Image:    "alpine:3.25",
 		Env:      map[string]string{"A": "1"},
 		Mounts:   testBindMount("/local/data", "/data"),
 		WorkDir:  "/work",
@@ -291,7 +291,7 @@ func TestExecuteShellDistrolessGuidance(t *testing.T) {
 }
 
 func TestExecuteShellPassesShellImageAndTTYToRunner(t *testing.T) {
-	desc := basicDescriptor("alpine:3.23")
+	desc := basicDescriptor("alpine:3.25")
 	env, err := Reconstruct(context.Background(), desc, ReconstructOptions{})
 	if err != nil {
 		t.Fatalf("Reconstruct() error = %v", err)
@@ -311,7 +311,7 @@ func TestExecuteShellPassesShellImageAndTTYToRunner(t *testing.T) {
 }
 
 func TestExecuteShellReturnsInteractiveExitCode(t *testing.T) {
-	desc := basicDescriptor("alpine:3.23")
+	desc := basicDescriptor("alpine:3.25")
 	env, err := Reconstruct(context.Background(), desc, ReconstructOptions{})
 	if err != nil {
 		t.Fatalf("Reconstruct() error = %v", err)

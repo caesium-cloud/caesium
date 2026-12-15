@@ -110,7 +110,7 @@ volumes:
 steps:
   - name: extract
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo extract"]
     workdir: /work
     env:
@@ -161,7 +161,7 @@ steps:
 
   - name: fanned
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo fanned"]
     dependsOn: [extract]
     triggerRule: all_done
@@ -181,14 +181,14 @@ steps:
   - name: decide
     type: branch
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo '##caesium::branch publish'"]
     dependsOn: [fanned]
     next: [publish, archive]
 
   - name: publish
     engine: kubernetes
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo publish"]
     dependsOn: [decide]
     serviceAccountName: caesium-publisher
@@ -207,7 +207,7 @@ steps:
 
   - name: archive
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo archive"]
     dependsOn: [decide]
     triggerRule: one_success
@@ -384,7 +384,7 @@ func (s *ExporterTestSuite) assertSteps(steps []schema.Step) {
 	extract := byName["extract"]
 	s.Equal(schema.EngineDocker, extract.Engine)
 	s.Equal(schema.StepTypeTask, extract.Type)
-	s.Equal("busybox:1.36.1", extract.Image)
+	s.Equal("busybox:1.38.0", extract.Image)
 	s.Equal([]string{"sh", "-c", "echo extract"}, extract.Command)
 	s.Equal("/work", extract.WorkDir)
 	s.Equal(map[string]string{"MODE": "incremental", "TOKEN": "secret://env/EXPORT_TOKEN"}, extract.Env)
@@ -514,7 +514,7 @@ func (s *ExporterTestSuite) TestExportDropsRuntimeStateTheSchemaCannotExpress() 
 		Trigger: &models.Trigger{ID: triggerID, Type: models.TriggerTypeCron, Configuration: `{"cron":"0 * * * *"}`},
 		Tasks:   []models.Task{{ID: uuid.New(), JobID: jobID, AtomID: atomID, Name: "only", Type: schema.StepTypeTask, TriggerRule: schema.TriggerRuleAllSuccess}},
 		Atoms: map[uuid.UUID]*models.Atom{
-			atomID: {ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: `["sh","-c","echo hi"]`, Spec: specJSON},
+			atomID: {ID: atomID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: `["sh","-c","echo hi"]`, Spec: specJSON},
 		},
 	})
 	s.Require().NoError(err)
@@ -560,7 +560,7 @@ trigger:
 steps:
   - name: only
     engine: docker
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "echo hi"]
 `
 

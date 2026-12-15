@@ -33,7 +33,7 @@ type profileProbe struct {
 
 func (s *IntegrationTestSuite) d4Profile(namespace, name string) {
 	s.T().Helper()
-	body := fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.36.1","playbook":{"autonomy":{"allow":["escalate"]}}}`, namespace, name)
+	body := fmt.Sprintf(`{"namespace":%q,"name":%q,"image":"busybox:1.38.0","playbook":{"autonomy":{"allow":["escalate"]}}}`, namespace, name)
 	id := decodeID(s, s.requireNSStatus(http.StatusCreated, http.MethodPost, "/v1/agentprofiles", s.authAPIKey, body))
 	s.T().Cleanup(func() { s.nsRequest(http.MethodDelete, "/v1/agentprofiles/"+id, s.authAPIKey, "", nil) })
 }

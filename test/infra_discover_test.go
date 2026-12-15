@@ -82,12 +82,12 @@ steps:
       - %[11]s
     next: plan
   - name: plan
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [discover]
     command: ["sh", "-c", "echo '##caesium::output {\"proposal_kind\":\"placeholder\"}'"]
     next: apply
   - name: apply
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [plan]
     command: ["sh", "-c", "echo '##caesium::output {\"applied\":\"true\"}'"]
 `,
@@ -363,7 +363,7 @@ steps:
       - %[9]s
     next: plan
   - name: plan
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [discover]
     command: ["sh", "-c", "echo stack=$CAESIUM_PARTITION && echo json=$CAESIUM_PARTITION_JSON && echo '##caesium::output {\"planned\": \"'$CAESIUM_PARTITION'\"}'"]
     fanOut:

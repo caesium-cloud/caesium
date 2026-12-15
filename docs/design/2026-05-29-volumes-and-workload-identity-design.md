@@ -242,7 +242,7 @@ volumes:
 
 steps:
   - name: plan
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     command: ["sh","-c","terraform plan -out=/work/tf.plan && echo '##caesium::output {\"plan\":\"/work/tf.plan\"}'"]
     volumeMounts:
       - { volume: work, path: /work }
@@ -250,7 +250,7 @@ steps:
 
   - name: apply
     dependsOn: [plan]
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     command: ["sh","-c","terraform apply $CAESIUM_OUTPUT_PLAN_PLAN"]
     volumeMounts:
       - { volume: work, path: /work, readOnly: true }   # apply reads the exact reviewed plan
@@ -384,7 +384,7 @@ projected token automatically.
 ```yaml
 steps:
   - name: terraform-apply
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     serviceAccountName: caesium-deployer   # user-owned SA ↔ cloud role trust
     volumeMounts: [{ volume: work, path: /work, readOnly: true }]
     command: ["terraform","apply","/work/tf.plan"]

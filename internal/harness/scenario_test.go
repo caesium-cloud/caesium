@@ -23,7 +23,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: hello
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hello"]
 `), 0o644))
 
@@ -97,7 +97,7 @@ trigger:
     cron: "*/5 * * * *"
 steps:
   - name: hello
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "hello"]
 `), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "impact.scenario.yaml"), []byte(`

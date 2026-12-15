@@ -84,7 +84,7 @@ type approvalDetail struct {
 func failingJobDefinition(alias, engine string) schema.Definition {
 	step := schema.Step{
 		Name:    "gate",
-		Image:   "busybox:1.36.1",
+		Image:   "busybox:1.38.0",
 		Command: []string{"sh", "-c", "echo caesium approval lane gate step; exit 1"},
 	}
 	if engine != "" && engine != "docker" {

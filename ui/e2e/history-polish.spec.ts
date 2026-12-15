@@ -10,7 +10,7 @@ test("archive history links reach real executions; SYNTHETIC ages exercise align
   await applyDefinitions(request, {
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "check-history", engine: process.env.CAESIUM_E2E_ENGINE || "docker", image: "alpine:3.23", cache: false, command: ["echo", "history"] }],
+    steps: [{ name: "check-history", engine: process.env.CAESIUM_E2E_ENGINE || "docker", image: "alpine:3.25", cache: false, command: ["echo", "history"] }],
   });
   const job = await findJobByAlias(request, alias);
   await triggerJob(request, job.id);

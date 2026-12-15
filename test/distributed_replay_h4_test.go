@@ -50,7 +50,7 @@ metadata:
 trigger: { type: cron, configuration: { expression: "0 0 31 2 *" } }
 steps:
   - name: render
-    image: alpine:3.23
+    image: alpine:3.25
     retries: 1
     command:
       - sh

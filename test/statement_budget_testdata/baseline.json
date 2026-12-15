@@ -3,7 +3,7 @@
   "workload": {
     "tasks": 2,
     "expected_completions": 1,
-    "description": "Two sequential alpine:3.23 echo steps, HTTP-triggered, cache disabled, no sleep. Measured on the default local integration-up executor."
+    "description": "Two sequential alpine:3.25 echo steps, HTTP-triggered, cache disabled, no sleep. Measured on the default local integration-up executor."
   },
   "categories": {
     "task_run_insert": {

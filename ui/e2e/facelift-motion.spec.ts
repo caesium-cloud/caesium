@@ -10,9 +10,9 @@ test("real run events update the fleet strip and shared instruments stop at comp
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
     steps: [
-      { name: "prepare", image: "alpine:3.23", cache: false, command: ["echo", "ready"] },
-      { name: "process", image: "alpine:3.23", cache: false, command: ["sh", "-c", "sleep 20; echo processed"] },
-      { name: "finish", image: "alpine:3.23", cache: false, command: ["echo", "done"] },
+      { name: "prepare", image: "alpine:3.25", cache: false, command: ["echo", "ready"] },
+      { name: "process", image: "alpine:3.25", cache: false, command: ["sh", "-c", "sleep 20; echo processed"] },
+      { name: "finish", image: "alpine:3.25", cache: false, command: ["echo", "done"] },
     ],
   });
   const job = await findJobByAlias(request, alias);

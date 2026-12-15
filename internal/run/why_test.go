@@ -46,7 +46,7 @@ func TestSummarize_CacheMissNamesHeadlineField(t *testing.T) {
 		Diff: &BlobDiff{
 			Changes: []FieldChange{
 				{Field: "predecessorOutputs.extract.row_count", Kind: fieldMapEntry, Before: "1200000", After: "1400000"},
-				{Field: "image", Kind: fieldScalar, Before: "alpine:3.23", After: "busybox:1.36.1"},
+				{Field: "image", Kind: fieldScalar, Before: "alpine:3.25", After: "busybox:1.38.0"},
 			},
 		},
 	}
@@ -142,14 +142,14 @@ func TestWhyTask_CacheHitNilOriginUsesLiveEntry(t *testing.T) {
 	}).Error)
 	require.NoError(t, db.Create(&models.Task{ID: taskID, JobID: jobID, Name: "transform"}).Error)
 
-	hi := cache.HashInput{JobAlias: "etl", TaskName: "transform", Image: "alpine:3.23"}
+	hi := cache.HashInput{JobAlias: "etl", TaskName: "transform", Image: "alpine:3.25"}
 	hash := hi.Compute()
 	blob := blobBytes(t, hi)
 
 	// Cached task run with NO CacheOriginRunID set.
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 		Status: string(TaskStatusCached), CacheHit: true, CacheEnabled: true,
 		Hash: hash, HashInputBlob: datatypes.JSON(blob),
 		CreatedAt: now, UpdatedAt: now,
@@ -190,11 +190,11 @@ func TestWhyTask_CacheMissDiffsPriorRun(t *testing.T) {
 		ID: priorRunID, JobID: jobID, Status: string(StatusSucceeded),
 		TriggerType: "cron", StartedAt: base,
 	}).Error)
-	priorHI := cache.HashInput{TaskName: "load", Image: "alpine:3.23",
+	priorHI := cache.HashInput{TaskName: "load", Image: "alpine:3.25",
 		PredecessorOutputs: map[string]map[string]string{"extract": {"row_count": "1200000"}}}
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: priorRunID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 		Status: string(TaskStatusSucceeded), CacheEnabled: true,
 		Hash: priorHI.Compute(), HashInputBlob: datatypes.JSON(blobBytes(t, priorHI)),
 		StartedAt: &base, CreatedAt: base, UpdatedAt: base,
@@ -206,11 +206,11 @@ func TestWhyTask_CacheMissDiffsPriorRun(t *testing.T) {
 		ID: subjectRunID, JobID: jobID, Status: string(StatusSucceeded),
 		TriggerType: "http", TriggerAlias: "webhook-1", StartedAt: later,
 	}).Error)
-	subjectHI := cache.HashInput{TaskName: "load", Image: "alpine:3.23",
+	subjectHI := cache.HashInput{TaskName: "load", Image: "alpine:3.25",
 		PredecessorOutputs: map[string]map[string]string{"extract": {"row_count": "1400000"}}}
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: subjectRunID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 		Status: string(TaskStatusSucceeded), CacheEnabled: true,
 		Hash: subjectHI.Compute(), HashInputBlob: datatypes.JSON(blobBytes(t, subjectHI)),
 		StartedAt: &later, CreatedAt: later, UpdatedAt: later,
@@ -246,10 +246,10 @@ func TestWhyTask_FirstRunNoPriorBaseline(t *testing.T) {
 	}).Error)
 	require.NoError(t, db.Create(&models.Task{ID: taskID, JobID: jobID, Name: "extract"}).Error)
 
-	hi := cache.HashInput{TaskName: "extract", Image: "alpine:3.23"}
+	hi := cache.HashInput{TaskName: "extract", Image: "alpine:3.25"}
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo"]`,
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo"]`,
 		Status: string(TaskStatusSucceeded), CacheEnabled: true,
 		Hash: hi.Compute(), HashInputBlob: datatypes.JSON(blobBytes(t, hi)),
 		StartedAt: &now, CreatedAt: now, UpdatedAt: now,

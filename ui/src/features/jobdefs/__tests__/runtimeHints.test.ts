@@ -19,12 +19,12 @@ volumes:
 steps:
   - name: plan
     engine: kubernetes
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     volumeMounts:
       - {volume: work, path: /work}
   - name: apply
     engine: kubernetes
-    image: hashicorp/terraform:1.9
+    image: hashicorp/terraform:1.17.3
     serviceAccountName: deployer
     volumeMounts:
       - {volume: work, path: /work, readOnly: true}
@@ -51,7 +51,7 @@ volumes:
       tmpfs: {sizeBytes: 1048576}
 steps:
   - name: test
-    image: alpine:3.23
+    image: alpine:3.25
     volumeMounts:
       - {volume: scratch, path: /tmp/scratch}
 ---
@@ -63,7 +63,7 @@ metadata:
 steps:
   - name: run
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
 `);
 
     expect(hints.volumeCount).toBe(1);

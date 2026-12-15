@@ -37,7 +37,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'task-abc123',
       status: 'succeeded',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: ['echo', 'hello'] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: ['echo', 'hello'] },
       engine: 'docker',
       command: ['echo', 'hello'],
     });
@@ -50,7 +50,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: taskName,
       status: 'pending',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: [] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: [] },
       engine: 'docker',
       command: [],
     });
@@ -62,7 +62,7 @@ describe('TaskNode', () => {
     expect(screen.queryByText('bootstra')).not.toBeInTheDocument();
 
     const imageLabel = screen.getByTestId('task-node-image');
-    expect(imageLabel).toHaveTextContent('alpine:3.23');
+    expect(imageLabel).toHaveTextContent('alpine:3.25');
     expect(imageLabel).toHaveClass('truncate');
   });
 
@@ -83,7 +83,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'task-cache',
       status: 'cached',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: ['echo', 'cache'] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: ['echo', 'cache'] },
       engine: 'docker',
       command: ['echo', 'cache'],
     });
@@ -96,7 +96,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'task-ghi789',
       status: 'pending',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: [] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: [] },
       engine: 'docker',
       command: [],
     });
@@ -129,7 +129,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'task-shell',
       status: 'running',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: '["sh","-c","echo streamed logs"]' },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: '["sh","-c","echo streamed logs"]' },
       engine: 'docker',
       command: '["sh","-c","echo streamed logs"]',
     });
@@ -142,7 +142,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'task-contract',
       status: 'succeeded',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: ['echo', 'contract'] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: ['echo', 'contract'] },
       engine: 'docker',
       command: ['echo', 'contract'],
     });
@@ -155,7 +155,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'single-task',
       status: 'pending',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: [] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: [] },
       engine: 'docker',
       command: [],
       edgeDegree: { incoming: 0, outgoing: 0, total: 0 },
@@ -170,7 +170,7 @@ describe('TaskNode', () => {
       label: 'task-runtime',
       status: 'pending',
       atom: {
-        image: 'alpine:3.23',
+        image: 'alpine:3.25',
         engine: 'kubernetes',
         command: ['echo', 'runtime'],
         spec: {
@@ -196,7 +196,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'process-file',
       status: 'running',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: ['echo', 'partition'] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: ['echo', 'partition'] },
       engine: 'docker',
       command: ['echo', 'partition'],
       partitionCount: 3,
@@ -212,7 +212,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'single-run',
       status: 'succeeded',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: [] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: [] },
       engine: 'docker',
       command: [],
       partitionCount: 1,
@@ -231,7 +231,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'process-file',
       status: 'succeeded',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: ['echo', 'partition'] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: ['echo', 'partition'] },
       engine: 'docker',
       command: ['echo', 'partition'],
       partitionCount: 1,
@@ -246,7 +246,7 @@ describe('TaskNode', () => {
     renderTaskNode({
       label: 'process-file',
       status: 'running',
-      atom: { image: 'alpine:3.23', engine: 'docker', command: ['echo', 'partition'] },
+      atom: { image: 'alpine:3.25', engine: 'docker', command: ['echo', 'partition'] },
       engine: 'docker',
       command: ['echo', 'partition'],
       partitionCount: 4,

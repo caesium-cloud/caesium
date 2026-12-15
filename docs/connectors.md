@@ -608,7 +608,7 @@ later action with another Update ID; a new receipt does not prove another effect
 
 ## Temporal observation
 
-`internal/connector/temporal` compiles `go.temporal.io/sdk` v1.49.0.
+`internal/connector/temporal` compiles `go.temporal.io/sdk` v1.53.0.
 Health, a filtered visibility list, direct describe, and bounded history are
 implemented. Declared Queries, Updates, trusted activity correlation, and durable
 receipt admission with lookup-only recovery are implemented as separate
@@ -690,7 +690,7 @@ not a continuation. Relation type `delegation` is not emitted.
 of event id and cause. They do not change a running describe into `failed`.
 
 Native status is the protobuf enum name, not the SDK's shortened `String()`
-(`Running`). v1.49.0's generated `String()` returns that short name, so the
+(`Running`). v1.53.0's generated `String()` returns that short name, so the
 adapter uses the generated name map instead. Display status is:
 
 | Native status | Display | Terminal | Workflow failure |
@@ -1022,11 +1022,11 @@ seeded. Rootful Linux Docker without user-namespace remapping, Python 3, the
 repository builder and an unused tracked `caesium-server-agent-test` name are
 required.
 
-The fixture pins Go SDK **1.49.0**, Temporal CLI **1.9.1**, and its bundled
+The fixture pins Go SDK **1.53.0**, Temporal CLI **1.9.1**, and its bundled
 Temporal Server **1.32.0**. Linux amd64 and arm64 CLI archives are verified
 against the checksums from the
 [official release](https://github.com/temporalio/cli/releases/tag/v1.9.1), and the
-runtime pins the Alpine 3.23 multi-platform image digest. At startup, the worker
+runtime pins the Alpine 3.25 multi-platform image digest. At startup, the worker
 observes its SDK build identity, invokes `temporal --version`, and reads the
 server version through `GetSystemInfo`. A mismatch prevents readiness. Health
 and the startup journal report those checked observations, including when only

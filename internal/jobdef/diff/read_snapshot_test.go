@@ -161,7 +161,7 @@ func TestLoadDatabaseSpecsConfinedRetryKeepsOnlyTheLastSnapshot(t *testing.T) {
 		return schema.Definition{
 			Metadata: schema.Metadata{Alias: alias, Namespace: "marketing"},
 			Trigger:  schema.Trigger{Type: schema.TriggerHTTP, Configuration: map[string]any{"path": "/hooks/" + alias}},
-			Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.23", Command: []string{"true"}}},
+			Steps:    []schema.Step{{Name: "task", Engine: schema.EngineDocker, Image: "alpine:3.25", Command: []string{"true"}}},
 		}
 	}
 	insertDiffDefinition(t, store, definition("stays"))

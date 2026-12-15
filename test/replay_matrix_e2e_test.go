@@ -486,12 +486,12 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema: { type: object, properties: { rows: { type: string } } }
     command: ["sh","-c","echo '##caesium::output {\"rows\": \"1\"}'"]
     next: transform
   - name: transform
-    image: alpine:3.23
+    image: alpine:3.25
     inputSchema: { extract: { properties: { rows: { type: string } } } }
     outputSchema: { type: object, properties: { clean: { type: string } } }
     command: ["sh","-c","echo got $CAESIUM_OUTPUT_EXTRACT_ROWS; echo '##caesium::output {\"clean\": \"y\"}'"]

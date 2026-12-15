@@ -137,7 +137,7 @@ func TestRuleForTaskTreatsMissingOrEmptyResourceAsNoRule(t *testing.T) {
 	require.NoError(t, db.Create(&models.Atom{
 		ID:        atomID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","true"]`,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -166,7 +166,7 @@ func TestRuleForTaskTreatsMissingOrEmptyResourceAsNoRule(t *testing.T) {
 		TaskID:    taskID,
 		AtomID:    atomID,
 		Engine:    models.AtomEngineDocker,
-		Image:     "alpine:3.23",
+		Image:     "alpine:3.25",
 		Command:   `["sh","-c","true"]`,
 		Status:    "pending",
 		CreatedAt: now,
@@ -329,7 +329,7 @@ func TestRuleForTaskResolvesRunNamespace(t *testing.T) {
 			CreatedAt:  now,
 			UpdatedAt:  now,
 		}).Error)
-		require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}).Error)
+		require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now}).Error)
 		require.NoError(t, db.Create(&models.Task{
 			ID:                taskID,
 			JobID:             jobID,
@@ -357,7 +357,7 @@ func TestRuleForTaskResolvesRunNamespace(t *testing.T) {
 			TaskID:    taskID,
 			AtomID:    atomID,
 			Engine:    models.AtomEngineDocker,
-			Image:     "alpine:3.23",
+			Image:     "alpine:3.25",
 			Command:   `["true"]`,
 			Status:    "pending",
 			CreatedAt: now,

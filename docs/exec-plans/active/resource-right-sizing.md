@@ -1033,7 +1033,7 @@ Surfaces the backend through the jobs feature, gated on the `RightSizing`
       `helm-integration-test` creates a kind cluster (`kind create cluster
       --wait 120s`), `kind load docker-image`s the Caesium image, `helm install`s
       with `helm/caesium/ci/test-values-k8s.yaml`, pre-loads job images
-      (`docker pull alpine:3.23` + `kind load docker-image alpine:3.23`),
+      (`docker pull alpine:3.25` + `kind load docker-image alpine:3.25`),
       port-forwards `service/caesium`, extracts the CLI, and runs
       `go test ./test/ -tags=integration` with `CAESIUM_TEST_ENGINE=kubernetes`.
       Three concrete hooks:
@@ -1047,8 +1047,8 @@ Surfaces the backend through the jobs feature, gated on the `RightSizing`
       2. **Stress image into the cluster** — extend the workflow's "Pre-load job
          images into kind" step to `kind load docker-image` the H-1 stress image
          (a kind node cannot pull a locally-built image otherwise), and pin any
-         additional image to the canonical form (`alpine:3.23`,
-         `busybox:1.36.1`, or a `caesiumcloud/…` tag).
+         additional image to the canonical form (`alpine:3.25`,
+         `busybox:1.38.0`, or a `caesiumcloud/…` tag).
       3. **`metrics.k8s.io`** — add a metrics-server install step after "Create
          kind cluster" (`kubectl apply` the components manifest with
          `--kubelet-insecure-tls`, then wait for the deployment) so A3's
@@ -1113,7 +1113,7 @@ the lane the note calls hypothetical already exists in `ci.yml`.
       `TestGeneratedSchemaReferenceIsCurrent` compares the doc to the
       generator's output and a hand-edit turns master red. Add a static-limits
       example and a right-sizing example under `docs/examples/*.job.yaml` with
-      **canonically pinned images** (`alpine:3.23`, `busybox:1.36.1`, or
+      **canonically pinned images** (`alpine:3.25`, `busybox:1.38.0`, or
       `caesiumcloud/…` — `internal/guardrails/guardrails_test.go`
       `TestPinnedContainerImageVersionsAreConsistent` scans
       `.md`/`.yaml`/`.ts`/`.tsx`/`.go`/Dockerfiles under `docs/`, `build/`,

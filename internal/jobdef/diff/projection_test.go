@@ -160,9 +160,9 @@ func TestEdgesNormalizeToTheSameSet(t *testing.T) {
 		Metadata: schema.Metadata{Alias: "join"},
 		Trigger:  schema.Trigger{Type: schema.TriggerCron, Configuration: map[string]any{"cron": "0 * * * *"}},
 		Steps: []schema.Step{
-			{Name: "a", Image: "alpine:3.23", Engine: schema.EngineDocker},
-			{Name: "b", Image: "alpine:3.23", Engine: schema.EngineDocker},
-			{Name: "join", Image: "alpine:3.23", Engine: schema.EngineDocker, DependsOn: []string{"a", "b"}},
+			{Name: "a", Image: "alpine:3.25", Engine: schema.EngineDocker},
+			{Name: "b", Image: "alpine:3.25", Engine: schema.EngineDocker},
+			{Name: "join", Image: "alpine:3.25", Engine: schema.EngineDocker, DependsOn: []string{"a", "b"}},
 		},
 	}
 	flipped := join
@@ -195,8 +195,8 @@ func TestProjectionErrorStaysVisible(t *testing.T) {
 	def := &schema.Definition{
 		Metadata: schema.Metadata{Alias: "bad-edges", Namespace: "marketing"},
 		Steps: []schema.Step{
-			{Name: "a", Image: "alpine:3.23", Engine: schema.EngineDocker},
-			{Name: "a", Image: "alpine:3.23", Engine: schema.EngineDocker},
+			{Name: "a", Image: "alpine:3.25", Engine: schema.EngineDocker},
+			{Name: "a", Image: "alpine:3.25", Engine: schema.EngineDocker},
 		},
 	}
 	spec := FromDefinition(def)
@@ -243,7 +243,7 @@ func projectionDefinition() schema.Definition {
 		Steps: []schema.Step{
 			{
 				Name:    "extract",
-				Image:   "alpine:3.23",
+				Image:   "alpine:3.25",
 				Command: []string{"sh", "-c", "echo extract"},
 				Retries: 2,
 				Next:    []string{"load"},
@@ -264,7 +264,7 @@ func projectionDefinition() schema.Definition {
 			{
 				Name:         "load",
 				Engine:       schema.EngineDocker,
-				Image:        "alpine:3.23",
+				Image:        "alpine:3.25",
 				Command:      []string{"sh", "-c", "echo load"},
 				TriggerRule:  schema.TriggerRuleOneSuccess,
 				RetryDelay:   30 * time.Second,
@@ -276,7 +276,7 @@ func projectionDefinition() schema.Definition {
 			{
 				Name:               "publish",
 				Engine:             schema.EngineKubernetes,
-				Image:              "alpine:3.23",
+				Image:              "alpine:3.25",
 				Command:            []string{"sh", "-c", "echo publish"},
 				ServiceAccountName: "runner",
 				Kueue:              &schema.Kueue{QueueName: "team-queue"},

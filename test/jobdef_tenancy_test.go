@@ -363,7 +363,7 @@ func (s *IntegrationTestSuite) TestAuthJobScopedKeyRefusesNonCanonicalAlias() {
 		payload, err := json.Marshal(map[string]any{
 			"alias":   alias,
 			"trigger": map[string]any{"alias": fmt.Sprintf("b9-exact-trigger-%d", stamp), "type": "cron", "configuration": map[string]any{"expression": "0 0 1 1 *"}},
-			"tasks":   []any{map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.36.1", "command": []string{"true"}}}},
+			"tasks":   []any{map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.38.0", "command": []string{"true"}}}},
 		})
 		s.Require().NoError(err)
 		return string(payload)
@@ -560,7 +560,7 @@ func (s *IntegrationTestSuite) TestAuthLegacyJobCreateConfined() {
 			"alias":    alias,
 			"metadata": map[string]any{"namespace": namespace},
 			"trigger":  map[string]any{"alias": alias, "type": "http", "configuration": map[string]any{"path": path}},
-			"tasks":    []any{map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.36.1", "command": []string{"true"}}}},
+			"tasks":    []any{map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.38.0", "command": []string{"true"}}}},
 		})
 		s.Require().NoError(err)
 		return string(payload)
@@ -599,7 +599,7 @@ func (s *IntegrationTestSuite) TestAuthLegacyJobCreateRefusesForeignDependency()
 	s.Require().NotEmpty(finTasks)
 	foreign := finTasks[0].ID
 	body := func(dependsOn ...string) string {
-		task := map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.36.1", "command": []string{"true"}}}
+		task := map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.38.0", "command": []string{"true"}}}
 		if len(dependsOn) > 0 {
 			task["depends_on"] = dependsOn
 		}
@@ -810,7 +810,7 @@ func (s *IntegrationTestSuite) TestJobdefTriggerTenancyGlobalInvariant() {
 	payload, err := json.Marshal(map[string]any{
 		"alias": fin, "metadata": map[string]any{"namespace": "finance"},
 		"trigger": map[string]any{"alias": fin, "type": "http", "configuration": map[string]any{"path": path}},
-		"tasks":   []any{map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.36.1", "command": []string{"true"}}}},
+		"tasks":   []any{map[string]any{"atom": map[string]any{"engine": s.engineOrDocker(), "image": "busybox:1.38.0", "command": []string{"true"}}}},
 	})
 	s.Require().NoError(err)
 	status, body := s.nsRequest(http.MethodPost, "/v1/jobs", s.authAPIKey, string(payload), nil)

@@ -197,10 +197,10 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: step-ok
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo kept-%s && echo '##caesium::output {\"kept\":\"%s\"}'"]
   - name: step-hold
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "sleep 120 # hold-%s"]
     dependsOn: [step-ok]
 `, alias, marker, marker, marker)
@@ -218,7 +218,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: unrelated-hold
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "sleep 120 # other-%s"]
 `, alias, marker)
 }

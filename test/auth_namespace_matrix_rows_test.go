@@ -565,7 +565,7 @@ func namespaceMatrixRows() map[string]matrixRow {
 					"alias":    alias,
 					"metadata": map[string]any{"namespace": n.Name},
 					"trigger":  map[string]any{"alias": alias, "type": "cron", "configuration": map[string]any{"cron": "0 0 31 2 *"}},
-					"tasks":    []any{map[string]any{"atom": map[string]any{"engine": fx.s.engineOrDocker(), "image": "busybox:1.36.1", "command": []string{"true"}}}},
+					"tasks":    []any{map[string]any{"atom": map[string]any{"engine": fx.s.engineOrDocker(), "image": "busybox:1.38.0", "command": []string{"true"}}}},
 				})
 				fx.s.Require().NoError(err)
 				probes = append(probes, probe(n.Name+" legacy create", "/v1/jobs", http.StatusCreated, needEvery(rO, n.Name)).alias(alias).once().body(string(body)))
@@ -696,7 +696,7 @@ func namespaceMatrixRows() map[string]matrixRow {
 			return fx.sharedObjectWrites("/v1/notifications/policies/", func(n *matrixNamespace) string { return n.Policy }, fx.SharedPolicy, `{"enabled":true}`)
 		}},
 		"PATCH /v1/agentprofiles/:id": {auth.RouteClassNamespaced, rO, surfaceCore, func(fx *namespaceMatrixFixture) []matrixProbe {
-			return fx.sharedObjectWrites("/v1/agentprofiles/", func(n *matrixNamespace) string { return n.Profile }, fx.SharedProfile, `{"image":"busybox:1.36.1"}`)
+			return fx.sharedObjectWrites("/v1/agentprofiles/", func(n *matrixNamespace) string { return n.Profile }, fx.SharedProfile, `{"image":"busybox:1.38.0"}`)
 		}},
 		"DELETE /v1/notifications/channels/:id": {auth.RouteClassNamespaced, rO, surfaceCore, func(fx *namespaceMatrixFixture) []matrixProbe {
 			return fx.victimDeletes("/v1/notifications/channels/", func(n *matrixNamespace) string { return n.VictimChannel })

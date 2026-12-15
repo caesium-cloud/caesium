@@ -336,8 +336,8 @@ reads these fields, so A merges first. `pkg/jobdef/definition.go` is a true-conf
       Files: `docs/caesium-job-llm-reference.md`, `docs/job-definitions.md`,
       `docs/job-schema-reference.md`, `new docs/examples/concurrency-skip.job.yaml`,
       `new docs/examples/priority-ratelimit.job.yaml` (every image fully pinned to a tagged
-      form such as `alpine:3.23` — the guardrail rejects an untagged image name;
-      `debian:12-slim` is unscanned but fine).
+      form such as `alpine:3.25` — the guardrail rejects an untagged image name;
+      `debian:13-slim` is unscanned but fine).
       Depends on: A1.
       Done (W1-alpha): generated schema rows were mirrored in `report.Markdown()` and
       `docs/job-schema-reference.md`; hand-written refs and two pinned examples were added.
@@ -550,7 +550,7 @@ Makes the queue and rate-limit state legible to operators.
       Depends on: C3 + D2 + E1.
       Status: W4-ε added the job-detail queue panel, `api.getJobQueue`, feature flags,
       `rate_limit_retry_after` propagation to task UI surfaces, a Playwright queue-panel
-      e2e with `alpine:3.23`, and queue envs for the default UI e2e backend. UI lint/e2e
+      e2e with `alpine:3.25`, and queue envs for the default UI e2e backend. UI lint/e2e
       were not run locally per the no-Docker handoff.
 
 ## Harness Strengthening

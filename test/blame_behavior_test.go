@@ -94,7 +94,7 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo extract"]
     retries: %d
     env:
@@ -103,7 +103,7 @@ steps:
       REF_TOKEN: secret://env/BLAME_TOKEN
     next: load
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo load"]
     dependsOn: extract
 `, alias, retries, plain, literal)

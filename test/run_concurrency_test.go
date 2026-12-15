@@ -343,7 +343,7 @@ trigger:
     cron: "0 0 1 1 *"
 steps:
   - name: hold
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", %q]
 `, alias, strategy, command)
 }

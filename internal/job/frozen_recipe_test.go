@@ -48,7 +48,7 @@ func TestRetryExecutesRecipeFrozenOnTheRow(t *testing.T) {
 		{ID: taskID, JobID: jobID, AtomID: atomID},
 	}}
 	catalogAtom := fakeModelAtom(atomID)
-	catalogAtom.Image = "alpine:3.23"
+	catalogAtom.Image = "alpine:3.25"
 	catalogAtom.Command = `["sh","-c","echo v1"]`
 	atomSvc := &fakeAtomService{atoms: map[uuid.UUID]*models.Atom{atomID: catalogAtom}}
 	persistGraph(t, db, taskSvc.tasks, nil)
@@ -89,7 +89,7 @@ func TestRetryExecutesRecipeFrozenOnTheRow(t *testing.T) {
 	require.Len(t, created, 2, "expected one container per attempt")
 	require.Equal(t, []string{"sh", "-c", "echo v1"}, created[1].Command,
 		"the retry executed the live catalog command, not the one frozen on the task_runs row")
-	require.Equal(t, "alpine:3.23", created[1].Image,
+	require.Equal(t, "alpine:3.25", created[1].Image,
 		"the retry executed the live catalog image, not the one frozen on the task_runs row")
 
 	final := latestRunSnapshot(t, store, jobID)

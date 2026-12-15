@@ -20,7 +20,7 @@ trigger:
     cron: "* * * * *"
 steps:
 - name: step
-  image: alpine:3.23
+  image: alpine:3.25
 `
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "job.YML"), []byte(valid), 0o600))
 	for _, name := range []string{"broken.yaml.json", "broken.txt", "broken"} {

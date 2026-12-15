@@ -35,7 +35,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: only
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "ok"]
 `, alias)
 
@@ -111,7 +111,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: only
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "ok"]
 `, alias)
 

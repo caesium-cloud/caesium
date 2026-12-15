@@ -130,7 +130,7 @@ func (s *IntegrationTestSuite) writeLintServerFlagManifest() string {
 kind: Job
 metadata: {alias: lint-server-flag}
 trigger: {type: cron, configuration: {cron: "0 2 * * *"}}
-steps: [{name: verify, image: alpine:3.23, command: ["sh", "-c", "true"]}]
+steps: [{name: verify, image: alpine:3.25, command: ["sh", "-c", "true"]}]
 `
 	s.Require().NoError(os.WriteFile(path, []byte(manifest), 0o644))
 	return path

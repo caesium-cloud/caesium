@@ -48,7 +48,7 @@ trigger:
 %s
 steps:
   - name: deploy
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     gate:
       type: approval
       approvers: ["key:%s"]

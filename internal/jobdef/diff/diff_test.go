@@ -78,7 +78,7 @@ func TestLoadDatabaseSpecsMatchesDefinition(t *testing.T) {
 		Steps: []schema.Step{{
 			Name:    "list",
 			Engine:  schema.EngineDocker,
-			Image:   "busybox:1.36.1",
+			Image:   "busybox:1.38.0",
 			Command: []string{"sh", "-c", "echo list"},
 		}},
 	}
@@ -111,7 +111,7 @@ func TestCompareReportsOutputSchemaOnlyUpdates(t *testing.T) {
 		Steps: []schema.Step{{
 			Name:    "export",
 			Engine:  schema.EngineDocker,
-			Image:   "alpine:3.23",
+			Image:   "alpine:3.25",
 			Command: []string{"sh", "-c", "echo export"},
 			OutputSchema: map[string]any{
 				"type":       "object",

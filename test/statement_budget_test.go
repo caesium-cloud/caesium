@@ -181,11 +181,11 @@ trigger:
     path: %s
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command: ["sh", "-c", "echo extract-%s"]
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command: ["sh", "-c", "echo load-%s"]
 `, alias, alias, alias, alias)

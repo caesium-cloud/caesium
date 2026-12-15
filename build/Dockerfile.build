@@ -1,12 +1,12 @@
 # -------- Stage 1: Compile dqlite (pinned, rarely changes) --------
-FROM golang:1.27.1-alpine3.23 AS dqlite
+FROM golang:1.27.5-alpine3.25 AS dqlite
 RUN apk add --no-cache \
     autoconf automake libtool \
     libuv-dev lz4-dev \
     make gcc g++ musl-dev linux-headers \
     sqlite-dev git \
     sqlite-static libuv-static lz4-static
-ARG DQLITE_REF=v1.18.7
+ARG DQLITE_REF=v1.18.8
 WORKDIR /bld
 RUN git clone --depth 1 --branch ${DQLITE_REF} https://github.com/canonical/dqlite
 WORKDIR /bld/dqlite
@@ -37,7 +37,7 @@ RUN autoreconf -i && \
     ./raft-core-integration-test replication/
 
 # -------- Stage 2: Lean builder for compiling the release binary --------
-FROM golang:1.27.1-alpine3.23 AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 RUN apk add --no-cache \
     ca-certificates git dumb-init \
     libuv-dev lz4-dev \
@@ -47,9 +47,10 @@ RUN apk add --no-cache \
 COPY --from=dqlite /usr/lib/libdqlite* /usr/lib/
 COPY --from=dqlite /usr/include/dqlite.h /usr/include/
 
-# Go 1.27.1 can return a disposed connection from Conn.grabConn when a
-# cancellation races Raw. Keep this pinned-toolchain correction until Go ships
-# the under-lock closed check; host toolchains do not inherit this patch.
+# Go 1.27.5 still checks Conn.done before closemu.RLock, so grabConn can
+# return a disposed connection when cancellation races Raw. Keep this
+# pinned-toolchain correction until Go ships the under-lock closed check;
+# host toolchains do not inherit this patch.
 COPY build/patches/go-conn-close.patch /tmp/go-conn-close.patch
 COPY build/patches/go-conn-close_test.go.txt /usr/local/go/src/database/sql/caesium_conn_close_test.go
 RUN echo '5d5ec3cd3519e1d4a388a372e29ddeaedea45dde86845cb4e9002a5ef52f27f0  /usr/local/go/src/database/sql/sql.go' | sha256sum -c - && \
@@ -78,6 +79,6 @@ RUN npm ci --prefix ./ui && rm -rf ./ui/node_modules
 # installer starts each attempt from the release page; curl --retry would
 # repeat the expired signed URL. See scripts/install-golangci-lint.sh.
 COPY scripts/install-golangci-lint.sh /tmp/install-golangci-lint.sh
-RUN apk add --no-cache curl docker-cli && \
-    sh /tmp/install-golangci-lint.sh v2.13.2 "$(go env GOPATH)/bin" && \
+RUN apk add --no-cache curl docker-cli python3 && \
+    sh /tmp/install-golangci-lint.sh v2.16.0 "$(go env GOPATH)/bin" && \
     rm -f /tmp/install-golangci-lint.sh

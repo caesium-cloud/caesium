@@ -54,7 +54,7 @@ type FailingFixture = FixtureDefinition & {
   }>;
 };
 
-const shellImage = "alpine:3.23";
+const shellImage = "alpine:3.25";
 let keys: AuthLaneKeys;
 
 test.beforeAll(async ({ request }) => {

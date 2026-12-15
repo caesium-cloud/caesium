@@ -685,7 +685,7 @@ func TestGORMStoreDeriveGraphUsesPersistedConsumerSchemaRequirement(t *testing.T
 		},
 		Steps: []schema.Step{{
 			Name:         "export",
-			Image:        "alpine:3.23",
+			Image:        "alpine:3.25",
 			OutputSchema: objectSchemaWithRequired("row_count"),
 			Datasets: &schema.StepDatasets{Produces: []schema.ProducedDataset{{
 				Name:       "lake.customers",
@@ -759,7 +759,7 @@ func TestGORMStoreDeriveGraphReportsIncomingProducerRemovedMappedOutput(t *testi
 		Steps: []schema.Step{{
 			Name:         "export",
 			Engine:       "docker",
-			Image:        "alpine:3.23",
+			Image:        "alpine:3.25",
 			Command:      []string{"sh", "-c", "echo export"},
 			OutputSchema: integerOutputSchemaWithRequired(),
 		}},

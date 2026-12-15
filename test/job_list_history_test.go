@@ -34,7 +34,7 @@ trigger:
     cron: "*/10 * * * *"
 steps:
   - name: history
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo history"]
 `, alias)
 

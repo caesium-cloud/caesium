@@ -36,7 +36,7 @@ trigger:
     expression: "0 0 31 2 *"
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -45,7 +45,7 @@ steps:
         echo '##caesium::partitions [{"key":"alpha","fingerprint":"%s"},{"key":"bravo","fingerprint":"%s"},{"key":"charlie","dependsOn":["alpha"]}]'
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -59,7 +59,7 @@ steps:
       maxPartitions: 8
     next: [publish]
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c

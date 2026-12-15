@@ -225,7 +225,7 @@ func triggerChainDefinitionWithFilter(alias string, filter map[string]any) schem
 		},
 		Steps: []schema.Step{{
 			Name:    "run",
-			Image:   "alpine:3.23",
+			Image:   "alpine:3.25",
 			Command: []string{"sh", "-c", "echo ok"},
 		}},
 	}

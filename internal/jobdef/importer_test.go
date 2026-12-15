@@ -112,10 +112,10 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
   - name: transform
     replaySafe: true
-    image: alpine:3.23
+    image: alpine:3.25
 `
 	def, err := schema.Parse([]byte(stepOnly))
 	s.Require().NoError(err)
@@ -180,7 +180,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     rateLimit:
       resource: warehouse-api
       units: 1
@@ -210,7 +210,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     rateLimit:
       resource: database
       units: 3
@@ -251,7 +251,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
 `
 	def, err := schema.Parse([]byte(unset))
 	s.Require().NoError(err)
@@ -278,7 +278,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     rateLimit:
       resource: database
       units: 3
@@ -331,7 +331,7 @@ volumes:
 steps:
   - name: run
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     serviceAccountName: step-sa
     volumeMounts:
       - {volume: work, path: /work, readOnly: true}
@@ -364,7 +364,7 @@ func (s *ImporterTestSuite) TestApplyUpdatesExistingJob() {
 	s.Require().NoError(err)
 
 	updated := strings.Replace(testutil.SampleJob, "owner: etl", "owner: analytics", 1)
-	updated = strings.Replace(updated, "  - name: publish\n    image: busybox:1.36.1\n    command: [\"sh\", \"-c\", \"echo publish\"]\n", "", 1)
+	updated = strings.Replace(updated, "  - name: publish\n    image: busybox:1.38.0\n    command: [\"sh\", \"-c\", \"echo publish\"]\n", "", 1)
 	def, err = schema.Parse([]byte(updated))
 	s.Require().NoError(err)
 
@@ -717,7 +717,7 @@ func (s *ImporterTestSuite) TestDagSnapshotNewRowOnTopologyChange() {
 	// Remove the publish step — changes the DAG.
 	updated := strings.Replace(
 		testutil.SampleJob,
-		"  - name: publish\n    image: busybox:1.36.1\n    command: [\"sh\", \"-c\", \"echo publish\"]\n",
+		"  - name: publish\n    image: busybox:1.38.0\n    command: [\"sh\", \"-c\", \"echo publish\"]\n",
 		"",
 		1,
 	)
@@ -1013,7 +1013,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
 `
 	def, err := schema.Parse([]byte(withPolicy))
 	s.Require().NoError(err)
@@ -1088,7 +1088,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
 `
 	def, err := schema.Parse([]byte(denyAll))
 	s.Require().NoError(err)
@@ -1134,7 +1134,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
 `
 	def, err = schema.Parse([]byte(unset))
 	s.Require().NoError(err)
@@ -1307,7 +1307,7 @@ func (s *ImporterTestSuite) allowlistDatasetDef(alias, namespace string, produce
 		datasets = "    datasets:\n      produces:\n        - name: ds.allowlist\n"
 	}
 	def, err := schema.Parse([]byte("apiVersion: v1\nkind: Job\nmetadata:\n  alias: " + alias +
-		"\ntrigger:\n  type: cron\n  configuration:\n    cron: \"0 * * * *\"\nsteps:\n  - name: run\n    image: busybox:1.36.1\n    command: [\"sh\", \"-c\", \"echo ok\"]\n" + datasets))
+		"\ntrigger:\n  type: cron\n  configuration:\n    cron: \"0 * * * *\"\nsteps:\n  - name: run\n    image: busybox:1.38.0\n    command: [\"sh\", \"-c\", \"echo ok\"]\n" + datasets))
 	s.Require().NoError(err)
 	def.Metadata.Namespace = namespace
 	return def
@@ -1368,7 +1368,7 @@ func (s *ImporterTestSuite) TestApplyBatchRollsBackInvalidGraph() {
 	chain := func(alias, upstream string) *schema.Definition {
 		def, err := schema.Parse([]byte("apiVersion: v1\nkind: Job\nmetadata:\n  alias: " + alias +
 			"\ntrigger:\n  type: event\n  configuration:\n    events:\n      - type: run_completed\n        source: caesium\n        filter:\n          job_alias: " + upstream +
-			"\nsteps:\n  - name: run\n    image: busybox:1.36.1\n    command: [\"sh\", \"-c\", \"echo ok\"]\n"))
+			"\nsteps:\n  - name: run\n    image: busybox:1.38.0\n    command: [\"sh\", \"-c\", \"echo ok\"]\n"))
 		s.Require().NoError(err)
 		return def
 	}

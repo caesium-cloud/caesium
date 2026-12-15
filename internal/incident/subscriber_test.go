@@ -33,7 +33,7 @@ func seedFailedTask(t *testing.T, db *gorm.DB, logText string) (jobID, runID, ta
 	}).Error)
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(),
-		Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "sh",
+		Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "sh",
 		Status: "failed", Result: "failure", LogText: logText,
 		CreatedAt: now, UpdatedAt: now,
 	}).Error)
@@ -483,7 +483,7 @@ func TestSubscriberKeepsMovedJobIncidentsWithRunNamespace(t *testing.T) {
 	newRunID := uuid.New()
 	now := time.Now().UTC()
 	require.NoError(t, db.Create(&models.JobRun{ID: newRunID, JobID: jobID, Namespace: "finance", Status: "failed", StartedAt: now, CreatedAt: now, UpdatedAt: now}).Error)
-	require.NoError(t, db.Create(&models.TaskRun{ID: uuid.New(), JobRunID: newRunID, TaskID: taskID, AtomID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "sh", Status: "failed", Result: "failure"}).Error)
+	require.NoError(t, db.Create(&models.TaskRun{ID: uuid.New(), JobRunID: newRunID, TaskID: taskID, AtomID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "sh", Status: "failed", Result: "failure"}).Error)
 	subscriber.handleFailure(t.Context(), event.Event{Type: event.TypeTaskFailed, JobID: jobID, RunID: newRunID, TaskID: taskID})
 	var incidents []models.Incident
 	require.NoError(t, db.Where("job_id = ?", jobID).Order("namespace").Find(&incidents).Error)

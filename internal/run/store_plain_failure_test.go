@@ -72,7 +72,7 @@ func newPlainFailureFixture(t *testing.T) *plainFailureFixture {
 	atom := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hi"]`,
 	}
 	require.NoError(t, db.Create(atom).Error)
@@ -319,7 +319,7 @@ func TestFailedFanOutProducerSkipsUnexpandedConsumerTemplate(t *testing.T) {
 	runRecord, err := store.Start(jobID, nil)
 	require.NoError(t, err)
 
-	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: `["echo","hi"]`}
+	atom := &models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: `["echo","hi"]`}
 	require.NoError(t, db.Create(atom).Error)
 
 	produce := &models.Task{ID: uuid.New(), JobID: jobID, AtomID: atom.ID, Name: "produce", Position: 0, Type: "task", TriggerRule: jobdefschema.TriggerRuleAllSuccess}

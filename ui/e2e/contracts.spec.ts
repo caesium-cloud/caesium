@@ -35,7 +35,7 @@ type ContractGraphEdge = {
   verdict?: string;
 };
 
-const shellImage = "alpine:3.23";
+const shellImage = "alpine:3.25";
 
 test("operator can inspect the feature-gated contract graph", async ({ page, request }) => {
   const suffix = Date.now().toString(36);
@@ -104,6 +104,7 @@ test("operator can acknowledge a breaking contract finding from the JobDefs diff
         truncateForDiagnostics(diffResponseBody),
         error instanceof Error ? error.message : String(error),
       ].join("\n\n"),
+      { cause: error },
     );
   }
   await expect(breakingBadge).toContainText(`${producerAlias}.output.row_count`);

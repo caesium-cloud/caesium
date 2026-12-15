@@ -139,7 +139,7 @@ function buildParameterizedDefinition(upstreamAlias?: string): FixtureDefinition
       {
         name: "emit-mode",
         engine: "docker",
-        image: "alpine:3.23",
+        image: "alpine:3.25",
         command: ["sh", "-c", 'echo "##caesium::output {\\"mode\\":\\"$CAESIUM_PARAM_MODE\\"}"'],
       },
     ],

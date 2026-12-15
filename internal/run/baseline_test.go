@@ -26,7 +26,7 @@ func seedTaskRun(t *testing.T, db *gorm.DB, status string, quarantine bool) (job
 	require.NoError(t, db.Create(&models.Job{ID: jobID, Alias: "job-" + jobID.String()[:8], TriggerID: triggerID}).Error)
 
 	atomID := uuid.New()
-	require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.23"}).Error)
+	require.NoError(t, db.Create(&models.Atom{ID: atomID, Engine: models.AtomEngineDocker, Image: "alpine:3.25"}).Error)
 
 	stepName = "load"
 	taskID = uuid.New()
@@ -40,7 +40,7 @@ func seedTaskRun(t *testing.T, db *gorm.DB, status string, quarantine bool) (job
 	taskRunID = uuid.New()
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: taskRunID, JobRunID: runID, TaskID: taskID, AtomID: atomID,
-		Engine: models.AtomEngineDocker, Image: "alpine:3.23", Command: "[]",
+		Engine: models.AtomEngineDocker, Image: "alpine:3.25", Command: "[]",
 		Status: status, Quarantine: quarantine,
 	}).Error)
 

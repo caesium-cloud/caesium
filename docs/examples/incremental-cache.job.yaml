@@ -33,7 +33,7 @@ steps:
   # logical slot will return the cached output instantly.
   - name: fetch-prices
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -51,7 +51,7 @@ steps:
   # ensuring indicators are recalculated at least twice per day.
   - name: compute-indicators
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     cache:
       ttl: "12h"
     command:
@@ -71,7 +71,7 @@ steps:
   # outputs are unchanged (notifications should never be skipped).
   - name: notify-team
     engine: docker
-    image: alpine:3.23
+    image: alpine:3.25
     cache: false
     command:
       - sh

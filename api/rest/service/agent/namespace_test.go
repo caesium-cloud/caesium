@@ -88,7 +88,7 @@ func TestBundleForConfinedReaderWithholdsPreUpgradeBaseline(t *testing.T) {
 	legacy := "observed 10 deviates from the baseline median 31337 (5 sample(s))"
 	require.NoError(t, db.Create(&models.TaskRun{
 		ID: uuid.New(), JobRunID: runID, TaskID: taskID, AtomID: uuid.New(), Engine: models.AtomEngineDocker,
-		Image: "busybox:1.36.1", Command: `["echo"]`, Status: "failed", Attempt: 1, Error: "assertion failed: " + legacy,
+		Image: "busybox:1.38.0", Command: `["echo"]`, Status: "failed", Attempt: 1, Error: "assertion failed: " + legacy,
 		DataViolations: datatypes.JSON(`[{"dataset":"d","metric":"rowCount","assertion":"deltaFromBaseline","observed":10,"bound":15668.5,"baseline_median":31337,"baseline_samples":5,"message":"` + legacy + `"}]`),
 		CreatedAt:      now, UpdatedAt: now,
 	}).Error)

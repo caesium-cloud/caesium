@@ -106,8 +106,8 @@ test("both structured and terminal task logs remain readable", async ({ page, re
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
     steps: [
-      { name: "structured", image: "alpine:3.23", command: ["sh", "-c", "printf 'level=info message=ready\\nlevel=warning message=warning-retained\\n'"] },
-      { name: "terminal", image: "alpine:3.23", command: ["sh", "-c", "echo plain retained output"] },
+      { name: "structured", image: "alpine:3.25", command: ["sh", "-c", "printf 'level=info message=ready\\nlevel=warning message=warning-retained\\n'"] },
+      { name: "terminal", image: "alpine:3.25", command: ["sh", "-c", "echo plain retained output"] },
     ],
   });
   const job = await findJobByAlias(request, alias);

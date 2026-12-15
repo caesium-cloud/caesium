@@ -687,7 +687,7 @@ test("convergence rejects duplicate, stale, false success, and a fault that was 
 test("the flattened task image must already be loaded on the node", () => {
   expect(robustnessTaskImage("robust-1")).toBe("caesium-robustness-task:robust-1");
   expect(taskImageListed("caesium-robustness-task:robust-1  sha256:abc\n", "caesium-robustness-task:robust-1")).toBe(true);
-  expect(taskImageListed("alpine:3.23\n", "caesium-robustness-task:robust-1")).toBe(false);
+  expect(taskImageListed("alpine:3.25\n", "caesium-robustness-task:robust-1")).toBe(false);
 });
 
 test("the cluster spec fails closed instead of skipping", () => {

@@ -84,7 +84,7 @@ func (s *IntegrationTestSuite) TestJobdefJSONScalarEdgesRejectInvalidWithFieldNa
 			payload := fmt.Sprintf(`{"definitions":[{
 				"apiVersion":"v1", "kind":"Job", "metadata":{"alias":"invalid-scalar-edge"},
 				"trigger":{"type":"cron","configuration":{"cron":"0 0 1 1 *"}},
-				"steps":[{"name":"consumer","image":"alpine:3.23","%s":42}]
+				"steps":[{"name":"consumer","image":"alpine:3.25","%s":42}]
 			}]}`, field)
 			resp, err := s.doJSONRequest(http.MethodPost, s.caesiumURL+"/v1/jobdefs/lint", bytes.NewBufferString(payload))
 			s.Require().NoError(err)

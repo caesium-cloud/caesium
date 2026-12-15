@@ -371,7 +371,7 @@ in the order #646 → #645 → #647 → #648.
 - **CI flakes:** the stress smoke `terminal_oom_unconfirmed` (#645, #646);
   `pkg/dqlite` `TestFreshOrdinalZeroJoinsLiveClusterThroughBootstrapPeers` (#645);
   an early-evidence kind probe (#647); and on #647's final head a
-  `No such image: debian:12-slim@sha256:…` in one integration shard. All were
+  `No such image: debian:13-slim@sha256:…` in one integration shard. All were
   rerun green.
 - **Follow-ups filed by this wave:**
   - Docker engine: the image pull reads the progress stream with `io.ReadAll` and

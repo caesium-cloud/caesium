@@ -66,7 +66,7 @@ func (s *IntegrationTestSuite) TestBlameCLIAttributionAndCommitRanges() {
 	mutated := s.runBlameJSON(alias)
 	load := requireBlameTask(s, mutated.Tasks, "load")
 	s.Equal(commit6, load.IntroducingCommit)
-	s.Equal("busybox:1.36.1", load.Element.Image)
+	s.Equal("busybox:1.38.0", load.Element.Image)
 	s.Equal([]string{"sh", "-c", "echo load-mutated"}, load.Element.Command)
 	s.Equal(commit1, requireBlameTask(s, mutated.Tasks, "extract").IntroducingCommit)
 }
@@ -139,11 +139,11 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo extract"]
     next: load
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo load"]
     dependsOn: extract
 `, alias)
@@ -157,16 +157,16 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo extract"]
     next: load
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo load"]
     dependsOn: extract
     next: publish
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo publish"]
     dependsOn: load
 `, alias)
@@ -180,11 +180,11 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo extract"]
     next: load
   - name: load
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo load"]
     dependsOn: extract
 `, alias)
@@ -198,16 +198,16 @@ metadata:
 trigger: { type: cron, configuration: { cron: "0 2 * * *" } }
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo extract"]
     next: load
   - name: load
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh","-c","echo load-mutated"]
     dependsOn: extract
     next: publish
   - name: publish
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh","-c","echo publish"]
     dependsOn: load
 `, alias)

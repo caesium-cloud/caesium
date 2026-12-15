@@ -386,8 +386,8 @@ func (s *IntegrationTestSuite) createJobWithTriggerConfigUsingRequest(alias stri
 			Configuration: config,
 		},
 		Tasks: []job.TaskRequest{
-			{Atom: &atom.CreateRequest{Engine: string(models.AtomEngine(s.engineType)), Image: "alpine:3.23", Command: []string{"/bin/sh", "-c", "echo", alias + "-1"}}},
-			{Atom: &atom.CreateRequest{Engine: string(models.AtomEngine(s.engineType)), Image: "alpine:3.23", Command: []string{"/bin/sh", "-c", "echo", alias + "-2"}}},
+			{Atom: &atom.CreateRequest{Engine: string(models.AtomEngine(s.engineType)), Image: "alpine:3.25", Command: []string{"/bin/sh", "-c", "echo", alias + "-1"}}},
+			{Atom: &atom.CreateRequest{Engine: string(models.AtomEngine(s.engineType)), Image: "alpine:3.25", Command: []string{"/bin/sh", "-c", "echo", alias + "-2"}}},
 		},
 	}
 
@@ -716,7 +716,7 @@ trigger:
     cron: "0 2 * * *"
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo unpause-ok"]
 `, alias)
 

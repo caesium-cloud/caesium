@@ -49,7 +49,7 @@ func (s *IntegrationTestSuite) TestConnectorsOperations() {
 	var readiness map[string]any
 	s.messageFixtureControl(http.MethodGet, "/health", nil, &readiness)
 	s.Require().Equal(true, readiness["ready"])
-	s.Require().Equal("1.49.0", readiness["sdk"])
+	s.Require().Equal("1.53.0", readiness["sdk"])
 	s.Require().Equal("1.9.1", readiness["cli"])
 	s.Require().Equal("1.32.0", readiness["server"])
 	var startup []struct {
@@ -64,7 +64,7 @@ func (s *IntegrationTestSuite) TestConnectorsOperations() {
 	for _, event := range startup {
 		if event.Kind == "fixture_started" {
 			s.Require().Equal(candidate, event.Candidate)
-			s.Require().Equal("1.49.0", event.SDK)
+			s.Require().Equal("1.53.0", event.SDK)
 			s.Require().Equal("1.9.1", event.CLI)
 			s.Require().Equal("1.32.0", event.Server)
 			started = true

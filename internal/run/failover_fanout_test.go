@@ -67,7 +67,7 @@ func newFanOutFailoverFixture(t *testing.T, fanOutJSON string) *fanOutFailoverFi
 
 	atom := &models.Atom{
 		ID: uuid.New(), Engine: models.AtomEngineDocker,
-		Image: "alpine:3.23", Command: `["true"]`, CreatedAt: now, UpdatedAt: now,
+		Image: "alpine:3.25", Command: `["true"]`, CreatedAt: now, UpdatedAt: now,
 	}
 	require.NoError(t, db.Create(atom).Error)
 

@@ -63,7 +63,7 @@ func validDescriptorSeeds() [][]byte {
 		},
 		Runtime: models.TaskExecutionRuntime{
 			Engine:  "docker",
-			Image:   "alpine:3.23",
+			Image:   "alpine:3.25",
 			Command: []string{"/bin/sh", "-c", "echo hi"},
 		},
 		Timing: models.TaskExecutionTiming{

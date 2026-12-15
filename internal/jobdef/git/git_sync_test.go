@@ -245,21 +245,21 @@ trigger:
     cron: "0 * * * *"
 steps:
   - name: start
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo start"]
     next:
       - branch-a
       - branch-b
   - name: branch-a
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo branch-a"]
     dependsOn: start
   - name: branch-b
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo branch-b"]
     dependsOn: start
   - name: join
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo join"]
     dependsOn:
       - branch-a
@@ -677,7 +677,7 @@ func (s *GitSyncSuite) TestSyncAllowlistStoredViolatorSkipsValidation() {
 	unrestricted := Source{URL: repoDir, Ref: "master", Path: "jobs", SourceID: "git-sync"}
 	s.Require().NoError(unrestricted.Sync(context.Background(), importer))
 
-	invalid := strings.Replace(allowlistManifest("ns-mover", ""), "    image: busybox:1.36.1\n", "", 1)
+	invalid := strings.Replace(allowlistManifest("ns-mover", ""), "    image: busybox:1.38.0\n", "", 1)
 	s.commit(repoDir, map[string]string{
 		"jobs/mover.yaml":   invalid,
 		"jobs/default.yaml": strings.Replace(allowlistManifest("ns-default", ""), "echo list", "echo changed", 1),
@@ -699,7 +699,7 @@ func allowlistChainManifest(alias, upstream string) string {
 		trigger = "trigger:\n  type: event\n  configuration:\n    events:\n      - type: run_completed\n        source: caesium\n        filter:\n          job_alias: " + upstream + "\n"
 	}
 	return "apiVersion: v1\nkind: Job\nmetadata:\n  alias: " + alias + "\n" + trigger +
-		"steps:\n  - name: run\n    image: busybox:1.36.1\n    command: [\"sh\", \"-c\", \"echo ok\"]\n"
+		"steps:\n  - name: run\n    image: busybox:1.38.0\n    command: [\"sh\", \"-c\", \"echo ok\"]\n"
 }
 
 // allowlistMoveBeforeBatch moves alias out of the allowlist after the

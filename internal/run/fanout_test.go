@@ -48,7 +48,7 @@ func newFanOutFixture(t *testing.T, fo *jobdefschema.FanOut) *fanOutFixture {
 	atom := &models.Atom{
 		ID:      uuid.New(),
 		Engine:  models.AtomEngineDocker,
-		Image:   "alpine:3.23",
+		Image:   "alpine:3.25",
 		Command: `["echo","hi"]`,
 	}
 	require.NoError(t, db.Create(atom).Error)

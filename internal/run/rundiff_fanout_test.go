@@ -77,7 +77,7 @@ func TestDiffRuns_FanOutAlignsByPartitionValueNotIndex(t *testing.T) {
 
 	rows := func(partition, rowCount string) cache.HashInput {
 		return cache.HashInput{
-			TaskName: "process", Image: "alpine:3.23",
+			TaskName: "process", Image: "alpine:3.25",
 			PredecessorOutputs: map[string]map[string]string{"list": {"row_count": rowCount}},
 		}
 	}
@@ -134,7 +134,7 @@ func TestDiffRuns_UnfannedDiffReportsNoPartitionChurn(t *testing.T) {
 	rightRunID := seedRunDiffRun(t, db, jobID, base.Add(time.Hour), "cron", "nightly", nil)
 	taskID := seedRunDiffTask(t, db, jobID, "extract")
 
-	input := cache.HashInput{TaskName: "extract", Image: "alpine:3.23"}
+	input := cache.HashInput{TaskName: "extract", Image: "alpine:3.25"}
 	seedRunDiffTaskRun(t, db, leftRunID, taskID, 1, input, string(TaskStatusSucceeded), nil)
 	seedRunDiffTaskRun(t, db, rightRunID, taskID, 1, input, string(TaskStatusSucceeded), nil)
 

@@ -133,7 +133,7 @@ func TestComputeDescriptorHashFoldsTheRecordedMapping(t *testing.T) {
 	t.Parallel()
 	base := models.TaskExecutionDescriptor{
 		Baseline: models.TaskExecutionBaseline{JobAlias: "j", TaskName: "t"},
-		Runtime:  models.TaskExecutionRuntime{Engine: models.AtomEngineKubernetes, Image: "busybox:1.36.1"},
+		Runtime:  models.TaskExecutionRuntime{Engine: models.AtomEngineKubernetes, Image: "busybox:1.38.0"},
 	}
 	unmapped, err := computeDescriptorHash(base, nil, nil, nil)
 	require.NoError(t, err)

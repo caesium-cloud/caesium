@@ -14,7 +14,7 @@ func TestNewTerraformRoutesBothChildStreamsThroughSerializedWriter(t *testing.T)
 	executable := filepath.Join(dir, "terraform")
 	script := `#!/bin/sh
 if [ "$1" = "version" ]; then
- echo '{"terraform_version":"1.15.9","platform":"linux_amd64","provider_selections":{},"terraform_outdated":false}'
+ echo '{"terraform_version":"1.17.3","platform":"linux_amd64","provider_selections":{},"terraform_outdated":false}'
  exit 0
 fi
 (i=0; while [ "$i" -lt 300 ]; do echo child-stdout; i=$((i+1)); done) &

@@ -31,7 +31,7 @@ volumes:
 steps:
   - name: plan-access
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -46,7 +46,7 @@ steps:
 
   - name: write-cloud-report
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [plan-access]
     serviceAccountName: caesium-cloud-writer
     podAnnotations:

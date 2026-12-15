@@ -115,19 +115,19 @@ trigger:
   configuration: { cron: "*/5 * * * *", timezone: "UTC" }
 steps:
   - name: start
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "start"]
     next:
       - fanout-a
       - fanout-b
   - name: fanout-a
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "a"]
   - name: fanout-b
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "b"]
   - name: join
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["echo", "done"]
     dependsOn: ["fanout-a", "fanout-b"]
 `
@@ -216,10 +216,10 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: unsafe-by-default
-    image: alpine:3.23
+    image: alpine:3.25
   - name: step-safe
     replaySafe: true
-    image: alpine:3.23
+    image: alpine:3.25
 `
 	def, err := Parse([]byte(src))
 	require.NoError(t, err)
@@ -253,7 +253,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: extract
-    image: alpine:3.23
+    image: alpine:3.25
     rateLimit:
       resource: warehouse-api
       units: 2
@@ -285,7 +285,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: call
-    image: alpine:3.23
+    image: alpine:3.25
     rateLimit:
       resource: " api "
 `
@@ -696,9 +696,9 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut: {from: missing, maxPartitions: 10}
 `,
@@ -711,11 +711,11 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: other
-    image: alpine:3.23
+    image: alpine:3.25
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut: {from: other, maxPartitions: 10}
 `,
@@ -728,14 +728,14 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut: {from: list, maxPartitions: 10}
     next: [inner]
   - name: inner
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [process]
     fanOut: {from: process, maxPartitions: 10}
 `,
@@ -748,16 +748,16 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     next: [choose]
   - name: choose
     type: branch
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     next: [a]
     fanOut: {from: list, maxPartitions: 10}
   - name: a
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [choose]
 `,
 		"fanOut over-cap maxPartitions": `apiVersion: v1
@@ -769,9 +769,9 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut: {from: list, maxPartitions: 1025}
 `,
@@ -784,9 +784,9 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut: {from: list, maxPartitions: 10, env: CAESIUM_OUTPUT_LIST_X}
 `,
@@ -799,9 +799,9 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut: {from: list, maxPartitions: 10, env: CAESIUM_PARTITION_JSON}
 `,
@@ -814,9 +814,9 @@ trigger:
   configuration: {cron: "* * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut: {from: list}
 `,
@@ -851,12 +851,12 @@ volumes:
       kubernetes: {pvc: ci-shared-rwx}
 steps:
   - name: local
-    image: alpine:3.23
+    image: alpine:3.25
     volumeMounts:
       - {volume: work, path: /work}
   - name: cluster
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     serviceAccountName: step-deployer
     podAnnotations:
       purpose: deploy
@@ -907,10 +907,10 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut:
       from: list
@@ -940,10 +940,10 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: local
-    image: alpine:3.23
+    image: alpine:3.25
   - name: cluster
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     kueue:
       queueName: data-eng
 `
@@ -986,7 +986,7 @@ trigger:
 steps:
   - name: cluster
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     kueue:
       queueName: ` + name + `
 `
@@ -1006,7 +1006,7 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: build
-    image: alpine:3.23
+    image: alpine:3.25
     mounts:
       - {type: bind, source: /tmp/work, target: relative/work}
 `
@@ -1034,7 +1034,7 @@ volumes:
 steps:
   - name: cluster
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     volumeMounts:
       - {volume: nfs-data, path: /data}
 `
@@ -1056,7 +1056,7 @@ func TestStepUnmarshalJSONIncludesVolumeAndIdentityFields(t *testing.T) {
 	raw := []byte(`{
 		"name": "apply",
 		"engine": "kubernetes",
-		"image": "alpine:3.23",
+		"image": "alpine:3.25",
 		"serviceAccountName": "deployer",
 		"podAnnotations": {"iam": "enabled"},
 		"automountServiceAccountToken": false,
@@ -1164,7 +1164,7 @@ trigger:
   configuration: {}
 steps:
   - name: build
-    image: alpine:3.23
+    image: alpine:3.25
     datasets:
       consumes: [raw.vendor_x]
       produces:
@@ -1208,7 +1208,7 @@ trigger:
   configuration: {}
 steps:
   - name: build
-    image: alpine:3.23
+    image: alpine:3.25
     datasets:
       produces:
         - name: mart.vendor_x
@@ -1221,7 +1221,7 @@ steps:
 
 func TestStepUnmarshalJSONAppliesDefaults(t *testing.T) {
 	var step Step
-	err := json.Unmarshal([]byte(`{"name":"emit","image":"alpine:3.23","command":["echo","ok"]}`), &step)
+	err := json.Unmarshal([]byte(`{"name":"emit","image":"alpine:3.25","command":["echo","ok"]}`), &step)
 	if err != nil {
 		t.Fatalf("json unmarshal failed: %v", err)
 	}
@@ -1272,7 +1272,7 @@ func TestStepUnmarshalJSONEdgeForms(t *testing.T) {
 
 func TestStepUnmarshalJSONPreservesFalseCacheOverride(t *testing.T) {
 	var step Step
-	err := json.Unmarshal([]byte(`{"name":"emit","image":"alpine:3.23","cache":false}`), &step)
+	err := json.Unmarshal([]byte(`{"name":"emit","image":"alpine:3.25","cache":false}`), &step)
 	if err != nil {
 		t.Fatalf("json unmarshal failed: %v", err)
 	}
@@ -1301,7 +1301,7 @@ func TestMarshalPreservesFalseCacheOverrides(t *testing.T) {
 		Steps: []Step{
 			{
 				Name:  "step-a",
-				Image: "alpine:3.23",
+				Image: "alpine:3.25",
 				Cache: false,
 			},
 		},
@@ -1356,10 +1356,10 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut:
       from: "  list  "
@@ -1386,10 +1386,10 @@ trigger:
   configuration: {cron: "0 * * * *"}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list]
     fanOut:
       from: "list\t"
@@ -1409,7 +1409,7 @@ steps:
 func TestMetadataNamespaceValidation(t *testing.T) {
 	for _, namespace := range []string{"", "default", "marketing", "team-7", "0", strings.Repeat("a", 63)} {
 		t.Run("valid_"+namespace, func(t *testing.T) {
-			def := &Definition{APIVersion: "v1", Kind: "Job", Metadata: Metadata{Alias: "ns", Namespace: namespace}, Trigger: Trigger{Type: "http", Configuration: map[string]any{"path": "/ns"}}, Steps: []Step{{Name: "step", Type: StepTypeTask, Image: "alpine:3.23", Engine: EngineDocker}}}
+			def := &Definition{APIVersion: "v1", Kind: "Job", Metadata: Metadata{Alias: "ns", Namespace: namespace}, Trigger: Trigger{Type: "http", Configuration: map[string]any{"path": "/ns"}}, Steps: []Step{{Name: "step", Type: StepTypeTask, Image: "alpine:3.25", Engine: EngineDocker}}}
 			require.NoError(t, def.Validate())
 			if namespace == "" {
 				require.Equal(t, DefaultNamespace, def.Metadata.Namespace)
@@ -1434,15 +1434,15 @@ metadata: {alias: fanout-match}
 trigger: {type: cron, configuration: {cron: "0 * * * *"}}
 steps:
   - name: list
-    image: alpine:3.23
+    image: alpine:3.25
   - name: other
-    image: alpine:3.23
+    image: alpine:3.25
   - name: plan
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list, other]
     fanOut: {from: list, maxPartitions: 8}
   - name: apply
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [list, other, plan]
     fanOut: {from: list, matchFrom: " plan ", maxPartitions: 8}
 `

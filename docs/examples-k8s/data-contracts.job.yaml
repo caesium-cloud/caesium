@@ -19,7 +19,7 @@ trigger:
 steps:
   - name: extract
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     outputSchema:
       type: object
       properties:
@@ -39,7 +39,7 @@ steps:
 
   - name: transform
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [extract]
     inputSchema:
       extract:
@@ -66,7 +66,7 @@ steps:
 
   - name: load
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [transform]
     inputSchema:
       transform:
@@ -91,7 +91,7 @@ steps:
 
   - name: notify
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     dependsOn: [load]
     command:
       - sh

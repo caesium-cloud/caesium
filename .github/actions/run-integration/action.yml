@@ -67,7 +67,7 @@ runs:
         set -euo pipefail
         # Pull pinned task images via Google's Docker Hub mirror first so
         # integration shards do not trip anonymous Docker Hub 429 rate limits.
-        for image in alpine:3.23 busybox:1.36.1; do
+        for image in alpine:3.25 busybox:1.38.0; do
           if docker image inspect "$image" >/dev/null 2>&1; then
             continue
           fi

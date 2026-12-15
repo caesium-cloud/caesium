@@ -120,7 +120,7 @@ func insertPendingTask(t *testing.T, store *run.Store, runID, taskID uuid.UUID) 
 		TaskID:                  taskID,
 		AtomID:                  uuid.New(),
 		Engine:                  "docker",
-		Image:                   "busybox:1.36.1", // pinned to pass guardrails check
+		Image:                   "busybox:1.38.0", // pinned to pass guardrails check
 		Command:                 "[]",
 		Status:                  string(run.TaskStatusPending),
 		ClaimedBy:               "",

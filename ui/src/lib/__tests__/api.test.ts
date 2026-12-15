@@ -140,7 +140,7 @@ volumes:
 steps:
   - name: run
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     serviceAccountName: caesium-writer
     volumeMounts:
       - {volume: workspace, path: /workspace, readOnly: true}
@@ -192,7 +192,7 @@ trigger:
     cron: "0 * * * *"
 steps:
   - name: run
-    image: alpine:3.23
+    image: alpine:3.25
 `, {
       dataset: 'producer.output.customer_id',
       reason: 'accepted by reporting',

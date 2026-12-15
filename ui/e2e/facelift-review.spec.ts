@@ -9,7 +9,7 @@ async function parameterizedRun(request: Parameters<typeof applyDefinitions>[0])
   await applyDefinitions(request, {
     apiVersion: "v1", kind: "Job", metadata: { alias },
     trigger: { type: "cron", configuration: { cron: "0 0 1 1 *" } },
-    steps: [{ name: "Extract_Case", image: "alpine:3.23", command: ["sh", "-c", 'echo "##caesium::output {\\"mode\\":\\"$CAESIUM_PARAM_MODE\\"}"'] }],
+    steps: [{ name: "Extract_Case", image: "alpine:3.25", command: ["sh", "-c", 'echo "##caesium::output {\\"mode\\":\\"$CAESIUM_PARAM_MODE\\"}"'] }],
   });
   const job = await findJobByAlias(request, alias);
   await triggerJob(request, job.id, { mode: "specific" });

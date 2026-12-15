@@ -10,7 +10,7 @@ function task(status: string): TaskRun {
     task_id: `${status}-task`,
     atom_id: "atom-1",
     engine: "docker",
-    image: "alpine:3.23",
+    image: "alpine:3.25",
     command: ["true"],
     status,
     created_at: "2026-07-07T00:00:00Z",

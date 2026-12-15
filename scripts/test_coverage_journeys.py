@@ -527,7 +527,7 @@ printf 'runner_name_length=%s\nremoval_attempts=%s\n' "${#full_runner_name}" "$a
         raw = self.pair('semantic-raw-' + str(len(list(self.tmp.iterdir()))))
         args = SimpleNamespace(name=CID, owner=OWNER, run_id='owned', image=IMAGE,
             provider_id=provider_id, provider_image=provider_image, builder_image=builder,
-            platform='linux/amd64', task_image='alpine:3.23', task_image_id=task_image_id,
+            platform='linux/amd64', task_image='alpine:3.25', task_image_id=task_image_id,
             key_file=str(secret), config=str(config), raw_dir=str(raw))
         inspections = {CID: 0, provider_id: 0}
         def inspect(*values, **kwargs):
@@ -591,11 +591,11 @@ printf 'runner_name_length=%s\nremoval_attempts=%s\n' "${#full_runner_name}" "$a
             nonlocal approved
             http_calls.append((method, path))
             if path == '/health':
-                return {'ready': True, 'sdk': '1.49.0', 'cli': '1.9.1', 'server': 'other' if fault == 'matrix' else '1.32.0'}
+                return {'ready': True, 'sdk': '1.53.0', 'cli': '1.9.1', 'server': 'other' if fault == 'matrix' else '1.32.0'}
             if path == '/evidence':
                 return copy.deepcopy(events)
             if path == '/v1/jobdefs/apply':
-                self.assertEqual([entry['steps'][0]['image'] for entry in body['definitions']], ['alpine:3.23'] * 2)
+                self.assertEqual([entry['steps'][0]['image'] for entry in body['definitions']], ['alpine:3.25'] * 2)
                 return {'applied': 2}
             if path == '/v1/jobs?limit=100':
                 return [{'alias': alias, 'id': identity} for alias, identity in jobs.items()]
@@ -1035,28 +1035,28 @@ cleanup_coverage_journeys
         for config, index in ((CONFIG, INDEX), (CONFIG, CONFIG)):
             c = self.collector()
             inputs = {'schema_version': 1, 'platform': c.platform, 'docker_socket': c.docker_socket,
-              'task_image_id': config, 'task_image_ref': 'alpine:3.23', 'task_archive': '/owned/archive',
+              'task_image_id': config, 'task_image_ref': 'alpine:3.25', 'task_archive': '/owned/archive',
               'task_archive_sha256': 'f' * 64, 'podman_privileged_approved': True, 'task_docker_image_id': index}
             data = json.dumps(inputs).encode(); c.backend_inputs_path.write_bytes(data)
             c.backend_inputs_sha256 = hashlib.sha256(data).hexdigest()
-            c.docker_stdout = lambda *args: json.dumps([{'Id': index, 'Os': 'linux', 'Architecture': 'arm64', 'RepoTags': ['alpine:3.23']}])
+            c.docker_stdout = lambda *args: json.dumps([{'Id': index, 'Os': 'linux', 'Architecture': 'arm64', 'RepoTags': ['alpine:3.25']}])
             checked = []
             with patch.object(b, 'backend_module', return_value=SimpleNamespace(archive_identity=lambda *args: checked.append(args))):
                 c.load_backend_prerequisites()
             self.assertEqual((c.task_image_id, c.task_docker_image_id), (config, index))
             self.assertEqual(checked[0][2], config)
-            c.docker_stdout = lambda *args: json.dumps([{'Id': IMAGE, 'Os': 'linux', 'Architecture': 'arm64', 'RepoTags': ['alpine:3.23']}])
+            c.docker_stdout = lambda *args: json.dumps([{'Id': IMAGE, 'Os': 'linux', 'Architecture': 'arm64', 'RepoTags': ['alpine:3.25']}])
             with patch.object(b, 'backend_module', return_value=SimpleNamespace(archive_identity=lambda *args: None)):
                 with self.assertRaises(b.JourneyError): c.load_backend_prerequisites()
 
     def test_native_running_and_exact_local_cause(self):
-        c = self.collector(); c.task_image_id, c.task_docker_image_id, c.task_image_ref = CONFIG, INDEX, 'alpine:3.23'
+        c = self.collector(); c.task_image_id, c.task_docker_image_id, c.task_image_ref = CONFIG, INDEX, 'alpine:3.25'
         c.shutdown_job = {'runtime_id': CID, 'run_id': RUN, 'task_id': TASK}
         c.shutdown_control_dir = self.tmp / 'native-shutdown-control'
         c.shutdown_control_dir.mkdir()
         c.shutdown_control_mount_source_sha256 = hashlib.sha256(str(c.shutdown_control_dir.resolve()).encode()).hexdigest()
         info = {'Id': CID, 'Image': INDEX, 'Name': '/' + TASK + '-' + RUN, 'RestartCount': 0,
-          'Config': {'Image': 'alpine:3.23', 'Cmd': ['sh', '-c', c.shutdown_command()]},
+          'Config': {'Image': 'alpine:3.25', 'Cmd': ['sh', '-c', c.shutdown_command()]},
           'Mounts': [{'Type': 'bind', 'Source': str(c.shutdown_control_dir.resolve()),
                       'Destination': '/caesium-shutdown-control', 'Mode': '', 'RW': False}],
           'State': {'Running': True, 'Restarting': False, 'OOMKilled': False}}
@@ -1142,7 +1142,7 @@ cleanup_coverage_journeys
     def restart_collector(self, label):
         """A collector at generation 2's boot, with the shutdown task's identity."""
         c = self.collector()
-        c.task_image_id, c.task_docker_image_id, c.task_image_ref = CONFIG, INDEX, 'alpine:3.23'
+        c.task_image_id, c.task_docker_image_id, c.task_image_ref = CONFIG, INDEX, 'alpine:3.25'
         c.shutdown_control_dir = self.tmp / label
         c.shutdown_control_dir.mkdir()
         c.shutdown_release_path = c.shutdown_control_dir / 'release'
@@ -1391,7 +1391,7 @@ cleanup_coverage_journeys
 
     def test_release_marker_is_one_shot_and_uses_expected_bytes(self):
         c = self.collector()
-        c.task_image_id, c.task_docker_image_id, c.task_image_ref = CONFIG, INDEX, 'alpine:3.23'
+        c.task_image_id, c.task_docker_image_id, c.task_image_ref = CONFIG, INDEX, 'alpine:3.25'
         c.run_id = 'owned'
         c.shutdown_control_dir = self.tmp / 'shutdown-control'
         c.shutdown_control_dir.mkdir()
@@ -1629,10 +1629,10 @@ if cleanup_coverage_journeys; then exit 9; fi
                 "control_mount_destination": "/caesium-shutdown-control", "control_mount_read_only": True}}
         original = {"complete": True, "missing": False, "killed": False, "candidate_sha": OWNER, "image_id": IMAGE,
             "collector_run_id": collector_run_id,
-            "task_image_id": CONFIG, "task_docker_image_id": INDEX, "task_image_ref": "alpine:3.23",
+            "task_image_id": CONFIG, "task_docker_image_id": INDEX, "task_image_ref": "alpine:3.25",
             "server_generations": processes[3:], "cli_processes": processes[:3], "shutdown_cancellation": shutdown}
         inputs = self.tmp / "inputs.json"
-        inputs.write_text(json.dumps({"task_image_id": CONFIG, "task_docker_image_id": INDEX, "task_image_ref": "alpine:3.23"}))
+        inputs.write_text(json.dumps({"task_image_id": CONFIG, "task_docker_image_id": INDEX, "task_image_ref": "alpine:3.25"}))
         digest = hashlib.sha256(inputs.read_bytes()).hexdigest(); original["backend_inputs_sha256"] = digest
         source = (ROOT / "scripts/coverage-journeys.sh").read_text()
         start = source.index('import datetime\nimport hashlib', source.index('local sso_record='))

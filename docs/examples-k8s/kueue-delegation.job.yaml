@@ -21,13 +21,13 @@ steps:
   # hash, so re-queuing a task never busts its cache.
   - name: extract
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo extracting data"]
     kueue:
       queueName: data-eng
   - name: train
     engine: kubernetes
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo training on GPU quota gated by Kueue"]
     kueue:
       queueName: gpu-shared

@@ -53,13 +53,13 @@ func seedLineageRun(t *testing.T, db *gorm.DB, alias, namespace string, inputs, 
 	require.NoError(t, db.Create(&trigger).Error)
 	job := models.Job{ID: uuid.New(), Alias: alias, Namespace: namespace, TriggerID: trigger.ID}
 	require.NoError(t, db.Create(&job).Error)
-	atom := models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.36.1"}
+	atom := models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "busybox:1.38.0"}
 	require.NoError(t, db.Create(&atom).Error)
 	task := models.Task{ID: uuid.New(), JobID: job.ID, AtomID: atom.ID, Name: "step"}
 	require.NoError(t, db.Create(&task).Error)
 	run := models.JobRun{ID: uuid.New(), JobID: job.ID, TriggerID: trigger.ID, Namespace: namespace, Status: "succeeded", StartedAt: at}
 	require.NoError(t, db.Create(&run).Error)
-	taskRun := models.TaskRun{ID: uuid.New(), JobRunID: run.ID, TaskID: task.ID, AtomID: atom.ID, Engine: models.AtomEngineDocker, Image: "busybox:1.36.1", Command: "[]", Status: "succeeded"}
+	taskRun := models.TaskRun{ID: uuid.New(), JobRunID: run.ID, TaskID: task.ID, AtomID: atom.ID, Engine: models.AtomEngineDocker, Image: "busybox:1.38.0", Command: "[]", Status: "succeeded"}
 	require.NoError(t, db.Create(&taskRun).Error)
 	for direction, names := range map[string][]string{"input": inputs, "output": outputs} {
 		for _, name := range names {

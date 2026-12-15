@@ -57,7 +57,7 @@ trigger:
     cron: "0 6 * * *"
 steps:
   - name: load
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["true"]
 ---
 apiVersion: v1
@@ -70,7 +70,7 @@ trigger:
     cron: "0 * * * *"
 steps:
   - name: load
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["true"]
 `
 
@@ -84,7 +84,7 @@ trigger:
     cron: "0 6 * * *"
 steps:
   - name: load
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["sh", "-c", "exit 0"]
 `
 
@@ -1677,7 +1677,7 @@ trigger:
     cron: "0 6 * * *"
 steps:
   - name: load
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["true"]
     env:
       REGION: eu
@@ -1688,7 +1688,7 @@ steps:
         target: /in
     next: [publish]
   - name: publish
-    image: busybox:1.36.1
+    image: busybox:1.38.0
     command: ["true"]
 `
 

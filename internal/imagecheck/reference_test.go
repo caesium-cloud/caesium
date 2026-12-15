@@ -12,7 +12,7 @@ func TestPinReference(t *testing.T) {
 	const other = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	assert.Equal(t, "registry.example.com/app:v1@"+digest, PinReference("registry.example.com/app:v1", digest))
-	assert.Equal(t, "alpine:3.23@"+digest, PinReference("alpine:3.23", digest))
+	assert.Equal(t, "alpine:3.25@"+digest, PinReference("alpine:3.25", digest))
 	assert.Equal(t, "registry.example.com/app:v1@"+digest, PinReference("registry.example.com/app:v1@"+other, digest),
 		"a previously pinned digest is replaced with the resolved one")
 	assert.Equal(t, "registry.example.com/app:v1@"+digest, PinReference("registry.example.com/app:v1@"+digest, digest))
@@ -20,7 +20,7 @@ func TestPinReference(t *testing.T) {
 		"an unresolved digest must leave the mutable tag alone")
 	assert.Equal(t, "registry.example.com/app:v1", PinReference("registry.example.com/app:v1", "sha256:short"))
 	assert.Equal(t, "", PinReference("", digest))
-	assert.Equal(t, "alpine:3.23@"+digest, PinReference("  alpine:3.23  ", "  "+digest+"  "))
+	assert.Equal(t, "alpine:3.25@"+digest, PinReference("  alpine:3.25  ", "  "+digest+"  "))
 }
 
 func TestPinReference_LocalImageID(t *testing.T) {

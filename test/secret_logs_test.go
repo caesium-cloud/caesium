@@ -29,7 +29,7 @@ trigger:
     cron: "0 0 31 2 *"
 steps:
   - name: succeeds
-    image: alpine:3.23
+    image: alpine:3.25
     command:
       - sh
       - -c
@@ -43,7 +43,7 @@ steps:
     env:
       QA_SECRET: %s
   - name: fails
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "printf 'failed-secret=%%s\\n' \"$QA_SECRET\"; exit 9"]
     env:
       QA_SECRET: %s
@@ -125,11 +125,11 @@ trigger:
     cron: "0 0 31 2 *"
 steps:
   - name: discover
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "echo '##caesium::partitions [\"east\",\"west\"]'"]
     next: [process]
   - name: process
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "printf 'partition=%%s secret=%%s\\n' \"$CAESIUM_PARTITION\" \"$QA_SECRET\""]
     env:
       QA_SECRET: %s
@@ -174,7 +174,7 @@ trigger:
     cron: "0 0 31 2 *"
 steps:
   - name: protected
-    image: alpine:3.23
+    image: alpine:3.25
     command: ["sh", "-c", "printf 'viewer-secret=%%s\\n' \"$QA_SECRET\""]
     env:
       QA_SECRET: %s
