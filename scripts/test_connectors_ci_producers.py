@@ -475,7 +475,21 @@ class ProducerHandoffTests(unittest.TestCase):
             self.assertIn('page=2', get.call_args.args[0])
         for last in (dict(total_count=101, jobs=[]), dict(total_count=101, jobs=[dict(id=1)])):
             with patch.object(client, 'get', side_effect=[pages[0], last]), self.assertRaises(MOD.Invalid):
-                client.pages('endpoint', 'jobs')
+                client.pages('endpoint', 'jobs', retries=0)
+
+        # Transient mid-pagination growth: page 1 sees 100 items, page 2 sees total_count=102
+        # with only 1 item, then the retry sees a consistent 102-item snapshot.
+        skewed = [pages[0], dict(total_count=102, jobs=[dict(id=101)])]
+        stable = [dict(total_count=102, jobs=[dict(id=i) for i in range(1, 101)]),
+                  dict(total_count=102, jobs=[dict(id=101), dict(id=102)])]
+        with patch.object(client, 'get', side_effect=skewed + stable), patch.object(MOD.time, 'sleep') as sleep:
+            self.assertEqual(len(client.pages('endpoint', 'jobs', retries=2)), 102)
+            sleep.assert_called_once()
+
+        # Persistent skew still fails closed after exhausting retries.
+        with patch.object(client, 'get', side_effect=skewed * 2), patch.object(MOD.time, 'sleep'), \
+                self.assertRaisesRegex(MOD.Invalid, '^producer API pagination is incomplete$'):
+            client.pages('endpoint', 'jobs', retries=1)
 
     def test_request_limits_and_token_isolation_for_image_loader(self):
         client = MOD.Client(EXPECTED, MOD.time.monotonic()+1800)

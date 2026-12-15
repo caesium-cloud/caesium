@@ -61,6 +61,33 @@ runs:
       if: ${{ always() && inputs.verify-native-stress == 'true' && steps.native_stress.outcome != 'skipped' }}
       shell: bash
       run: sudo -n --preserve-env=GITHUB_SHA,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT python3 scripts/collect-stress-host-diagnostics.py --smoke-log "$RUNNER_TEMP/stress-smoke.log" --since "$(cat "$RUNNER_TEMP/stress-smoke.since")"
+    - name: Pre-load base task images
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Pull pinned task images via Google's Docker Hub mirror first so
+        # integration shards do not trip anonymous Docker Hub 429 rate limits.
+        for image in alpine:3.23 busybox:1.36.1; do
+          if docker image inspect "$image" >/dev/null 2>&1; then
+            continue
+          fi
+          pulled=false
+          for attempt in 1 2 3; do
+            if docker pull "mirror.gcr.io/library/$image" && docker tag "mirror.gcr.io/library/$image" "$image"; then
+              pulled=true
+              break
+            fi
+            if docker pull "$image"; then
+              pulled=true
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          if [ "$pulled" != "true" ]; then
+            echo "::error::failed to pre-load base task image $image"
+            exit 1
+          fi
+        done
     - name: Run ${{ inputs.recipe }}
       shell: bash
       env:

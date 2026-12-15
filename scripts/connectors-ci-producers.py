@@ -169,22 +169,33 @@ class Client:
         except (ValueError, UnicodeError):
             raise Invalid('producer API response is invalid') from None
 
-    def pages(self, endpoint, key):
-        rows, ids = [], set()
-        for page in range(1, 1001):
-            data = self.get(endpoint + ('&' if '?' in endpoint else '?') + f'per_page=100&page={page}')
-            require(isinstance(data, dict) and type(data.get('total_count')) is int and data['total_count'] >= 0
-                    and isinstance(data.get(key), list), 'producer API pagination is invalid')
-            batch = data[key]
-            require(len(batch) <= 100, 'producer API pagination is invalid')
-            for row in batch:
-                require(isinstance(row, dict) and positive(row.get('id')) and row['id'] not in ids,
-                        'producer API IDs are ambiguous')
-                ids.add(row['id']); rows.append(row)
-            if len(batch) < 100:
-                require(len(rows) == data['total_count'], 'producer API pagination is incomplete')
-                return rows
-        raise Invalid('producer API pagination is excessive')
+    def pages(self, endpoint, key, *, retries=3):
+        # On large runs (e.g. v* tags spanning ci.yml + qualification-lanes.yml),
+        # jobs or artifacts can be appended between page 1 and page 2 so
+        # `total_count` grows mid-pagination. Retry the full pass a few times
+        # before failing closed on an inconsistent snapshot.
+        for attempt in range(retries + 1):
+            rows, ids = [], set()
+            complete = False
+            for page in range(1, 1001):
+                data = self.get(endpoint + ('&' if '?' in endpoint else '?') + f'per_page=100&page={page}')
+                require(isinstance(data, dict) and type(data.get('total_count')) is int and data['total_count'] >= 0
+                        and isinstance(data.get(key), list), 'producer API pagination is invalid')
+                batch = data[key]
+                require(len(batch) <= 100, 'producer API pagination is invalid')
+                for row in batch:
+                    require(isinstance(row, dict) and positive(row.get('id')) and row['id'] not in ids,
+                            'producer API IDs are ambiguous')
+                    ids.add(row['id']); rows.append(row)
+                if len(batch) < 100:
+                    if len(rows) == data['total_count']:
+                        return rows
+                    complete = True
+                    break
+            require(complete, 'producer API pagination is excessive')
+            if attempt < retries:
+                time.sleep(min(2.0 * (attempt + 1), self.remaining(10)))
+        raise Invalid('producer API pagination is incomplete')
 
 
 def validate_run(run, expected):
