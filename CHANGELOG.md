@@ -9,6 +9,12 @@ when a release PR is merged (see [RELEASING.md](RELEASING.md)); do not edit
 released sections by hand. Behavior changes that need operator action are
 described in [docs/upgrade-notes.md](docs/upgrade-notes.md).
 
+## [1.1.0](https://github.com/caesium-cloud/caesium/compare/v1.0.0...v1.1.0) (2026-12-15)
+
+### Added
+
+* **helm:** make all chart images and pull secrets configurable ([#809](https://github.com/caesium-cloud/caesium/issues/809)) ([a06d8c0](https://github.com/caesium-cloud/caesium/commit/a06d8c0c641e3b205ac8b873da4ee78d5086e625))
+
 ## [1.0.0](https://github.com/caesium-cloud/caesium/compare/v0.1.0...v1.0.0) (2026-12-14)
 
 First stable release. The job schema (`apiVersion: v1`), the REST API, the CLI,
