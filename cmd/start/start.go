@@ -27,6 +27,7 @@ import (
 	authoidc "github.com/caesium-cloud/caesium/internal/auth/oidc"
 	"github.com/caesium-cloud/caesium/internal/auth/policy"
 	authsaml "github.com/caesium-cloud/caesium/internal/auth/saml"
+	"github.com/caesium-cloud/caesium/internal/cache"
 	connectorcore "github.com/caesium-cloud/caesium/internal/connector"
 	"github.com/caesium-cloud/caesium/internal/dispatch"
 	dispatchpki "github.com/caesium-cloud/caesium/internal/dispatch/pki"
@@ -430,10 +431,12 @@ func start(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	configureRuntimeProfiles(vars)
 	ctx, cancelFunc := context.WithCancel(context.Background())
 	supervisor := runlife.New(context.WithoutCancel(ctx))
 	ctx = runlife.WithSupervisor(ctx, supervisor)
 	var internalSrv *dispatch.InternalServer
+	var pprofSrv *pprofServer
 	shutdownCoordinator := newShutdownCoordinator(shutdownConfig{
 		cancel:      cancelFunc,
 		supervisor:  supervisor,
@@ -443,6 +446,9 @@ func start(cmd *cobra.Command, args []string) error {
 				return nil
 			}
 			return internalSrv.Shutdown(ctx)
+		},
+		pprofShutdown: func(ctx context.Context) error {
+			return pprofSrv.Shutdown(ctx)
 		},
 	})
 	deactivateShutdown := activateShutdownCoordinator(shutdownCoordinator)
@@ -491,6 +497,19 @@ func start(cmd *cobra.Command, args []string) error {
 		}
 	})
 
+	if strings.TrimSpace(vars.PprofAddr) != "" {
+		var err error
+		pprofSrv, err = startPprofServer(ctx, vars.PprofAddr)
+		if err != nil {
+			return fmt.Errorf("start pprof listener: %w", err)
+		}
+		runAsync(func() {
+			if err := pprofSrv.Serve(); err != nil && ctx.Err() == nil {
+				reportErr(err)
+			}
+		})
+	}
+
 	log.Info("migrating database")
 	if err := db.Migrate(); err != nil {
 		log.Fatal("database migration failure", "error", err)
@@ -512,6 +531,9 @@ func start(cmd *cobra.Command, args []string) error {
 		// are held would otherwise report zero until the next open or release
 		// moved it.
 		run.SyncDatasetHoldsActive(ctx, db.Connection())
+	}
+	if vars.CacheEnabled {
+		cache.SyncEntriesMetric(ctx, db.Connection())
 	}
 	if vars.RateLimitPrunerEnabled {
 		runAsync(func() {

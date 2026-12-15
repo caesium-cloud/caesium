@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/caesium-cloud/caesium/pkg/dbtrace"
@@ -106,8 +107,29 @@ func databaseNameFromDSN(dsn string) string {
 	return name
 }
 
+const (
+	unknownDataTypeInitialBurst = 5
+	unknownDataTypeSampleEvery  = 500
+)
+
+var unknownDataTypeWarnings atomic.Uint64
+
+func shouldLogDqliteWarning(level client.LogLevel, msg string) (emit bool, suppressed uint64) {
+	if level != client.LogWarn || !isUnknownDataTypeWarning(msg) {
+		return true, 0
+	}
+	n := unknownDataTypeWarnings.Add(1)
+	if n <= unknownDataTypeInitialBurst {
+		return true, 0
+	}
+	if (n-unknownDataTypeInitialBurst)%unknownDataTypeSampleEvery == 0 {
+		return true, unknownDataTypeSampleEvery - 1
+	}
+	return false, 0
+}
+
 func dqliteLogFields(level client.LogLevel, msg string) []any {
-	fields := []any{"msg", msg, "source", "dqlite"}
+	fields := []any{"dqlite_msg", msg, "source", "dqlite"}
 	if level == client.LogWarn && isUnknownDataTypeWarning(msg) {
 		fields = append(fields, "recent_db_statements", dbtrace.Recent(8))
 	}

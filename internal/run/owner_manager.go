@@ -300,6 +300,10 @@ func (m *OwnerManager) Recover(runID uuid.UUID, generation int64) (RecoveryResul
 // recovered run finalization fences its terminal write to the live lease row
 // for (ownerNode, generation).
 func (m *OwnerManager) RecoverForOwner(runID uuid.UUID, ownerNode string, generation int64) (RecoveryResult, error) {
+	start := time.Now()
+	defer func() {
+		metrics.OwnerRecoveryDurationSeconds.Observe(time.Since(start).Seconds())
+	}()
 	if ownerNode == "" {
 		ownerNode = m.ownerNode
 	}
@@ -804,6 +808,10 @@ func (m *OwnerManager) CompleteInstance(runID, taskID, taskRunID uuid.UUID, stat
 // owner_not_ready and the worker retries once recovery publishes the new
 // generation.
 func (m *OwnerManager) CompleteInstanceForGeneration(runID, taskID, taskRunID uuid.UUID, ownerGeneration int64, status TaskStatus, result, errMsg, claimedBy string, output map[string]string, branchSelections []string, partitions []pkgtask.Partition) (CompleteResult, error) {
+	start := time.Now()
+	defer func() {
+		metrics.OwnerCompleteDurationSeconds.Observe(time.Since(start).Seconds())
+	}()
 	or, ok := m.get(runID)
 	if !ok || (ownerGeneration > 0 && or.gen != ownerGeneration) {
 		return CompleteResult{Owned: false}, nil

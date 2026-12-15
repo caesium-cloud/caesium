@@ -92,9 +92,10 @@ func busyRetryPolicy(backoffs []time.Duration, wait func(context.Context, time.D
 // INSERT/UPDATE/DELETE is atomic in SQLite/dqlite regardless of an enclosing
 // BEGIN/COMMIT), so they are retried safely too.
 type retryConnPool struct {
-	pool     gorm.ConnPool
-	backoffs []time.Duration
-	wait     func(context.Context, time.Duration) error
+	pool      gorm.ConnPool
+	poolLabel string
+	backoffs  []time.Duration
+	wait      func(context.Context, time.Duration) error
 }
 
 // Compile-time assertions that the decorator satisfies the interfaces GORM
@@ -106,7 +107,59 @@ var (
 )
 
 func newRetryConnPool(pool gorm.ConnPool) *retryConnPool {
-	return &retryConnPool{pool: pool, backoffs: BusyRetryBackoffs, wait: sleepRetry}
+	return newLabeledRetryConnPool(pool, "default")
+}
+
+func newLabeledRetryConnPool(pool gorm.ConnPool, label string) *retryConnPool {
+	if label == "" {
+		label = "default"
+	}
+	return &retryConnPool{pool: pool, poolLabel: label, backoffs: BusyRetryBackoffs, wait: sleepRetry}
+}
+
+func (p *retryConnPool) label() string {
+	if p.poolLabel == "" {
+		return "default"
+	}
+	return p.poolLabel
+}
+
+func observeDBOp(pool, op string, elapsed time.Duration) {
+	metrics.DBPoolStatementsTotal.WithLabelValues(pool, op).Inc()
+	metrics.DBQueryDurationSeconds.WithLabelValues(pool, op).Observe(elapsed.Seconds())
+}
+
+func classifySQLOp(query string) string {
+	q := strings.TrimSpace(query)
+	switch {
+	case hasSQLKeyword(q, "SELECT"):
+		return "select"
+	case hasSQLKeyword(q, "INSERT"):
+		return "insert"
+	case hasSQLKeyword(q, "UPDATE"):
+		return "update"
+	case hasSQLKeyword(q, "DELETE"):
+		return "delete"
+	case hasSQLKeyword(q, "BEGIN"):
+		return "begin"
+	default:
+		return "other"
+	}
+}
+
+func hasSQLKeyword(query, keyword string) bool {
+	if len(query) < len(keyword) || !strings.EqualFold(query[:len(keyword)], keyword) {
+		return false
+	}
+	if len(query) == len(keyword) {
+		return true
+	}
+	switch query[len(keyword)] {
+	case ' ', '\t', '\n', '\r', '\f', '\v', '(', ';':
+		return true
+	default:
+		return false
+	}
 }
 
 // retry runs fn, retrying on transient contention with bounded backoff+jitter.
@@ -141,10 +194,12 @@ func (p *retryConnPool) ExecContext(ctx context.Context, query string, args ...a
 		res sql.Result
 		err error
 	)
+	start := time.Now()
 	err = p.retry(ctx, func() error {
 		res, err = p.pool.ExecContext(ctx, query, args...)
 		return err
 	})
+	observeDBOp(p.label(), classifySQLOp(query), time.Since(start))
 	return res, err
 }
 
@@ -153,10 +208,12 @@ func (p *retryConnPool) QueryContext(ctx context.Context, query string, args ...
 		rows *sql.Rows
 		err  error
 	)
+	start := time.Now()
 	err = p.retry(ctx, func() error {
 		rows, err = p.pool.QueryContext(ctx, query, args...)
 		return err
 	})
+	observeDBOp(p.label(), classifySQLOp(query), time.Since(start))
 	return rows, err
 }
 
@@ -173,7 +230,10 @@ func (p *retryConnPool) QueryRowContext(ctx context.Context, query string, args 
 	// Those run at startup against low-contention metadata, before the server
 	// takes traffic. Every hot-path read goes through QueryContext (First/Take/
 	// Find/Scan all use it), which IS retried above.
-	return p.pool.QueryRowContext(ctx, query, args...)
+	start := time.Now()
+	row := p.pool.QueryRowContext(ctx, query, args...)
+	observeDBOp(p.label(), classifySQLOp(query), time.Since(start))
+	return row
 }
 
 // BeginTx retries acquisition/BEGIN only. A pinned connection keeps failed
@@ -185,11 +245,17 @@ func (p *retryConnPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.
 		return nil, err
 	}
 	var tx gorm.ConnPool
+	start := time.Now()
 	err = p.retry(ctx, func() error {
 		var beginErr error
 		tx, beginErr = beginGuardedTransaction(ctx, pool, opts)
 		return beginErr
 	})
+	label := p.label()
+	if guard, ok := tx.(*guardedTx); ok {
+		guard.poolLabel = label
+	}
+	observeDBOp(label, "begin", time.Since(start))
 	return tx, err
 }
 
@@ -296,8 +362,8 @@ var (
 
 func newRWSplitConnPool(writePool, readPool gorm.ConnPool) *rwSplitConnPool {
 	return &rwSplitConnPool{
-		write: newRetryConnPool(writePool),
-		read:  newRetryConnPool(readPool),
+		write: newLabeledRetryConnPool(writePool, "write"),
+		read:  newLabeledRetryConnPool(readPool, "read"),
 	}
 }
 

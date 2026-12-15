@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "benchmarks": {
+    "packages": [
+      "./internal/run",
+      "./pkg/db",
+      "./pkg/log",
+      "./internal/event",
+      "./internal/runqueue"
+    ],
+    "pattern": "^(BenchmarkOwner|BenchmarkRecover|BenchmarkLoadRunTopologySequential32$|BenchmarkListRuns20$|BenchmarkDBLoggerTraceWarnFast$|BenchmarkLogDebugAtInfoLevel$|BenchmarkBusPublishLogChunkSubs100FilteredOut$|BenchmarkDequeuerIdleDrainOnce$)",
+    "benchtime": "100ms"
+  },
+  "metric_policy": {
+    "allocs/op": {
+      "slack_pct": 0.5,
+      "tighten_pct": 2.0,
+      "integer": true
+    },
+    "B/op": {
+      "slack_pct": 1.0,
+      "tighten_pct": 2.0,
+      "integer": true
+    },
+    "sql_stmts/op": {
+      "slack_pct": 0.0,
+      "tighten_min_drop": 1.0,
+      "integer": false
+    },
+    "sql_writes/op": {
+      "slack_pct": 0.0,
+      "tighten_min_drop": 1.0,
+      "integer": false
+    }
+  },
+  "ceilings": {
+    "BenchmarkBusPublishLogChunkSubs100FilteredOut.allocs/op": 0,
+    "BenchmarkBusPublishLogChunkSubs100FilteredOut.B/op": 0,
+    "BenchmarkDBLoggerTraceWarnFast.allocs/op": 0,
+    "BenchmarkDBLoggerTraceWarnFast.B/op": 0,
+    "BenchmarkDequeuerIdleDrainOnce.allocs/op": 161,
+    "BenchmarkDequeuerIdleDrainOnce.B/op": 14912,
+    "BenchmarkDequeuerIdleDrainOnce.sql_stmts/op": 2,
+    "BenchmarkDequeuerIdleDrainOnce.sql_writes/op": 1,
+    "BenchmarkListRuns20.allocs/op": 3130,
+    "BenchmarkListRuns20.B/op": 1302387,
+    "BenchmarkListRuns20.sql_stmts/op": 23,
+    "BenchmarkLoadRunTopologySequential32.allocs/op": 11811,
+    "BenchmarkLoadRunTopologySequential32.B/op": 3347765,
+    "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 98,
+    "BenchmarkLogDebugAtInfoLevel.allocs/op": 0,
+    "BenchmarkLogDebugAtInfoLevel.B/op": 0,
+    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 489,
+    "BenchmarkOwnerApplyCompletionLinear64.B/op": 40816,
+    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 324,
+    "BenchmarkOwnerApplyCompletionWide32.B/op": 28232,
+    "BenchmarkOwnerCloneLinear256.allocs/op": 280,
+    "BenchmarkOwnerCloneLinear256.B/op": 44688,
+    "BenchmarkOwnerCloneLinear64.allocs/op": 88,
+    "BenchmarkOwnerCloneLinear64.B/op": 11920,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 261,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 20912,
+    "BenchmarkOwnerNewRunStateLinear64.allocs/op": 89,
+    "BenchmarkOwnerNewRunStateLinear64.B/op": 11944,
+    "BenchmarkOwnerReadyTasksWide32.allocs/op": 8,
+    "BenchmarkOwnerReadyTasksWide32.B/op": 3720,
+    "BenchmarkOwnerSnapshotLinear64.allocs/op": 416,
+    "BenchmarkOwnerSnapshotLinear64.B/op": 53200,
+    "BenchmarkRecoverCheckpointPlusTailLinear64.allocs/op": 209,
+    "BenchmarkRecoverCheckpointPlusTailLinear64.B/op": 31253,
+    "BenchmarkRecoverFromScratchLinear64.allocs/op": 415,
+    "BenchmarkRecoverFromScratchLinear64.B/op": 26824,
+    "BenchmarkRecoverFromScratchWide32.allocs/op": 282,
+    "BenchmarkRecoverFromScratchWide32.B/op": 21280,
+    "BenchmarkRecoverRestoreLinear64.allocs/op": 128,
+    "BenchmarkRecoverRestoreLinear64.B/op": 29816,
+    "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": 92,
+    "BenchmarkRecoverRunningReDispatchLinear32.B/op": 15551
+  },
+  "changes": [
+    {
+      "date": "2026-12-15",
+      "rationale": "Initial deterministic benchmark ratchet baseline (go1.27.5 linux/arm64, after logging ring-buffer and dbtrace gating; prior to API/run/runqueue quick wins).",
+      "values_sha256": "6b9452723cff44d7400261dd506d00a5db28edefbc8788bada52487da112b21d"
+    }
+  ]
+}

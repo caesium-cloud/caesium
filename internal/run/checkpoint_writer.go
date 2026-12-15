@@ -3,6 +3,7 @@ package run
 import (
 	"time"
 
+	"github.com/caesium-cloud/caesium/internal/metrics"
 	"github.com/google/uuid"
 )
 
@@ -73,6 +74,7 @@ func (w *CheckpointWriter) Maybe(rs *RunState, ownerGeneration int64) error {
 
 // Force writes a full checkpoint and prunes, regardless of cadence.
 func (w *CheckpointWriter) Force(rs *RunState, ownerGeneration int64) error {
+	start := time.Now()
 	blob, err := rs.Snapshot()
 	if err != nil {
 		return err
@@ -81,6 +83,8 @@ func (w *CheckpointWriter) Force(rs *RunState, ownerGeneration int64) error {
 	if err := w.store.WriteCheckpoint(w.runID, seq, ownerGeneration, blob, false); err != nil {
 		return err
 	}
+	metrics.OwnerCheckpointBytes.Observe(float64(len(blob)))
+	metrics.OwnerCheckpointDurationSeconds.Observe(time.Since(start).Seconds())
 	w.lastSeq = seq
 	w.lastAt = w.now()
 	return w.store.PruneCheckpoints(w.runID, w.cfg.KeepFulls)

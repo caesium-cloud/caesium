@@ -21,6 +21,7 @@ type shutdownConfig struct {
 	gracePeriod      time.Duration
 	apiShutdown      func(context.Context) error
 	internalShutdown func(context.Context) error
+	pprofShutdown    func(context.Context) error
 	closeDB          func() error
 }
 
@@ -33,6 +34,7 @@ type shutdownCoordinator struct {
 	gracePeriod      time.Duration
 	apiShutdown      func(context.Context) error
 	internalShutdown func(context.Context) error
+	pprofShutdown    func(context.Context) error
 	closeDB          func() error
 
 	err error
@@ -53,6 +55,9 @@ func newShutdownCoordinator(config shutdownConfig) *shutdownCoordinator {
 	if config.internalShutdown == nil {
 		config.internalShutdown = func(context.Context) error { return nil }
 	}
+	if config.pprofShutdown == nil {
+		config.pprofShutdown = func(context.Context) error { return nil }
+	}
 	if config.closeDB == nil {
 		config.closeDB = func() error {
 			return db.DefaultRouter().Close()
@@ -65,6 +70,7 @@ func newShutdownCoordinator(config shutdownConfig) *shutdownCoordinator {
 		gracePeriod:      config.gracePeriod,
 		apiShutdown:      config.apiShutdown,
 		internalShutdown: config.internalShutdown,
+		pprofShutdown:    config.pprofShutdown,
 		closeDB:          config.closeDB,
 	}
 }
@@ -160,6 +166,9 @@ func (s *shutdownCoordinator) drainHTTP(ctx context.Context) error {
 	})
 	group.Go(func() error {
 		return s.internalShutdown(ctx)
+	})
+	group.Go(func() error {
+		return s.pprofShutdown(ctx)
 	})
 	return group.Wait()
 }

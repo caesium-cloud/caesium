@@ -75,5 +75,33 @@ func TestDqliteLogFieldsOnlyAttachContextToSpecificWarnings(t *testing.T) {
 
 	for idx := 0; idx < len(fields)-1; idx += 2 {
 		require.NotEqual(t, "recent_db_statements", fields[idx])
+		require.NotEqual(t, "msg", fields[idx])
 	}
+}
+
+func TestShouldLogDqliteWarningRateLimitsUnknownDataType(t *testing.T) {
+	unknownDataTypeWarnings.Store(0)
+	t.Cleanup(func() { unknownDataTypeWarnings.Store(0) })
+
+	for i := range unknownDataTypeInitialBurst {
+		emit, suppressed := shouldLogDqliteWarning(client.LogWarn, "row error: unknown data type: 0")
+		require.True(t, emit, "initial burst %d", i)
+		require.Zero(t, suppressed)
+	}
+	emit, suppressed := shouldLogDqliteWarning(client.LogWarn, "row error: unknown data type: 0")
+	require.False(t, emit)
+	require.Zero(t, suppressed)
+
+	// Unrelated warnings are never suppressed.
+	emit, suppressed = shouldLogDqliteWarning(client.LogWarn, "leader changed")
+	require.True(t, emit)
+	require.Zero(t, suppressed)
+
+	for range unknownDataTypeSampleEvery - 2 {
+		emit, _ = shouldLogDqliteWarning(client.LogWarn, "row error: unknown data type: 0")
+		require.False(t, emit)
+	}
+	emit, suppressed = shouldLogDqliteWarning(client.LogWarn, "row error: unknown data type: 0")
+	require.True(t, emit)
+	require.Equal(t, uint64(unknownDataTypeSampleEvery-1), suppressed)
 }

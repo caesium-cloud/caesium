@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 	"github.com/caesium-cloud/caesium/pkg/env"
 	"github.com/caesium-cloud/caesium/pkg/log"
 	_ "github.com/jackc/pgx/v4"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"go.uber.org/zap/zapcore"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -182,6 +185,7 @@ func openConnection(databaseName string, createForeignKeyConstraints bool) (*gor
 		}
 		if sqlDB, err := conn.DB(); err == nil {
 			configureConnectionPool(sqlDB, vars.DatabaseMaxOpenConns, vars.DatabaseMaxIdleConns)
+			registerDBStatsCollector(sqlDB, databaseName)
 		}
 	}
 
@@ -205,7 +209,20 @@ func installDqliteReadWriteSplit(conn *gorm.DB, databaseName string, readMaxOpen
 	}
 	writeDB := sql.OpenDB(writerConnector{connector})
 	installReadWriteSplit(conn, writeDB, readDB, readMaxOpen, readMaxIdle)
+	registerDBStatsCollector(readDB, databaseName+"_read")
+	registerDBStatsCollector(writeDB, databaseName+"_write")
 	return nil
+}
+
+func registerDBStatsCollector(sqlDB *sql.DB, name string) {
+	if sqlDB == nil || name == "" {
+		return
+	}
+	if err := prometheus.Register(collectors.NewDBStatsCollector(sqlDB, name)); err != nil {
+		if _, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); !ok {
+			log.Warn("failed to register db stats collector", "db_name", name, "error", err)
+		}
+	}
 }
 
 func installReadWriteSplit(conn *gorm.DB, writeDB, readDB *sql.DB, readMaxOpen, readMaxIdle int) {
