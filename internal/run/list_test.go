@@ -235,7 +235,7 @@ func TestStoreListDerivesContinuationFromPageQueryNotStaleCount(t *testing.T) {
 
 // TestPageTaskRunsByJobRunIDExcludesLargePayloadColumns pins a review finding
 // on #489's fix: pageTaskRunsByJobRunID must project only the columns
-// collapseFanOutGroups/summarizeTasks actually read (id, job_run_id, task_id,
+// the task counters actually read (job_run_id, task_id,
 // status, cache_hit) — not the whole TaskRun row. A task_run's persisted log
 // snapshot (LogText) can be up to 1 MiB, and a default 100-run page with a
 // handful of tasks each would otherwise materialize on that order for every
@@ -260,12 +260,20 @@ func TestPageTaskRunsByJobRunIDExcludesLargePayloadColumns(t *testing.T) {
 		LogText: bigLog, CreatedAt: now, UpdatedAt: now,
 	}).Error)
 
-	tasksByRun, err := store.pageTaskRunsByJobRunID([]uuid.UUID{runID})
+	// Check the executed SQL itself. A narrow scan destination alone could
+	// still fetch and discard every log blob.
+	var taskSQL string
+	require.NoError(t, f.db.Callback().Query().After("gorm:query").Register("test:task_projection", func(tx *gorm.DB) {
+		if tx.Statement.Table == "task_runs" {
+			taskSQL = tx.Statement.SQL.String()
+		}
+	}))
+	tasksByRun, err := pageTaskRunsByJobRunID(f.db, []uuid.UUID{runID})
 	require.NoError(t, err)
 	require.Len(t, tasksByRun[runID], 2)
-	for _, row := range tasksByRun[runID] {
-		assert.Empty(t, row.LogText, "the summary-counter query must not load persisted task logs")
-	}
+	require.Contains(t, taskSQL, "cache_hit")
+	require.NotContains(t, taskSQL, "log_text")
+	require.NotContains(t, taskSQL, "*")
 
 	// The narrow projection must still leave the counters correct end to end.
 	runs, _, _, err := store.List(f.jobID, 0, 0)
@@ -274,4 +282,55 @@ func TestPageTaskRunsByJobRunIDExcludesLargePayloadColumns(t *testing.T) {
 	assert.Equal(t, 1, runs[0].CacheHits)
 	assert.Equal(t, 1, runs[0].ExecutedTasks)
 	assert.Equal(t, 2, runs[0].TotalTasks)
+}
+
+func TestPageCountersMatchDetailForFanOut(t *testing.T) {
+	jobID, taskID, other := uuid.New(), uuid.New(), uuid.New()
+	for _, status := range []TaskStatus{TaskStatusSucceeded, TaskStatusFailed, TaskStatusRunning, TaskStatusSkipped, TaskStatusCached} {
+		for _, firstHit := range []bool{true, false} {
+			rows := []pageTask{
+				{jobID, taskID, status, firstHit},
+				{jobID, other, TaskStatusCached, false},
+				{jobID, taskID, TaskStatusSucceeded, !firstHit},
+			}
+			model := &models.JobRun{ID: jobID}
+			for _, row := range rows {
+				model.Tasks = append(model.Tasks, &models.TaskRun{
+					TaskID: row.TaskID, Status: string(row.Status), CacheHit: row.CacheHit,
+				})
+			}
+			detail, err := convertRunModelWithCallbacks(model, nil)
+			require.NoError(t, err)
+			var summary JobRun
+			summary.summarizePageTasks(rows)
+			require.Equal(t, 2, summary.TotalTasks)
+			require.Equal(t, detail.TotalTasks, summary.TotalTasks)
+			require.Equal(t, detail.CacheHits, summary.CacheHits)
+			require.Equal(t, detail.ExecutedTasks, summary.ExecutedTasks)
+		}
+	}
+}
+
+func TestCatalogTopologyProjectionsPreserveSoftDeletesAndRules(t *testing.T) {
+	f := newListFixture(t)
+	store := NewStore(f.db)
+	runID := f.addRun(t, string(StatusRunning))
+	require.NoError(t, f.db.Model(&models.Task{}).Where("id = ?", f.taskBeta).
+		Updates(map[string]any{"position": 1, "trigger_rule": "all_done"}).Error)
+	edge := &models.TaskEdge{ID: uuid.New(), JobID: f.jobID, FromTaskID: f.taskBeta, ToTaskID: f.taskAlpha}
+	require.NoError(t, f.db.Create(edge).Error)
+	topo, err := store.LoadRunTopology(runID)
+	require.NoError(t, err)
+	require.Equal(t, "all_done", topo.TriggerRule[f.taskBeta])
+	require.Equal(t, []uuid.UUID{f.taskAlpha}, topo.Adjacency[f.taskBeta])
+	require.NoError(t, f.db.Delete(edge).Error)
+	topo, err = store.LoadRunTopology(runID)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{f.taskBeta}, topo.Adjacency[f.taskAlpha])
+	require.Empty(t, topo.Adjacency[f.taskBeta])
+	require.NoError(t, f.db.Delete(&models.Task{ID: f.taskBeta}).Error)
+	topo, err = store.LoadRunTopology(runID)
+	require.NoError(t, err)
+	require.NotContains(t, topo.Order, f.taskBeta)
+	require.Empty(t, topo.Adjacency[f.taskAlpha])
 }

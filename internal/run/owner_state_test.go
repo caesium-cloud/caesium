@@ -9,6 +9,7 @@ import (
 	jobdefschema "github.com/caesium-cloud/caesium/pkg/jobdef"
 	pkgtask "github.com/caesium-cloud/caesium/pkg/task"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
 
 // topoBuilder assembles a RunTopology from named tasks, edges, and rules.
@@ -491,4 +492,67 @@ func TestRunState_SnapshotPreservesCompletionRecords(t *testing.T) {
 	if len(repeat.Skipped) != 1 || repeat.Skipped[0].TaskID != c {
 		t.Fatalf("restored state must replay the branch skip, got %v", repeat.Skipped)
 	}
+}
+
+func TestReadyMembershipSurvivesCloneAndCheckpoint(t *testing.T) {
+	topo, ids := linearTopo(3)
+	original := NewRunState(topo, 0)
+	original.ApplyCompletion(ids[0], TaskStatusSucceeded, nil)
+	blob, err := original.Snapshot()
+	require.NoError(t, err)
+	restored, err := Restore(topo, blob)
+	require.NoError(t, err)
+	for _, state := range []*RunState{original.Clone(), restored} {
+		state.pushReady(ids[1])
+		require.Equal(t, []uuid.UUID{ids[1]}, state.ReadyTasks())
+		state.MarkDispatched(ids[1], "worker", 1, 100)
+		require.Empty(t, state.ReadyTasks())
+		state.requeueRunning()
+		require.Equal(t, []uuid.UUID{ids[1]}, state.ReadyTasks())
+		state.ApplyCompletion(ids[1], TaskStatusSucceeded, nil)
+		require.Equal(t, []uuid.UUID{ids[2]}, state.ReadyTasks())
+	}
+	require.Equal(t, []uuid.UUID{ids[1]}, original.ReadyTasks())
+	again, err := original.Snapshot()
+	require.NoError(t, err)
+	require.Equal(t, blob, again)
+}
+
+func TestCheckpointStringKeysPreserveV1Bytes(t *testing.T) {
+	check := func(rs *RunState) {
+		t.Helper()
+		outcomes := rs.outcomes
+		if outcomes == nil {
+			outcomes = map[uuid.UUID]TaskStatus{}
+		}
+		// The original v1 encoder used UUID keys for all four maps.
+		want, err := json.Marshal(runStateSnapshot{
+			Version: 1, Tasks: rs.tasks, Indegree: rs.indegree,
+			Outcomes: outcomes, Ready: rs.ready, Sequence: rs.seq,
+			TerminalCount: rs.terminalCount, Total: rs.total, Completions: rs.completions,
+		})
+		require.NoError(t, err)
+		got, err := rs.Snapshot()
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		restored, err := Restore(rs.topo, got)
+		require.NoError(t, err)
+		again, err := restored.Snapshot()
+		require.NoError(t, err)
+		require.Equal(t, want, again)
+	}
+	check(NewRunState(RunTopology{}, 0))
+	topo, ids := linearTopo(8)
+	rs := NewRunState(topo, 0)
+	check(rs)
+	rs.MarkDispatched(ids[0], "worker<&>", 1, 1234)
+	check(rs)
+	rs.ApplyCompletion(ids[0], TaskStatusSucceeded, nil)
+	check(rs)
+	rs.ApplyCompletion(ids[1], TaskStatusFailed, nil)
+	require.True(t, rs.IsComplete())
+	check(rs)
+	// A completion can outlive the original catalog task after expansion.
+	rs.completions[uuid.New()] = completionRecord{TerminalSequence: 17}
+	check(rs)
 }

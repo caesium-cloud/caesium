@@ -121,7 +121,9 @@ func TestReclaimStaleClaimsMatchesTheViewsClaimState(t *testing.T) {
 	}
 
 	d := NewDequeuer(Config{DB: db, StaleClaimThreshold: lease})
-	require.NoError(t, d.reclaimStaleClaims(context.Background()))
+	hasWork, err := d.reclaimStaleClaims(context.Background())
+	require.NoError(t, err)
+	require.True(t, hasWork)
 
 	var after []models.RunQueue
 	require.NoError(t, db.Find(&after, "job_id = ?", job.ID).Error)
@@ -171,4 +173,40 @@ func createQueuedJob(t *testing.T, db *gorm.DB) *models.Job {
 	}
 	require.NoError(t, db.Create(job).Error)
 	return job
+}
+
+func TestQueueWorkProbeRespectsClaimAndHoldScope(t *testing.T) {
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	job := createQueuedJob(t, db)
+	now := time.Now().UTC()
+	quota, hold := models.RunQueueHeldReasonNamespaceQuota, models.RunQueueHeldReasonDatasetHold
+	all := NewDequeuer(Config{DB: db})
+	quotaOnly := NewDequeuer(Config{DB: db, QuotaOnly: true})
+	check := func(d *Dequeuer, want bool) {
+		t.Helper()
+		hasWork, err := d.reclaimStaleClaims(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, want, hasWork)
+	}
+	check(all, false)
+	for _, row := range []models.RunQueue{
+		{ID: uuid.New(), JobID: job.ID, HeldReason: &hold},
+		{ID: uuid.New(), JobID: job.ID, HeldReason: &hold, ClaimedBy: "orphan"},
+		{ID: uuid.New(), JobID: job.ID, ClaimedBy: "active", ClaimedAt: &now},
+	} {
+		require.NoError(t, db.Create(&row).Error)
+	}
+	check(all, false)
+	check(quotaOnly, false)
+	require.NoError(t, db.Create(&models.RunQueue{ID: uuid.New(), JobID: job.ID}).Error)
+	check(all, true)
+	check(quotaOnly, false)
+	id := uuid.New()
+	require.NoError(t, db.Create(&models.RunQueue{ID: id, JobID: job.ID, HeldReason: &quota, ClaimedBy: "dead"}).Error)
+	check(quotaOnly, true)
+	var row models.RunQueue
+	require.NoError(t, db.First(&row, "id = ?", id).Error)
+	require.Empty(t, row.ClaimedBy)
+	check(quotaOnly, true)
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/caesium-cloud/caesium/internal/models"
 	jobdefschema "github.com/caesium-cloud/caesium/pkg/jobdef"
@@ -81,8 +82,16 @@ func (s *Store) LoadRunTopology(runID uuid.UUID) (RunTopology, error) {
 
 // catalogTopologyNodes enumerates the live job catalog in dispatch order.
 func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
-	var tasks []models.Task
-	if err := s.db.
+	// Keep the model scope for soft deletes, but avoid scanning task
+	// definitions, JSON payloads and embedded associations into memory.
+	var tasks []struct {
+		ID          uuid.UUID
+		Position    int
+		CreatedAt   time.Time
+		TriggerRule string
+	}
+	if err := s.db.Model(&models.Task{}).
+		Select("id", "position", "created_at", "trigger_rule").
 		Where("job_id = ?", jobID).
 		Order("position asc").
 		Order("created_at asc").
@@ -93,8 +102,13 @@ func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
 		return nil, nil
 	}
 
-	var allEdges []models.TaskEdge
-	if err := s.db.Where("job_id = ?", jobID).Find(&allEdges).Error; err != nil {
+	var allEdges []struct {
+		FromTaskID uuid.UUID
+		ToTaskID   uuid.UUID
+	}
+	if err := s.db.Model(&models.TaskEdge{}).
+		Select("from_task_id", "to_task_id").
+		Where("job_id = ?", jobID).Find(&allEdges).Error; err != nil {
 		return nil, err
 	}
 

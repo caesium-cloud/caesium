@@ -6773,10 +6773,8 @@ var listCountToPageHook func()
 // hydrate preloaded associations for Scan targets) and used to leave every
 // list entry reporting a measured zero while GET .../runs/:run_id, which
 // loads real rows via First(), reported the true count (issue #489).
-// Loading just the page's own task rows (bounded to however many runs the
-// page holds, never the job's whole history) and running them through the
-// same collapseFanOutGroups/summarizeTasks pipeline convertRunModel uses for
-// the detail endpoint guarantees the two agree, fan-out groups included.
+// Only the page's task rows are loaded. The summary and detail paths share
+// the same group status and cache/execution counting rules.
 func (s *Store) List(jobID uuid.UUID, limit, offset int) (runs []*JobRun, total int64, hasMore bool, err error) {
 	return s.listRuns(s.db, jobID, limit, offset)
 }
@@ -6800,15 +6798,24 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 		listCountToPageHook()
 	}
 
-	var results []struct {
+	// Keep the scan slice pointer-sized even on short pages. JobRun
+	// embeds large associations, and GORM reserves a full page of elements.
+	var results []*struct {
 		models.JobRun
 		JobAlias     string
 		TriggerType  string
 		TriggerAlias string
 	}
 
+	// Only fetch the fields consumed by convertRunModelWithCallbacks.
+	// In particular, leave hold decisions and replay overrides in the DB.
+	const columns = "job_runs.namespace, job_runs.id, job_runs.job_id, job_runs.backfill_id, " +
+		"job_runs.status, job_runs.priority, job_runs.quarantine, job_runs.params, " +
+		"job_runs.started_at, job_runs.timeout_started_at, job_runs.completed_at, " +
+		"job_runs.created_at, job_runs.updated_at, job_runs.error, job_runs.skip_reason, " +
+		"jobs.alias AS job_alias, triggers.type AS trigger_type, triggers.alias AS trigger_alias"
 	q := authz.NamespaceFilter(db.Table("job_runs").
-		Select(jobRunSelectColumns+", jobs.alias as job_alias, triggers.type as trigger_type, triggers.alias as trigger_alias").
+		Select(columns).
 		Joins("join jobs on jobs.id = job_runs.job_id").
 		Joins("left join triggers on triggers.id = job_runs.trigger_id").
 		Where("job_runs.job_id = ? AND job_runs.quarantine IS NOT TRUE", jobID), "job_runs.namespace").
@@ -6835,7 +6842,7 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 	for i := range results {
 		runIDs = append(runIDs, results[i].ID)
 	}
-	tasksByRun, err := s.pageTaskRunsByJobRunID(runIDs)
+	tasksByRun, err := pageTaskRunsByJobRunID(db, runIDs)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -6846,7 +6853,6 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 
 	runs = make([]*JobRun, 0, len(results))
 	for i := range results {
-		results[i].Tasks = tasksByRun[results[i].ID]
 		runValue, err := convertRunModelWithCallbacks(&results[i].JobRun, callbacksByRun[results[i].ID])
 		if err != nil {
 			return nil, 0, false, err
@@ -6854,43 +6860,30 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 		runValue.JobAlias = results[i].JobAlias
 		runValue.TriggerType = results[i].TriggerType
 		runValue.TriggerAlias = results[i].TriggerAlias
-		// The list response stays a summary: full task rows are the detail
-		// endpoint's surface (GET .../runs/:run_id). Only the derived
-		// counters computed above — from the same real rows — are list
-		// surface, matching the shape clients already parse.
-		runValue.Tasks = []*TaskRun{}
+		runValue.summarizePageTasks(tasksByRun[runValue.ID])
 		runs = append(runs, runValue)
 	}
 
 	return runs, total, hasMore, nil
 }
 
-// pageTaskRunsByJobRunID loads the TaskRun rows belonging to the given job
-// runs, keyed by job_run_id. Scoped to one List() page's run IDs rather than
-// the job's whole history, so a paged call costs one bounded indexed query
-// instead of an unbounded task_runs scan.
-// pageTaskRunsCounterColumns is every column convertRunTaskModel /
-// collapseFanOutGroups / summarizeTasks actually read to derive
-// cache_hits/executed_tasks/total_tasks: the group key (task_id), the status
-// vote (status, cache_hit), and id/job_run_id to address and bucket the row.
-// Deliberately NOT `SELECT *`: a TaskRun row also carries LogText (persisted
-// log snapshots up to 1 MiB each), execution descriptors, outputs, and
-// hash-input blobs — none of which summarizeTasks looks at, and all of which
-// convertRunModel's List() caller discards immediately after computing the
-// three counters (runValue.Tasks is reset to empty for list responses). A
-// full-column load here turned a 100-run page with a handful of tasks each
-// into materializing on the order of the executor's whole per-task log
-// ceiling, for every request.
-var pageTaskRunsCounterColumns = []string{"id", "job_run_id", "task_id", "status", "cache_hit"}
+// A list response needs only the counters. Avoid allocating full task
+// models, execution metadata, and public TaskRuns that would be discarded.
+type pageTask struct {
+	JobRunID uuid.UUID
+	TaskID   uuid.UUID
+	Status   TaskStatus
+	CacheHit bool
+}
 
-func (s *Store) pageTaskRunsByJobRunID(runIDs []uuid.UUID) (map[uuid.UUID][]*models.TaskRun, error) {
-	out := make(map[uuid.UUID][]*models.TaskRun, len(runIDs))
+func pageTaskRunsByJobRunID(db *gorm.DB, runIDs []uuid.UUID) (map[uuid.UUID][]pageTask, error) {
+	out := make(map[uuid.UUID][]pageTask, len(runIDs))
 	if len(runIDs) == 0 {
 		return out, nil
 	}
-	var rows []*models.TaskRun
-	if err := s.db.
-		Select(pageTaskRunsCounterColumns).
+	var rows []pageTask
+	if err := db.Model(&models.TaskRun{}).
+		Select("job_run_id", "task_id", "status", "cache_hit").
 		Where("job_run_id IN ?", runIDs).
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -6899,6 +6892,26 @@ func (s *Store) pageTaskRunsByJobRunID(runIDs []uuid.UUID) (map[uuid.UUID][]*mod
 		out[row.JobRunID] = append(out[row.JobRunID], row)
 	}
 	return out, nil
+}
+
+func (r *JobRun) summarizePageTasks(rows []pageTask) {
+	// As in collapseFanOutGroups, a task gets one vote. The first row
+	// supplies CacheHit and siblings jointly determine the group's status.
+	if len(rows) == 1 {
+		r.countTask(rows[0].Status, rows[0].CacheHit)
+		return
+	}
+	groups := make(map[uuid.UUID][]pageTask)
+	for _, row := range rows {
+		groups[row.TaskID] = append(groups[row.TaskID], row)
+	}
+	for _, group := range groups {
+		status := group[0].Status
+		if len(group) > 1 {
+			status = groupStatusFromCount(len(group), func(i int) TaskStatus { return group[i].Status })
+		}
+		r.countTask(status, group[0].CacheHit || group[0].Status == TaskStatusCached)
+	}
 }
 
 func (s *Store) Latest(jobID uuid.UUID) (*JobRun, error) {
@@ -7035,7 +7048,9 @@ func convertRunModelWithCallbacks(model *models.JobRun, callbackRuns []*Callback
 		runValue.Tasks = append(runValue.Tasks, convertRunTaskModel(task))
 	}
 	runValue.Tasks = collapseFanOutGroups(runValue.Tasks)
-	runValue.CacheHits, runValue.ExecutedTasks, runValue.TotalTasks = summarizeTasks(runValue.Tasks)
+	for _, task := range runValue.Tasks {
+		runValue.countTask(task.Status, task.CacheHit)
+	}
 
 	if callbackRuns == nil {
 		callbackRuns = []*CallbackRun{}
@@ -7220,11 +7235,9 @@ func collapseFanOutGroups(rows []*TaskRun) []*TaskRun {
 			head.ExitCode, head.PeakMemoryBytes, head.CPUSeconds = nil, nil, nil
 			head.StatsSource, head.OOMKnown, head.OOMKilled = "", false, false
 			head.AppliedResources, head.EscalationLevel = nil, 0
-			modelsRows := make([]models.TaskRun, 0, n)
 			var firstStart *time.Time
 			var lastEnd *time.Time
 			for _, inst := range insts {
-				modelsRows = append(modelsRows, models.TaskRun{TaskID: inst.TaskID, Status: string(inst.Status)})
 				if inst.StartedAt != nil && (firstStart == nil || inst.StartedAt.Before(*firstStart)) {
 					t := *inst.StartedAt
 					firstStart = &t
@@ -7234,7 +7247,7 @@ func collapseFanOutGroups(rows []*TaskRun) []*TaskRun {
 					lastEnd = &t
 				}
 			}
-			head.Status = groupStatusFromInstances(modelsRows)
+			head.Status = groupStatusFromCount(n, func(i int) TaskStatus { return insts[i].Status })
 			head.StartedAt = firstStart
 			head.CompletedAt = lastEnd
 			// The rolled-up status alone loses the mix; carry the histogram so a
@@ -7268,22 +7281,16 @@ func PartitionStatusCounts(instances []*TaskRun) map[string]int {
 	return counts
 }
 
-func summarizeTasks(tasks []*TaskRun) (cacheHits, executedTasks, totalTasks int) {
-	totalTasks = len(tasks)
-	for _, task := range tasks {
-		if task == nil {
-			continue
-		}
-		if task.CacheHit || task.Status == TaskStatusCached {
-			cacheHits++
-			continue
-		}
-		switch task.Status {
-		case TaskStatusRunning, TaskStatusSucceeded, TaskStatusFailed:
-			executedTasks++
-		}
+func (r *JobRun) countTask(status TaskStatus, cacheHit bool) {
+	r.TotalTasks++
+	if cacheHit || status == TaskStatusCached {
+		r.CacheHits++
+		return
 	}
-	return cacheHits, executedTasks, totalTasks
+	switch status {
+	case TaskStatusRunning, TaskStatusSucceeded, TaskStatusFailed:
+		r.ExecutedTasks++
+	}
 }
 
 // callbackRunRow is a flat projection of callback_runs without the embedded

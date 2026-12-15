@@ -627,7 +627,7 @@ func (m *OwnerManager) foldTerminalRows(or *ownedRun, rows []models.TaskRun) (ap
 		if ts, known := or.state.TaskState(id); !known || IsTerminal(ts.Status) {
 			continue
 		}
-		or.state.ApplyTerminalRow(id, TaskStatus(row.Status), row.TerminalSequence)
+		or.state.applyTerminalRow(id, TaskStatus(row.Status), row.TerminalSequence, false)
 		applied++
 	}
 	if applied == 0 {

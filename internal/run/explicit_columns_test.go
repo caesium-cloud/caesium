@@ -81,15 +81,19 @@ func TestRunReadsSurviveTrailingAddedColumns(t *testing.T) {
 
 	runID := uuid.New()
 	require.NoError(t, db.Create(&models.JobRun{
-		ID:           runID,
-		JobID:        job.ID,
-		TriggerID:    trigger.ID,
-		TriggerType:  string(models.TriggerTypeCron),
-		TriggerAlias: trigger.Alias,
-		Status:       string(StatusSucceeded),
-		StartedAt:    now,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ID:               runID,
+		JobID:            job.ID,
+		TriggerID:        trigger.ID,
+		TriggerType:      string(models.TriggerTypeCron),
+		TriggerAlias:     trigger.Alias,
+		Params:           datatypes.JSON(`{"key":"value"}`),
+		TimeoutStartedAt: &now,
+		CompletedAt:      &now,
+		Priority:         3,
+		Status:           string(StatusSucceeded),
+		StartedAt:        now,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}).Error)
 
 	require.NoError(t, db.Create(&models.TaskRun{
@@ -123,6 +127,12 @@ func TestRunReadsSurviveTrailingAddedColumns(t *testing.T) {
 	require.Len(t, listed, 1)
 	require.Equal(t, runID, listed[0].ID)
 	require.Equal(t, "lifecycle-queue", listed[0].JobAlias)
+	// List omits job labels and task details. All other public fields and
+	// counters must agree, including trigger metadata from the joined row.
+	summary := *loaded
+	summary.JobLabels = nil
+	summary.Tasks = []*TaskRun{}
+	require.Equal(t, &summary, listed[0])
 
 	byName, err := store.latestTerminalTaskRunsByName(context.Background(), runID)
 	require.NoError(t, err)
