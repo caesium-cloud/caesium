@@ -3338,20 +3338,18 @@ jobs:
           IMAGE_TAG=${{ env.IMAGE_TAG }}
           docker push caesiumcloud/caesium:${IMAGE_TAG}-amd64
           docker push caesiumcloud/caesium:${IMAGE_TAG}-arm64
-          docker manifest create caesiumcloud/caesium:${IMAGE_TAG} \
+          docker buildx imagetools create -t caesiumcloud/caesium:${IMAGE_TAG} \
             caesiumcloud/caesium:${IMAGE_TAG}-amd64 \
             caesiumcloud/caesium:${IMAGE_TAG}-arm64
-          docker manifest push caesiumcloud/caesium:${IMAGE_TAG}
       - name: Push stress fixture multi-arch manifest
         if: ${{ !inputs.publish-dry-run }}
         run: |
           IMAGE_TAG=${{ env.IMAGE_TAG }}
           docker push caesiumcloud/resource-stress:${IMAGE_TAG}-amd64
           docker push caesiumcloud/resource-stress:${IMAGE_TAG}-arm64
-          docker manifest create caesiumcloud/resource-stress:${IMAGE_TAG} \
+          docker buildx imagetools create -t caesiumcloud/resource-stress:${IMAGE_TAG} \
             caesiumcloud/resource-stress:${IMAGE_TAG}-amd64 \
             caesiumcloud/resource-stress:${IMAGE_TAG}-arm64
-          docker manifest push caesiumcloud/resource-stress:${IMAGE_TAG}
       - name: Push reagent multi-arch manifests
         if: ${{ !inputs.publish-dry-run }}
         run: |
@@ -3359,10 +3357,9 @@ jobs:
           for role in git-source tf-discover tf-warm tf-runner; do
             docker push caesiumcloud/$role:${IMAGE_TAG}-amd64
             docker push caesiumcloud/$role:${IMAGE_TAG}-arm64
-            docker manifest create caesiumcloud/$role:${IMAGE_TAG} \
+            docker buildx imagetools create -t caesiumcloud/$role:${IMAGE_TAG} \
               caesiumcloud/$role:${IMAGE_TAG}-amd64 \
               caesiumcloud/$role:${IMAGE_TAG}-arm64
-            docker manifest push caesiumcloud/$role:${IMAGE_TAG}
           done
       - name: Push Helm chart to GHCR
         id: chart-push
@@ -3411,7 +3408,7 @@ jobs:
             sbom="/tmp/sbom/caesium-image-linux-$arch.spdx.json"
             syft scan "docker:caesiumcloud/caesium:${IMAGE_TAG}-$arch" -o "spdx-json=$sbom"
             ref="$(docker inspect --format '{{index .RepoDigests 0}}' "caesiumcloud/caesium:${IMAGE_TAG}-$arch")"
-            cosign attest --yes --type spdxjson --predicate "$sbom" "docker.io/$ref"
+            cosign attest --yes --type spdxjson --predicate "$sbom" "docker.io/${ref#docker.io/}"
           done
           ls -l /tmp/sbom
       - name: Attest build provenance for release files
