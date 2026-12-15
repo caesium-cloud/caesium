@@ -3,6 +3,7 @@ package run
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2886,7 +2887,8 @@ func taskEdgeRefTx(tx *gorm.DB, taskID uuid.UUID) (models.TaskExecutionEdgeRef, 
 }
 
 func decodeRunParams(raw datatypes.JSON) map[string]string {
-	if len(raw) == 0 {
+	// datatypes.JSON scans SQL NULL as the JSON literal null.
+	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
 	var params map[string]string
@@ -6812,68 +6814,83 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 	if offset > 0 {
 		q = q.Offset(offset)
 	}
-	runs, hasMore, err = scanRunPage(q, limit)
+	page, err := scanRunPage(q, jobID, limit)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	// Both IN queries bind UUIDs as text. Encode each ID once per page.
-	runIDs := make([]string, len(runs))
-	for i, run := range runs {
-		runIDs[i] = run.ID.String()
-	}
-	tasksByRun, err := pageTaskRunsByJobRunID(db, runIDs)
+	tasksByRun, err := pageTaskRunsByJobRunID(db, page.ids)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	callbacksByRun, err := s.loadCallbackRunsByJobRunID(db, runIDs)
+	callbacksByRun, err := s.loadCallbackRunsByJobRunID(db, page.runsWithCallbacks)
 	if err != nil {
 		return nil, 0, false, err
 	}
 
-	for _, run := range runs {
+	for _, run := range page.runs {
 		if callbacks := callbacksByRun[run.ID]; callbacks != nil {
 			run.Callbacks = callbacks
 		}
 		run.summarizePageTasks(tasksByRun[run.ID])
 	}
-	return runs, total, hasMore, nil
+	return page.runs, total, page.hasMore, nil
+}
+
+type runPage struct {
+	runs              []*JobRun
+	ids               []string
+	runsWithCallbacks []string // job run IDs with at least one callback delivery
+	hasMore           bool
 }
 
 // scanRunPage reads directly into the public summaries, avoiding a second
 // page of models.JobRun and its embedded associations. Keep the projection
 // beside Scan. The cursor must close before the task and callback queries.
-func scanRunPage(q *gorm.DB, limit int) ([]*JobRun, bool, error) {
-	const columns = "COALESCE(job_runs.namespace, ''), job_runs.id, job_runs.job_id, job_runs.backfill_id, " +
+// The indexed existence probe keeps callbacks out of the paginated join:
+// multiple deliveries cannot consume extra page slots. Only fetch callback
+// details for runs that had deliveries when the page was read.
+func scanRunPage(q *gorm.DB, jobID uuid.UUID, limit int) (runPage, error) {
+	const columns = "COALESCE(job_runs.namespace, ''), job_runs.id, job_runs.backfill_id, " +
 		"job_runs.status, job_runs.priority, job_runs.params, " +
 		"job_runs.started_at, job_runs.timeout_started_at, job_runs.completed_at, " +
 		"job_runs.created_at, job_runs.updated_at, COALESCE(job_runs.error, ''), COALESCE(job_runs.skip_reason, ''), " +
-		"COALESCE(jobs.alias, ''), COALESCE(triggers.type, ''), COALESCE(triggers.alias, '')"
+		"COALESCE(jobs.alias, ''), COALESCE(triggers.type, ''), COALESCE(triggers.alias, ''), " +
+		"EXISTS (SELECT 1 FROM callback_runs WHERE callback_runs.job_run_id = job_runs.id)"
 	rows, err := q.Select(columns).Rows()
 	if err != nil {
-		return nil, false, err
+		return runPage{}, err
 	}
 	defer func() { _ = rows.Close() }()
-	page := make([]*JobRun, 0)
+	// Bound the initial reservation even when the caller supplies a very large limit.
+	capacity := min(max(limit, 0), 32)
+	page := runPage{runs: make([]*JobRun, 0, capacity), ids: make([]string, 0, capacity)}
 	var params datatypes.JSON
+	var hasCallbacks bool
 	for rows.Next() {
-		if limit > 0 && len(page) == limit {
-			return page, true, rows.Close()
+		if limit > 0 && len(page.runs) == limit {
+			page.hasMore = true
+			return page, rows.Close()
 		}
-		run := &JobRun{Tasks: []*TaskRun{}, Callbacks: []*CallbackRun{}}
+		run := &JobRun{JobID: jobID, Tasks: []*TaskRun{}, Callbacks: []*CallbackRun{}}
 		if err := rows.Scan(
-			&run.Namespace, &run.ID, &run.JobID, &run.BackfillID,
+			&run.Namespace, &run.ID, &run.BackfillID,
 			&run.Status, &run.Priority, &params,
 			&run.StartedAt, &run.TimeoutStartedAt, &run.CompletedAt,
 			&run.CreatedAt, &run.UpdatedAt, &run.Error, &run.SkipReason,
-			&run.JobAlias, &run.TriggerType, &run.TriggerAlias,
+			&run.JobAlias, &run.TriggerType, &run.TriggerAlias, &hasCallbacks,
 		); err != nil {
-			return nil, false, err
+			return runPage{}, err
 		}
 		run.Namespace = models.NamespaceOrDefault(run.Namespace)
 		run.Params = decodeRunParams(params)
-		page = append(page, run)
+		id := run.ID.String()
+		page.runs = append(page.runs, run)
+		page.ids = append(page.ids, id)
+		if hasCallbacks {
+			page.runsWithCallbacks = append(page.runsWithCallbacks, id)
+		}
 	}
-	return page, false, rows.Err()
+	return page, rows.Err()
 }
 
 // A list response needs only the counters. Avoid allocating full task
@@ -6889,8 +6906,8 @@ func pageTaskRunsByJobRunID(db *gorm.DB, runIDs []string) (map[uuid.UUID][]pageT
 	if len(runIDs) == 0 {
 		return out, nil
 	}
-	rows, err := db.Model(&models.TaskRun{}).
-		Select("job_run_id", "task_id", "status", "cache_hit").
+	rows, err := db.Table("task_runs").
+		Select("job_run_id, task_id, status, cache_hit").
 		Where("job_run_id IN ?", runIDs).Rows()
 	if err != nil {
 		return nil, err
@@ -7351,23 +7368,31 @@ func (s *Store) loadCallbackRunsWithDB(conn *gorm.DB, runID uuid.UUID) ([]*Callb
 }
 
 func (s *Store) loadCallbackRunsByJobRunID(conn *gorm.DB, runIDs []string) (map[uuid.UUID][]*CallbackRun, error) {
-	out := make(map[uuid.UUID][]*CallbackRun)
 	if len(runIDs) == 0 {
-		return out, nil
+		return nil, nil
 	}
-	var rows []*callbackRunRow
-	if err := conn.
-		Table("callback_runs").
+	rows, err := conn.Table("callback_runs").
 		Select(callbackRunSelectColumns).
 		Where("job_run_id IN ?", runIDs).
-		Order("started_at ASC").
-		Find(&rows).Error; err != nil {
+		Order("started_at ASC").Rows()
+	if err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
-		out[row.JobRunID] = append(out[row.JobRunID], convertCallbackRunRow(row))
+	defer func() { _ = rows.Close() }()
+
+	// Read the same projection as detail, keeping only one staging row.
+	out := make(map[uuid.UUID][]*CallbackRun, len(runIDs))
+	var row callbackRunRow
+	var message, body sql.NullString
+	for rows.Next() {
+		if err := rows.Scan(&row.ID, &row.JobRunID, &row.CallbackID, &row.Status, &message,
+			&row.HTTPStatus, &body, &row.RetryCount, &row.StartedAt, &row.CompletedAt); err != nil {
+			return nil, err
+		}
+		row.Error, row.ResponseBody = message.String, body.String
+		out[row.JobRunID] = append(out[row.JobRunID], convertCallbackRunRow(&row))
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func convertCallbackRunRow(row *callbackRunRow) *CallbackRun {

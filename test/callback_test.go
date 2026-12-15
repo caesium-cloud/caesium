@@ -290,6 +290,15 @@ steps:
 	s.Require().Equal(http.StatusAccepted, resp.StatusCode, "retry request failed: %s", string(body))
 
 	attempts := s.awaitCallbackAttempts(jobEntry.ID, runID, 2)
+
+	// Multiple callback attempts must fit in one history slot and retain
+	// the same delivery details as the individual run.
+	var page []runCallbacksResponse
+	s.getJSON(fmt.Sprintf("/v1/jobs/%s/runs?limit=1", jobEntry.ID), &page)
+	s.Require().Len(page, 1)
+	s.Require().Equal(runID, page[0].ID)
+	s.Require().ElementsMatch(attempts, page[0].Callbacks)
+
 	byRetryCount := make(map[int]callbackRunResponse, len(attempts))
 	for _, attempt := range attempts {
 		byRetryCount[attempt.RetryCount] = attempt
