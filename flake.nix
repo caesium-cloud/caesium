@@ -116,17 +116,23 @@
           '';
         }
         // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-          nixos-service =
-            (nixpkgs.lib.nixosSystem {
-              inherit system;
-              modules = [
-                self.nixosModules.default
-                {
-                  services.caesium.enable = true;
-                  system.stateVersion = "26.05";
-                }
-              ];
-            }).config.systemd.units."caesium.service".unit;
+          nixos-service = pkgs.testers.runNixOSTest {
+            name = "caesium-first-start";
+            # Permit software emulation on builders without nested virtualization.
+            requiredFeatures.kvm = false;
+            nodes.machine = {
+              imports = [ self.nixosModules.default ];
+              services.caesium.enable = true;
+            };
+            testScript = ''
+              machine.start()
+              machine.wait_for_unit("caesium.service")
+              machine.wait_for_open_port(8080)
+              machine.succeed("test -s /var/lib/caesium/dqlite/info.yaml")
+              machine.succeed("${pkgs.lib.getExe caesium} job apply --path ${./docs/examples/minimal.job.yaml} --server http://127.0.0.1:8080")
+              machine.succeed("test $(systemctl show caesium.service -p NRestarts --value) = 0")
+            '';
+          };
         }
       );
     };

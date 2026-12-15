@@ -549,6 +549,7 @@ jobs:
         run: |
           cp -R "$(nix build .#ui --no-link --print-out-paths)" ui/dist
           nix develop -c go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+          nix develop -c go test -tags=integration -count=1 ./internal/atom/podman
       - name: Publish native darwin arm64 CLI
         uses: actions/upload-artifact@v7
         with:
@@ -569,6 +570,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        # The default Nix 2.36 installer no longer ships x86_64-darwin.
+        with:
+          install_url: https://releases.nixos.org/nix/nix-2.35.6/install
+          install_sha256: 6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e
       - name: Build native darwin CLI (amd64)
         run: bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-amd64 amd64
       - name: Bare-host smoke test (darwin/amd64, native)
@@ -577,6 +582,7 @@ jobs:
         run: |
           cp -R "$(nix build .#ui --no-link --print-out-paths)" ui/dist
           nix develop -c go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+          nix develop -c go test -tags=integration -count=1 ./internal/atom/podman
       - name: Publish native darwin amd64 CLI
         uses: actions/upload-artifact@v7
         with:

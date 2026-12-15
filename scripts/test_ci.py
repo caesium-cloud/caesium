@@ -3538,6 +3538,36 @@ esac
                         self.assertIn("CLI differs", result.stderr)
                         self.assertFalse(out.exists())
 
+    def test_intel_darwin_uses_a_verified_pre_236_installer(self):
+        action = next(step for step in JOBS["cli-darwin-amd64"]["steps"]
+                      if step.get("uses", "").startswith("cachix/install-nix-action@"))
+        self.assertRegex(action["with"]["install_url"],
+                         r"^https://releases\.nixos\.org/nix/nix-2\.35\.\d+/install$")
+        self.assertRegex(action["with"]["install_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_darwin_source_build_handles_missing_nix_and_enables_flakes(self):
+        script = ROOT / "scripts/build-darwin-cli.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            uname = root / "uname"
+            uname.write_text("#!/bin/sh\necho Darwin\n")
+            uname.chmod(0o755)
+            command = [shutil.which("bash"), str(script), str(root / "cli"), "amd64"]
+            env = {**os.environ, "PATH": tmp}
+            missing = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("requires Nix", missing.stderr)
+
+            nix = root / "nix"
+            nix.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >&2\nexit 42\n')
+            nix.chmod(0o755)
+            build = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(build.returncode, 42)
+            args = build.stderr.splitlines()
+            self.assertEqual(args[args.index("--extra-experimental-features") + 1].split(),
+                             ["nix-command", "flakes"])
+            self.assertIn(".#packages.x86_64-darwin.caesium", args)
+
     def test_native_cli_smoke_and_checksum_gates_are_retained(self):
         for job, arch in (("images", "amd64"), ("images-arm64", "arm64")):
             runs = [step.get("run", "") for step in JOBS[job]["steps"]]

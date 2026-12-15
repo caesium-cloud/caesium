@@ -46,6 +46,10 @@ nix flake check --all-systems --no-build  # evaluate the whole release matrix
 nix fmt flake.nix nix/*.nix
 ```
 
+On Linux, `nix flake check` also boots a fresh NixOS VM and applies a job
+to the service. Run just that test with `nix build -L .#checks.aarch64-linux.nixos-service`
+on ARM64 or `nix build -L .#checks.x86_64-linux.nixos-service` on x86-64.
+
 Use `nix build .#ui --no-link --print-out-paths` to locate the built assets.
 For Go tests in the shell, populate a fresh `ui/dist` with a copy of that
 directory first. For UI iteration, run `npm ci` and `npm run dev` in `ui/`.

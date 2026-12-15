@@ -8,6 +8,8 @@ If you have already done a step from the README quick start, skip ahead.
 
 **Nix** — with flakes enabled, run the CLI directly or install it in your profile.
 The first build compiles the patched Go toolchain and the web console.
+On Intel macOS use [Nix 2.35.6](https://releases.nixos.org/nix/nix-2.35.6/install).
+Nix 2.36 and later no longer ship an Intel macOS installer.
 
 ```bash
 nix run github:caesium-cloud/caesium -- --help
@@ -29,7 +31,9 @@ chmod +x caesium-linux-amd64
 sudo mv caesium-linux-amd64 /usr/local/bin/caesium
 ```
 
-**macOS** — download the native binary (`caesium-darwin-arm64` for Apple Silicon or `caesium-darwin-amd64` for Intel) from the latest GitHub release (or build from source with `just build-darwin-cli`):
+**macOS** — download the native binary (`caesium-darwin-arm64` for Apple Silicon or `caesium-darwin-amd64` for Intel) from the latest GitHub release.
+To build from source with `just build-darwin-cli`, install Nix first (2.35.6
+on Intel). The build script enables flakes for that invocation.
 
 ```bash
 curl -LO https://github.com/caesium-cloud/caesium/releases/latest/download/caesium-darwin-arm64   # or caesium-darwin-amd64
@@ -99,7 +103,10 @@ flake. With `caesium` in scope, add the following to your host's modules.
 }
 ```
 
-The service runs as `caesium` and owns `/var/lib/caesium`. The module leaves the
+The service runs as `caesium`. Systemd creates `/var/lib/caesium` and its
+`dqlite` subdirectory before the first start. If you override
+`CAESIUM_DATABASE_PATH`, provision that directory with write access for the
+service user. The module leaves the
 firewall and engine permissions unchanged. Configure [authentication](identity-and-access.md)
 before exposing the API. For a local Docker daemon, granting
 `users.users.caesium.extraGroups = [ "docker" ];` gives the scheduler

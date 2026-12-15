@@ -38,10 +38,15 @@ case "$arch" in
     ;;
 esac
 
+if ! command -v nix >/dev/null 2>&1; then
+  echo "error: building the macOS CLI requires Nix (2.35.6 on Intel). See docs/getting-started.md." >&2
+  exit 1
+fi
+
 # Select a native builder for the requested architecture. The flake builds
 # the console and uses the same patched toolchain as the Linux packages.
 system="${clang_arch/arm64/aarch64}-darwin"
-package="$(nix build --no-link --print-out-paths ".#packages.${system}.caesium")"
+package="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths ".#packages.${system}.caesium")"
 mkdir -p "$(dirname "$out")"
 install -m 0755 "$package/bin/caesium" "$out"
 

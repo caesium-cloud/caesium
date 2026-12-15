@@ -361,6 +361,8 @@ same executable. Nix checks static linkage, help and job lint. CI compares
 bare-host server smoke before publishing.
 The macOS jobs install Nix and use the same flake with the Darwin build tags,
 then check the architecture, system-library linkage and client behavior.
+The Intel job pins the Nix 2.35.6 installer and its SHA-256 because 2.36
+dropped the Intel macOS binary distribution.
 The nightly fault-injection image uses the same Nix package with the
 `testfault` tag. The separate Linux test builder remains available for
 race, coverage and integration runners.

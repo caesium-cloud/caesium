@@ -50,7 +50,7 @@ in
         ExecStart = "${lib.getExe cfg.package} start";
         User = "caesium";
         Group = "caesium";
-        StateDirectory = "caesium";
+        StateDirectory = "caesium caesium/dqlite";
         StateDirectoryMode = "0750";
         WorkingDirectory = "/var/lib/caesium";
         Restart = "on-failure";

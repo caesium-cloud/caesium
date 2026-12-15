@@ -4,6 +4,13 @@ FROM nixos/nix:2.35.6@sha256:b49cb33f3a7e5cf3933ad8774529de0e3807ec5cf54987aa7cc
 WORKDIR /src
 # Keep the image's unprivileged nixbld users, including for libuv tests.
 ENV NIX_CONFIG="experimental-features = nix-command flakes"
+# An emulated Nix process cannot load a target-architecture seccomp filter.
+# Leave Nix's default intact on native builders.
+ARG BUILDARCH
+ARG TARGETARCH
+RUN if [ "$BUILDARCH" != "$TARGETARCH" ]; then \
+      printf '\nfilter-syscalls = false\n' >> /etc/nix/nix.conf; \
+    fi
 COPY flake.nix flake.lock ./
 COPY nix/ nix/
 COPY build/patches/ build/patches/
