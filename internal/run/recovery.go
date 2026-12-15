@@ -108,7 +108,7 @@ func recoverRunStateFromBase(
 		if row.ID != uuid.Nil && (row.PartitionCount > 0 || row.PartitionValue != "") {
 			id = row.ID
 		}
-		rs.ApplyTerminalRow(id, TaskStatus(row.Status), row.TerminalSequence)
+		rs.applyTerminalRow(id, TaskStatus(row.Status), row.TerminalSequence, false)
 
 		// Dense-sequence gap check: every persisted terminal_sequence should be
 		// the next after the previous. A hole means a sequence was allocated but

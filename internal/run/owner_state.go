@@ -31,6 +31,9 @@ type OwnerTaskState struct {
 	// after the group has already failed. See MarkStarted / SyncStartedFromRows;
 	// the durable marker is the TaskRun's runtime_id.
 	Started bool `json:"started,omitempty"`
+	// Queue membership is derived from ready on restore. Keeping it with
+	// the task avoids a second UUID index on every state and staged clone.
+	inReady bool
 }
 
 // RunTopology is the immutable DAG shape for a run, loaded once at construction.
@@ -108,7 +111,6 @@ type RunState struct {
 	indegree      map[uuid.UUID]int
 	outcomes      map[uuid.UUID]TaskStatus // terminal outcomes, for trigger-rule eval
 	ready         []uuid.UUID
-	inReady       map[uuid.UUID]bool
 	seq           int64 // per-run terminal_sequence cursor (monotonic, dense)
 	seqExhausted  bool  // a transition needed a sequence past math.MaxInt64; see SequenceExhausted
 	terminalCount int
@@ -206,10 +208,10 @@ func NewRunState(topo RunTopology, startSeq int64) *RunState {
 		slab := make([]OwnerTaskState, n)
 		idx := 0
 		for id := range topo.Order {
-			slab[idx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1}
+			deg := len(topo.Predecessors[id])
+			slab[idx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1, inReady: deg == 0}
 			rs.tasks[id] = &slab[idx]
 			idx++
-			deg := len(topo.Predecessors[id])
 			rs.indegree[id] = deg
 			if deg == 0 {
 				rs.ready = append(rs.ready, id)
@@ -220,12 +222,6 @@ func NewRunState(topo RunTopology, startSeq int64) *RunState {
 				return topo.Order[a] - topo.Order[b]
 			})
 		}
-		if len(rs.ready) > 0 {
-			rs.inReady = make(map[uuid.UUID]bool, len(rs.ready))
-			for _, id := range rs.ready {
-				rs.inReady[id] = true
-			}
-		}
 	}
 	return rs
 }
@@ -233,16 +229,11 @@ func NewRunState(topo RunTopology, startSeq int64) *RunState {
 // pushReady adds a pending task to the ready queue (idempotent), keeping the
 // queue ordered by the topology's deterministic Order so dispatch is stable.
 func (rs *RunState) pushReady(id uuid.UUID) {
-	if rs.inReady[id] {
+	ts := rs.tasks[id]
+	if ts == nil || ts.inReady || IsTerminal(ts.Status) {
 		return
 	}
-	if ts := rs.tasks[id]; ts == nil || IsTerminal(ts.Status) {
-		return
-	}
-	if rs.inReady == nil {
-		rs.inReady = make(map[uuid.UUID]bool, 4)
-	}
-	rs.inReady[id] = true
+	ts.inReady = true
 	targetOrder := rs.orderOf(id)
 	if n := len(rs.ready); n == 0 || targetOrder >= rs.orderOf(rs.ready[n-1]) {
 		rs.ready = append(rs.ready, id)
@@ -262,10 +253,11 @@ func (rs *RunState) orderOf(id uuid.UUID) int {
 }
 
 func (rs *RunState) removeReady(id uuid.UUID) {
-	if !rs.inReady[id] {
+	ts := rs.tasks[id]
+	if ts == nil || !ts.inReady {
 		return
 	}
-	delete(rs.inReady, id)
+	ts.inReady = false
 	for i, r := range rs.ready {
 		if r == id {
 			rs.ready = append(rs.ready[:i], rs.ready[i+1:]...)
@@ -483,14 +475,14 @@ const (
 )
 
 func (rs *RunState) advanceSuccessors(seeds []uuid.UUID) (ready []uuid.UUID, skipped []SkippedTask) {
-	return rs.traverseSuccessors(seeds, skipUnsatisfied)
+	return rs.traverseSuccessors(seeds, skipUnsatisfied, true)
 }
 
 // traverseSuccessors is the single successor-walk kernel used by live
 // ApplyCompletion (skipUnsatisfied) and recovery ApplyTerminalRow
 // (leaveUnsatisfiedPending). The unsatisfied-trigger policy stays a parameter
 // so replay does not double-handle persisted skips.
-func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTriggerPolicy) (ready []uuid.UUID, skipped []SkippedTask) {
+func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTriggerPolicy, collectReady bool) (ready []uuid.UUID, skipped []SkippedTask) {
 	var queueBuf [8]uuid.UUID
 	queue := append(queueBuf[:0], seeds...)
 	// A fan-out group's cross-step edge belongs to the *group*, not to each
@@ -528,7 +520,9 @@ func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTrig
 			rule := rs.triggerRule(succ)
 			if SatisfiesTriggerRule(rule, predStatuses) {
 				rs.pushReady(succ)
-				ready = append(ready, succ)
+				if collectReady {
+					ready = append(ready, succ)
+				}
 				continue
 			}
 			if policy == leaveUnsatisfiedPending {
@@ -556,6 +550,12 @@ func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTrig
 // rule is now satisfied.  Returns the newly-ready successors.  Idempotent for a
 // task already terminal in the restored snapshot.
 func (rs *RunState) ApplyTerminalRow(taskID uuid.UUID, status TaskStatus, storedSeq int64) []uuid.UUID {
+	return rs.applyTerminalRow(taskID, status, storedSeq, true)
+}
+
+// Bulk replay only consumes the final queue. It can skip constructing a
+// throwaway slice of newly ready tasks for every intermediate transition.
+func (rs *RunState) applyTerminalRow(taskID uuid.UUID, status TaskStatus, storedSeq int64, collectReady bool) []uuid.UUID {
 	if storedSeq > rs.seq {
 		rs.seq = storedSeq
 	}
@@ -581,7 +581,7 @@ func (rs *RunState) ApplyTerminalRow(taskID uuid.UUID, status TaskStatus, stored
 
 	var seedBuf [1]uuid.UUID
 	seedBuf[0] = taskID
-	ready, _ := rs.traverseSuccessors(seedBuf[:], leaveUnsatisfiedPending)
+	ready, _ := rs.traverseSuccessors(seedBuf[:], leaveUnsatisfiedPending, collectReady)
 	return ready
 }
 
@@ -932,7 +932,6 @@ func (rs *RunState) ExpandTask(taskID uuid.UUID, instances []ExpandedInstance) {
 	}
 	delete(rs.tasks, taskID)
 	delete(rs.indegree, taskID)
-	delete(rs.inReady, taskID)
 	if rs.total > 0 {
 		rs.total--
 	}
@@ -1340,36 +1339,59 @@ var errUnknownCheckpointVersion = fmt.Errorf("run state: unknown or missing chec
 // runStateSnapshot is the JSON-serializable form of a RunState's mutable state,
 // persisted in a run_checkpoints row.  Topology is NOT serialized — it is
 // reloaded from the catalog on recovery (constant for the run's lifetime).
-type runStateSnapshot struct {
-	Version       int                            `json:"version"`
-	Tasks         map[uuid.UUID]*OwnerTaskState  `json:"tasks"`
-	Indegree      map[uuid.UUID]int              `json:"indegree"`
-	Outcomes      map[uuid.UUID]TaskStatus       `json:"outcomes"`
-	Ready         []uuid.UUID                    `json:"ready"`
-	Sequence      int64                          `json:"sequence"`
-	TerminalCount int                            `json:"terminal_count"`
-	Total         int                            `json:"total"`
-	Completions   map[uuid.UUID]completionRecord `json:"completions,omitempty"`
+type runStateSnapshot = checkpointState[uuid.UUID]
+
+// Decode straight into UUID maps. Encode with string keys to avoid repeatedly
+// marshaling and sorting the same UUID as a TextMarshaler in each map.
+type checkpointState[K comparable] struct {
+	Version       int                    `json:"version"`
+	Tasks         map[K]*OwnerTaskState  `json:"tasks"`
+	Indegree      map[K]int              `json:"indegree"`
+	Outcomes      map[K]TaskStatus       `json:"outcomes"`
+	Ready         []uuid.UUID            `json:"ready"`
+	Sequence      int64                  `json:"sequence"`
+	TerminalCount int                    `json:"terminal_count"`
+	Total         int                    `json:"total"`
+	Completions   map[K]completionRecord `json:"completions,omitempty"`
+}
+
+// The key cache lives only for this snapshot. Expansions and recovery can
+// leave different key sets in each map, so resolve keys from each map itself.
+func checkpointKeys[V any](src map[uuid.UUID]V, keys map[uuid.UUID]string) map[string]V {
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]V, len(src))
+	for id, v := range src {
+		key, ok := keys[id]
+		if !ok {
+			key = id.String()
+			keys[id] = key
+		}
+		out[key] = v
+	}
+	return out
 }
 
 // Snapshot serializes the mutable run state to a checkpoint blob (JSON in v1).
 // The active-only / incremental size optimizations from the design are layered
 // by the checkpoint writer; this produces a complete, self-contained snapshot.
 func (rs *RunState) Snapshot() ([]byte, error) {
-	outcomes := rs.outcomes
+	keys := make(map[uuid.UUID]string, len(rs.tasks))
+	outcomes := checkpointKeys(rs.outcomes, keys)
 	if outcomes == nil {
-		outcomes = map[uuid.UUID]TaskStatus{}
+		outcomes = map[string]TaskStatus{}
 	}
-	snap := runStateSnapshot{
+	snap := checkpointState[string]{
 		Version:       runStateSnapshotVersion,
-		Tasks:         rs.tasks,
-		Indegree:      rs.indegree,
+		Tasks:         checkpointKeys(rs.tasks, keys),
+		Indegree:      checkpointKeys(rs.indegree, keys),
 		Outcomes:      outcomes,
 		Ready:         rs.ready,
 		Sequence:      rs.seq,
 		TerminalCount: rs.terminalCount,
 		Total:         rs.total,
-		Completions:   rs.completions,
+		Completions:   checkpointKeys(rs.completions, keys),
 	}
 	return json.Marshal(snap)
 }
@@ -1435,10 +1457,9 @@ func Restore(topo RunTopology, blob []byte) (*RunState, error) {
 	if rs.indegree == nil {
 		rs.indegree = make(map[uuid.UUID]int)
 	}
-	if len(rs.ready) > 0 {
-		rs.inReady = make(map[uuid.UUID]bool, len(rs.ready))
-		for _, id := range rs.ready {
-			rs.inReady[id] = true
+	for _, id := range rs.ready {
+		if ts := rs.tasks[id]; ts != nil {
+			ts.inReady = true
 		}
 	}
 	return rs, nil
@@ -1489,10 +1510,6 @@ func (rs *RunState) Clone() *RunState {
 	if len(rs.outcomes) > 0 {
 		out.outcomes = make(map[uuid.UUID]TaskStatus, len(rs.outcomes))
 		maps.Copy(out.outcomes, rs.outcomes)
-	}
-	if len(rs.inReady) > 0 {
-		out.inReady = make(map[uuid.UUID]bool, len(rs.inReady))
-		maps.Copy(out.inReady, rs.inReady)
 	}
 	if len(rs.completions) > 0 {
 		out.completions = make(map[uuid.UUID]completionRecord, len(rs.completions))
