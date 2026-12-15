@@ -113,3 +113,15 @@ func TestBackupConfiguration(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestIntervalScheduleAlignedAcrossRestarts(t *testing.T) {
+	key, _ := testKey(t, "c")
+	v := env.Environment{DatabaseShards: 1, BackupKeyFile: key, BackupKeep: 2, BackupDestination: t.TempDir(), BackupSchedule: "@every 6h"}
+	boundary := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
+	for _, before := range []time.Duration{5 * time.Hour, 3 * time.Second, time.Nanosecond} {
+		s, err := New(v)
+		require.NoError(t, err)
+		require.Equal(t, boundary, s.schedule.Next(boundary.Add(-before)))
+		require.Equal(t, boundary.Add(6*time.Hour), s.schedule.Next(boundary))
+	}
+}

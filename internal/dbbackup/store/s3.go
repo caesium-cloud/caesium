@@ -3,7 +3,11 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -30,6 +34,25 @@ func (dst location) upload(ctx context.Context, data []byte) error {
 	_, err = c.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: &dst.bucket, Key: &dst.key, Body: bytes.NewReader(data), IfNoneMatch: aws.String("*"),
 	})
+	// A retry after a lost successful PUT response sees our own object.
+	// Conditional creation still rejects any other or unverifiable content.
+	var status interface{ HTTPStatusCode() int }
+	if errors.As(err, &status) && status.HTTPStatusCode() == http.StatusPreconditionFailed {
+		obj, readErr := c.GetObject(ctx, &s3.GetObjectInput{Bucket: &dst.bucket, Key: &dst.key})
+		if readErr != nil {
+			return errors.Join(err, fmt.Errorf("verify conditional upload: %w", readErr))
+		}
+		defer func() { _ = obj.Body.Close() }()
+		h := sha256.New()
+		n, readErr := io.Copy(h, io.LimitReader(obj.Body, int64(len(data))+1))
+		if readErr != nil {
+			return errors.Join(err, fmt.Errorf("verify conditional upload: %w", readErr))
+		}
+		want := sha256.Sum256(data)
+		if n == int64(len(data)) && bytes.Equal(h.Sum(nil), want[:]) {
+			return nil
+		}
+	}
 	return err
 }
 

@@ -3,7 +3,12 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
+
+	"github.com/caesium-cloud/caesium/internal/dbretry"
+	"github.com/caesium-cloud/caesium/pkg/dqlite"
 )
 
 // BackupDatabaseNames lists each physical database exactly once, in the
@@ -47,4 +52,17 @@ func checkRestoredLayout(ctx context.Context, catalog *sql.DB, shards int) error
 		return fmt.Errorf("CAESIUM_DATABASE_SHARDS=%d does not match restored database (%d)", shards, restored)
 	}
 	return nil
+}
+
+// Re-read both the schema and the guard on a fresh attempt. A mismatch or
+// malformed guard is permanent and must stop startup before migration.
+func retryLayoutCheck(ctx context.Context, check func() error) error {
+	return dbretry.Retry(ctx, dbretry.Policy{
+		Backoffs:      migrateRetryBackoffs,
+		Wait:          sleepRetry,
+		BeforeAttempt: true,
+		Retryable: func(err error) bool {
+			return dqlite.IsContentionError(err) || dqlite.IsNotLeader(err) || errors.Is(err, driver.ErrBadConn)
+		},
+	}, check)
 }

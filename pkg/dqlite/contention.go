@@ -64,3 +64,14 @@ func IsConnPoolPoisonedError(err error) bool {
 	}
 	return false
 }
+
+// IsNotLeader recognizes raft's RAFT_NOTLEADER ("server is not the leader")
+// and RAFT_LEADERSHIPLOST answers, which go-dqlite surfaces only as text.
+func IsNotLeader(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not the leader") || strings.Contains(msg, "not leader") ||
+		strings.Contains(msg, "leadership lost")
+}

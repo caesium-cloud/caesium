@@ -170,3 +170,51 @@ func TestS3RetentionListsAllPagesBeforeDeleting(t *testing.T) {
 	require.Equal(t, "s3://backups/"+uploaded.Load().(string), uri)
 	require.EqualValues(t, 1, deleted.Load())
 }
+
+func TestS3ConditionalWriteReconcilesLostResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored string
+		status       int
+		success      bool
+	}{
+		{"identical", "archive", 200, true},
+		{"different", "changed", 200, false},
+		{"longer", "archive!", 200, false},
+		{"unreadable", "", 403, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var puts, gets atomic.Int32
+			s3Fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/backups/manual.cdb" {
+					t.Errorf("unexpected key %s", r.URL.Path)
+				}
+				switch r.Method {
+				case http.MethodPut:
+					if r.Header.Get("If-None-Match") != "*" {
+						t.Error("missing conditional create")
+					}
+					if puts.Add(1) == 1 {
+						// Simulate storage accepting the first PUT but losing its acknowledgement.
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					w.WriteHeader(http.StatusPreconditionFailed)
+				case http.MethodGet:
+					gets.Add(1)
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.stored))
+				default:
+					t.Errorf("unexpected %s", r.Method)
+				}
+			})
+			err := Put(t.Context(), "s3://backups/manual.cdb", []byte("archive"))
+			if tc.success {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "412")
+			}
+			require.EqualValues(t, 2, puts.Load())
+			require.EqualValues(t, 1, gets.Load())
+		})
+	}
+}

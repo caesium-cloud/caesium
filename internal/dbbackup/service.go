@@ -19,6 +19,15 @@ import (
 	"github.com/robfig/cron"
 )
 
+// Align intervals across restarts and leadership changes. Each member
+// chooses the first boundary strictly after now, relative to the Unix epoch.
+type alignedInterval time.Duration
+
+func (interval alignedInterval) Next(now time.Time) time.Time {
+	d := time.Duration(interval)
+	return now.Add(d - time.Duration(now.UnixNano())%d)
+}
+
 type Service struct {
 	socket, keyFile, destination string
 	shards, keep                 int
@@ -61,9 +70,12 @@ func New(v env.Environment) (*Service, error) {
 			return nil, err
 		}
 		if interval, ok := strings.CutPrefix(v.BackupSchedule, "@every "); ok {
-			if d, err := time.ParseDuration(interval); err != nil || d < time.Second {
+			d, err := time.ParseDuration(interval)
+			if err != nil || d < time.Second {
 				return nil, errors.New("backup interval must be at least one second")
 			}
+			s.schedule = alignedInterval(d)
+			return s, nil
 		}
 		schedule, err := cron.ParseStandard(v.BackupSchedule)
 		if err != nil {

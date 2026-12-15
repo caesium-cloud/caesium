@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/caesium-cloud/caesium/pkg/db"
+	"github.com/caesium-cloud/caesium/pkg/env"
+	godqlite "github.com/canonical/go-dqlite/v3"
 	dqliteapp "github.com/canonical/go-dqlite/v3/app"
 	"github.com/mattn/go-sqlite3"
 	"golang.org/x/sys/unix"
@@ -102,7 +104,13 @@ func populate(ctx context.Context, node string, names []string, images map[strin
 	if err := listener.Close(); err != nil {
 		return err
 	}
-	app, err := dqliteapp.New(node, dqliteapp.WithAddress(address))
+	// Import can commit thousands of batches. Use the same on-disk log
+	// retention as normal startup so the first restart stays bounded too.
+	app, err := dqliteapp.New(node, dqliteapp.WithAddress(address), dqliteapp.WithSnapshotParams(godqlite.SnapshotParams{
+		Threshold: env.DefaultDatabaseSnapshotThreshold,
+		Trailing:  env.DefaultDatabaseSnapshotTrailing,
+		Strategy:  godqlite.TrailingStrategyStatic,
+	}))
 	if err != nil {
 		return fmt.Errorf("create restore node: %w", err)
 	}

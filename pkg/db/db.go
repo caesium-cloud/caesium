@@ -89,7 +89,7 @@ func openRouterFromEnv() (*Router, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := checkRestoredLayout(ctx, pool, shardCount); err != nil {
+		if err := retryLayoutCheck(ctx, func() error { return checkRestoredLayout(ctx, pool, shardCount) }); err != nil {
 			return nil, fmt.Errorf("check restored layout: %w", err)
 		}
 	}
