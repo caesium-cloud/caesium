@@ -44,7 +44,7 @@ const CLASS_OPTIONS = [
 
 const pageLimit = 50;
 const fieldClassName =
-  "h-9 rounded-md border border-border bg-background/70 px-3 text-sm text-text-1 outline-none transition focus:border-cyan-glow";
+  "h-9 rounded-md border border-border bg-background/70 px-3 text-sm text-text-1 outline-hidden transition focus:border-cyan-glow";
 
 export function IncidentsPage() {
   const queryClient = useQueryClient();

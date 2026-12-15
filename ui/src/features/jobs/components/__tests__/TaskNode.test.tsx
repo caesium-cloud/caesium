@@ -1,10 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
-import { ReactFlowProvider } from 'reactflow';
-import { TaskNode } from '../TaskNode';
-import type { NodeProps } from 'reactflow';
+import { ReactFlowProvider } from '@xyflow/react';
+import { TaskNode, type TaskFlowNode } from '../TaskNode';
+import type { NodeProps } from '@xyflow/react';
 
-function renderTaskNode(data: Record<string, unknown>) {
+function renderTaskNode(data: TaskFlowNode['data']) {
   const props = {
     id: 'test-node',
     data,
@@ -12,10 +12,13 @@ function renderTaskNode(data: Record<string, unknown>) {
     selected: false,
     zIndex: 0,
     isConnectable: true,
-    xPos: 0,
-    yPos: 0,
+    positionAbsoluteX: 0,
+    positionAbsoluteY: 0,
+    draggable: true,
+    selectable: true,
+    deletable: true,
     dragging: false,
-  } as unknown as NodeProps;
+  } satisfies NodeProps<TaskFlowNode>;
 
   return render(
     <ReactFlowProvider>

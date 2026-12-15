@@ -386,7 +386,7 @@ function FilterInput({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         data-testid={testId}
-        className="h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-text-1 outline-none transition-colors placeholder:text-text-3 focus:border-primary focus:ring-1 focus:ring-primary"
+        className="h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-text-1 outline-hidden transition-colors placeholder:text-text-3 focus:border-primary focus:ring-1 focus:ring-primary"
       />
     </label>
   );

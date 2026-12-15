@@ -301,7 +301,7 @@ function FilterBar({ counts, statusFilter, onStatusFilter, search, onSearch, sor
           className={cn(
             "w-full pl-3 pr-3 py-1.5 text-[12px] rounded-md border border-border/50",
             "bg-card text-text-1 placeholder:text-text-3",
-            "focus:outline-none focus:ring-1 focus:ring-cyan/40 focus:border-cyan/40",
+            "focus:outline-hidden focus:ring-1 focus:ring-cyan/40 focus:border-cyan/40",
           )}
         />
       </div>
@@ -316,7 +316,7 @@ function FilterBar({ counts, statusFilter, onStatusFilter, search, onSearch, sor
           onChange={(e) => onSort(e.target.value as SortKey)}
           className={cn(
             "rounded border border-border/50 bg-card text-text-2 text-xs py-1 px-2",
-            "focus:outline-none focus:ring-1 focus:ring-cyan/40",
+            "focus:outline-hidden focus:ring-1 focus:ring-cyan/40",
           )}
         >
           <option value="alias">Name</option>

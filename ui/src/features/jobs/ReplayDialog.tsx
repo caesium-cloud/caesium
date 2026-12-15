@@ -336,7 +336,7 @@ export function ReplayDialog({
 
 const inputClassName =
   "w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground " +
-  "focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-50";
+  "focus:outline-hidden focus:ring-1 focus:ring-ring disabled:opacity-50";
 
 function parseOverrides(rows: OverrideRow[]): Record<string, string> | string {
   const overrides: Record<string, string> = {};

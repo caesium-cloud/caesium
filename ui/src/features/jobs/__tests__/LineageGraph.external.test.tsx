@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { buildLineageImpactGraph, externalImpactLabel } from "../LineageGraph";
 import type { ImpactDownstreamNode } from "@/lib/api";
 
-vi.mock("reactflow", () => ({
+vi.mock("@xyflow/react", () => ({
   __esModule: true,
-  default: () => null,
+  ReactFlow: () => null,
   Background: () => null,
   BaseEdge: () => null,
   Controls: () => null,

@@ -107,7 +107,7 @@ export function ApprovalCard({
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 rows={compact ? 2 : 3}
-                className="min-h-20 w-full resize-y rounded-md border border-border bg-background/70 px-3 py-2 text-sm text-text-1 outline-none transition focus:border-cyan-glow"
+                className="min-h-20 w-full resize-y rounded-md border border-border bg-background/70 px-3 py-2 text-sm text-text-1 outline-hidden transition focus:border-cyan-glow"
                 placeholder="Optional operator note"
               />
             </label>

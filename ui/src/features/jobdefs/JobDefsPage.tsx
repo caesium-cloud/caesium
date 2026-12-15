@@ -425,7 +425,7 @@ export function JobDefsPage() {
               value={ackReason}
               onChange={(event) => setAckReason(event.currentTarget.value)}
               placeholder={`Reason for ${ackSubject}`}
-              className="h-8 w-full sm:w-64 rounded-md border border-danger/35 bg-danger/10 px-3 text-xs text-text-1 placeholder:text-danger outline-none transition-colors focus:border-danger"
+              className="h-8 w-full sm:w-64 rounded-md border border-danger/35 bg-danger/10 px-3 text-xs text-text-1 placeholder:text-danger outline-hidden transition-colors focus:border-danger"
             />
           )}
           {hasMultipleBreakingSubjects && (
@@ -890,7 +890,7 @@ function ContractFindingBadge({
         data-testid="contract-finding-badge"
         data-verdict={finding.verdict}
         className={[
-          "flex w-fit max-w-full cursor-pointer list-none flex-wrap items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] font-bold leading-tight shadow-sm transition-colors [&::-webkit-details-marker]:hidden",
+          "flex w-fit max-w-full cursor-pointer list-none flex-wrap items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] font-bold leading-tight shadow-xs transition-colors [&::-webkit-details-marker]:hidden",
           contractBadgeClass(finding.verdict),
         ].join(" ")}
       >

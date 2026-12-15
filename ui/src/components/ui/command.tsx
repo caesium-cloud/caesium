@@ -58,7 +58,7 @@ const CommandInput = React.forwardRef<
     <CommandPrimitive.Input
       ref={ref}
       className={cn(
-        "flex h-12 min-w-0 w-full bg-transparent py-3 text-sm outline-none focus-visible:outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-12 min-w-0 w-full bg-transparent py-3 text-sm outline-hidden focus-visible:outline-hidden placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
       {...props}
@@ -129,7 +129,7 @@ const CommandItem = React.forwardRef<
   <CommandPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex min-h-10 cursor-pointer gap-4 select-none items-center border-l-2 border-transparent px-3 py-2 text-sm outline-none data-[disabled=true]:pointer-events-none data-[selected=true]:border-cyan data-[selected=true]:bg-cyan/10 data-[selected=true]:text-foreground data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+      "relative flex min-h-10 cursor-pointer gap-4 select-none items-center border-l-2 border-transparent px-3 py-2 text-sm outline-hidden data-[disabled=true]:pointer-events-none data-[selected=true]:border-cyan data-[selected=true]:bg-cyan/10 data-[selected=true]:text-foreground data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
       className
     )}
     {...props}

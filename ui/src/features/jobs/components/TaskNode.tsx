@@ -1,6 +1,6 @@
 import { taskPresentation } from "../task-presentation";
 import { memo } from "react";
-import { Handle, Position, type NodeProps } from "reactflow";
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { isRecord } from "@/lib/typeGuards";
 import { cn, formatCommandForDisplay, formatUTCTimestamp, normalizeCommand } from "@/lib/utils";
 import { statusMeta, statusKeyForDomain } from "@/lib/status";
@@ -10,7 +10,30 @@ import { getHandleVisibility } from "./node-edges";
 import { ImageReference } from "@/components/ui/image-reference";
 import { Duration } from "@/components/duration";
 
-export const TaskNode = memo(({ data }: NodeProps) => {
+export type TaskFlowNode = Node<{
+  label: string;
+  status: string;
+  recordedStatus?: string;
+  taskType?: string;
+  atom?: { image: string; engine: string; command: string | string[]; spec?: Record<string, unknown> };
+  engine?: string;
+  command?: string | string[];
+  isSelected?: boolean;
+  runStatus?: string;
+  runStartedAt?: string;
+  runCompletedAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  updatedAt?: string;
+  error?: string;
+  rateLimitRetryAfter?: string;
+  partitionCount?: number;
+  partitionValue?: string;
+  partitionStatusCounts?: Record<string, number>;
+  edgeDegree?: { incoming: number; outgoing: number; total: number };
+}>;
+
+export const TaskNode = memo(({ data }: NodeProps<TaskFlowNode>) => {
   const { label, atom, status, isSelected, startedAt, completedAt, engine, command, error, rateLimitRetryAfter, partitionCount, partitionStatusCounts, partitionValue } = data;
   const taskLabel = typeof label === "string" ? label : "";
   const branch = data.taskType === "branch";
@@ -20,7 +43,7 @@ export const TaskNode = memo(({ data }: NodeProps) => {
   const presentation = taskPresentation({ status: data.recordedStatus ?? status, started_at: startedAt, completed_at: completedAt, updated_at: data.updatedAt ?? "" }, data.runStatus, data.runCompletedAt);
   const meta = { ...statusMeta(state), label: presentation.label };
   const isFanned = typeof partitionCount === "number" && (partitionCount > 1 || (partitionCount > 0 && !!partitionValue));
-  const segments = fanoutStatusSegments(partitionStatusCounts as Record<string, number> | undefined);
+  const segments = fanoutStatusSegments(partitionStatusCounts);
   const rawCommand = command || atom?.command;
   const args = normalizeCommand(rawCommand);
   const shell = args.length >= 2 && ["sh", "bash", "/bin/sh", "/bin/bash"].includes(args[0]) && args[1] === "-c";

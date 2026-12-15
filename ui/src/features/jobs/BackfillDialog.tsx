@@ -74,7 +74,7 @@ export function BackfillDialog({ jobId, open, onOpenChange, disabled }: Backfill
 
   const inputClass =
     "w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground " +
-    "focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-50";
+    "focus:outline-hidden focus:ring-1 focus:ring-ring disabled:opacity-50";
 
   const labelClass = "block text-xs lowercase text-muted-foreground mb-1";
 

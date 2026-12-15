@@ -302,7 +302,7 @@ function DatasetBoard({
                 }
               }}
               className={cn(
-                "grid w-full cursor-pointer items-center px-4 text-left transition-colors hover:bg-obsidian/60 focus:outline-none focus:ring-1 focus:ring-cyan/40",
+                "grid w-full cursor-pointer items-center px-4 text-left transition-colors hover:bg-obsidian/60 focus:outline-hidden focus:ring-1 focus:ring-cyan/40",
                 selected && "bg-cyan/5 shadow-[inset_2px_0_0_hsl(var(--cyan-glow))]",
               )}
               style={{ gridTemplateColumns: "1.45fr 128px 190px 190px 1.1fr 110px", minHeight: "64px" }}
