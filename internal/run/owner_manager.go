@@ -395,11 +395,15 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 	// already completed.  Validating here lets the fallback drop the sequence
 	// filter in the same breath it drops the checkpoint.  ValidateCheckpointBlob
 	// is the same acceptance test Restore applies, so the two cannot disagree.
+	var restored *RunState
 	if checkpoint != nil {
-		if vErr := ValidateCheckpointBlob(checkpoint.StateBlob); vErr != nil {
+		var vErr error
+		restored, vErr = Restore(topo, checkpoint.StateBlob)
+		if vErr != nil {
 			log.Warn("owner manager: unusable checkpoint; replaying every terminal row",
 				"run_id", runID, "sequence_high", checkpoint.SequenceHigh, "error", vErr)
 			checkpoint = nil
+			restored = nil
 		}
 	}
 	var afterSeq int64
@@ -434,7 +438,10 @@ func (m *OwnerManager) rebuild(runID uuid.UUID, generation int64) (RecoveryResul
 			return RecoveryResult{}, nil, false, nil, err
 		}
 	}
-	rs, res, err := RecoverRunStateWithFanOut(topo, checkpoint, rows, allRows, catalog)
+	if restored == nil {
+		restored = NewRunState(topo, 0)
+	}
+	rs, res, err := recoverRunStateFromBase(restored, afterSeq, rows, allRows, catalog)
 	if err != nil {
 		return RecoveryResult{}, nil, false, nil, err
 	}

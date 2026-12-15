@@ -87,6 +87,15 @@ func RecoverRunStateWithFanOut(
 		rs = NewRunState(topo, 0)
 	}
 
+	return recoverRunStateFromBase(rs, start, terminalRows, instanceRows, catalog)
+}
+
+func recoverRunStateFromBase(
+	rs *RunState,
+	start int64,
+	terminalRows, instanceRows []models.TaskRun,
+	catalog []models.Task,
+) (*RunState, RecoveryResult, error) {
 	if err := rs.RehydrateInGroupEdges(instanceRows, catalog); err != nil {
 		return nil, RecoveryResult{}, err
 	}

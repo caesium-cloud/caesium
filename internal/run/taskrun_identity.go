@@ -97,15 +97,21 @@ func FailedOrLastTaskRunForTask(rows []models.TaskRun) *models.TaskRun {
 }
 
 func groupStatusFromInstances(rows []models.TaskRun) TaskStatus {
-	if len(rows) == 0 {
+	return groupStatusFromCount(len(rows), func(i int) TaskStatus {
+		return TaskStatus(rows[i].Status)
+	})
+}
+
+func groupStatusFromCount(n int, at func(int) TaskStatus) TaskStatus {
+	if n == 0 {
 		return ""
 	}
 	allSuccess := true
 	anyFailed := false
 	allSkipped := true
 	allTerminal := true
-	for i := range rows {
-		st := TaskStatus(rows[i].Status)
+	for i := range n {
+		st := at(i)
 		if !IsTerminal(st) {
 			allTerminal = false
 			allSuccess = false
