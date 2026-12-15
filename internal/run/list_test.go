@@ -288,7 +288,7 @@ func TestPageCountersMatchDetailForFanOut(t *testing.T) {
 	jobID, taskID, other := uuid.New(), uuid.New(), uuid.New()
 	for _, status := range []TaskStatus{TaskStatusSucceeded, TaskStatusFailed, TaskStatusRunning, TaskStatusSkipped, TaskStatusCached} {
 		for _, firstHit := range []bool{true, false} {
-			rows := []pageTask{
+			rows := []*pageTask{
 				{jobID, taskID, status, firstHit},
 				{jobID, other, TaskStatusCached, false},
 				{jobID, taskID, TaskStatusSucceeded, !firstHit},
@@ -333,4 +333,41 @@ func TestCatalogTopologyProjectionsPreserveSoftDeletesAndRules(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, topo.Order, f.taskBeta)
 	require.Empty(t, topo.Adjacency[f.taskAlpha])
+}
+
+func TestStoreListKeepsTaskAndCallbackRowsWithTheirRuns(t *testing.T) {
+	f := newListFixture(t)
+	store := NewStore(f.db)
+	a := f.addRun(t, string(StatusSucceeded))
+	b := f.addRun(t, string(StatusSucceeded))
+	f.addTaskRun(t, a, f.taskAlpha, string(TaskStatusSucceeded), false)
+	f.addTaskRun(t, b, f.taskAlpha, string(TaskStatusCached), true)
+	f.addTaskRun(t, a, f.taskBeta, string(TaskStatusSucceeded), false)
+
+	start := time.Now().UTC()
+	var want []uuid.UUID
+	for i, id := range []uuid.UUID{a, b, a} {
+		callback := models.Callback{ID: uuid.New(), JobID: f.jobID, Type: models.CallbackTypeNotification, Configuration: "{}"}
+		require.NoError(t, f.db.Create(&callback).Error)
+		row := models.CallbackRun{
+			ID: uuid.New(), JobID: f.jobID, JobRunID: id, CallbackID: callback.ID,
+			Status: models.CallbackRunStatusSucceeded, StartedAt: start.Add(-time.Duration(i) * time.Second),
+		}
+		require.NoError(t, f.db.Create(&row).Error)
+		want = append(want, row.ID)
+	}
+	runs, _, _, err := store.List(f.jobID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, runs, 2)
+	require.Equal(t, b, runs[0].ID)
+	require.Equal(t, 1, runs[0].CacheHits)
+	require.Equal(t, 2, runs[1].ExecutedTasks)
+	require.Len(t, runs[0].Callbacks, 1)
+	require.Equal(t, want[1], runs[0].Callbacks[0].ID)
+	require.Len(t, runs[1].Callbacks, 2)
+	require.Equal(t, want[2], runs[1].Callbacks[0].ID)
+	require.Equal(t, want[0], runs[1].Callbacks[1].ID)
+	detail, err := store.loadCallbackRunsWithDB(f.db, a)
+	require.NoError(t, err)
+	require.Equal(t, detail, runs[1].Callbacks)
 }
