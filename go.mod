@@ -24,7 +24,8 @@ require (
 	github.com/kelseyhightower/envconfig v1.4.0
 	github.com/labstack/echo-contrib/v5 v5.0.1
 	github.com/labstack/echo/v5 v5.5.0
-	github.com/mattn/go-sqlite3 v1.14.55
+	// SQLite 3.55 writes WAL pages before their headers. dqlite v1.18.8 requires header-first writes.
+	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/opencontainers/runtime-spec v1.3.0
 	github.com/prometheus/client_golang v1.25.0

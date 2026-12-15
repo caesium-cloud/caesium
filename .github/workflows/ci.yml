@@ -1453,8 +1453,8 @@ jobs:
           mkdir -p "$tools"
           curl -fsSL https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 -o "$tools/kind"
           echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  $tools/kind" | sha256sum -c -
-          curl -fsSL https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl -o "$tools/kubectl"
-          echo "629d3f410e09bf49b64ae7079f7f0bda1191efed311f7d37fdbab0ad5b0ec2b7  $tools/kubectl" | sha256sum -c -
+          curl -fsSL https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl -o "$tools/kubectl"
+          echo "dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8  $tools/kubectl" | sha256sum -c -
           chmod +x "$tools/kind" "$tools/kubectl"
           echo "$tools" >>"$GITHUB_PATH"
       - uses: azure/setup-helm@v5
@@ -2365,8 +2365,8 @@ jobs:
           mkdir -p "$tools"
           curl -fsSL https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 -o "$tools/kind"
           echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  $tools/kind" | sha256sum -c -
-          curl -fsSL https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl -o "$tools/kubectl"
-          echo "629d3f410e09bf49b64ae7079f7f0bda1191efed311f7d37fdbab0ad5b0ec2b7  $tools/kubectl" | sha256sum -c -
+          curl -fsSL https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl -o "$tools/kubectl"
+          echo "dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8  $tools/kubectl" | sha256sum -c -
           chmod +x "$tools/kind" "$tools/kubectl"
           echo "$tools" >>"$GITHUB_PATH"
       - name: Pin isolated backend prerequisites
@@ -2598,7 +2598,7 @@ jobs:
               assert len(children) == 1, 'unique exact linux/amd64 task manifest required'
               child_id = children[0]['digest']
               assert re.fullmatch(r'sha256:[0-9a-f]{64}', child_id), 'invalid task manifest digest'
-              child_ref = 'alpine@' + child_id
+              child_ref = task_image_ref.rsplit(':', 1)[0] + '@' + child_id
               child = metadata(child_ref, child_id, 'task-amd64-manifest.json')
               config_id = child['config']['digest']
               assert re.fullmatch(r'sha256:[0-9a-f]{64}', config_id), 'invalid task config digest'

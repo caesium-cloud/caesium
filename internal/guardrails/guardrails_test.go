@@ -86,7 +86,7 @@ func TestPinnedContainerImageVersionsAreConsistent(t *testing.T) {
 			if d.IsDir() {
 				name := d.Name()
 				// skip hidden dirs, vendor, node_modules, dist
-				if strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "dist" {
+				if path != base && (strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "dist") {
 					return filepath.SkipDir
 				}
 				return nil
@@ -126,6 +126,11 @@ func TestPinnedContainerImageVersionsAreConsistent(t *testing.T) {
 				if !strings.Contains(line, "alpine") &&
 					!strings.Contains(line, "busybox") &&
 					!strings.Contains(line, "curlimages/curl") {
+					continue
+				}
+
+				// This one input is fixed by the historical cache-key digest.
+				if path == filepath.Join(root, "internal/cache/hash_test.go") && line == `const goldenCacheImage = "alpine:3.23"` {
 					continue
 				}
 

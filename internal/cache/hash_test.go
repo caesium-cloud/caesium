@@ -15,11 +15,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Historical bytes for the cache compatibility vectors. This image is never pulled.
+const goldenCacheImage = "alpine:3.23"
+
 func baseInput() HashInput {
 	return HashInput{
 		JobAlias: "my-job",
 		TaskName: "my-task",
-		Image:    "alpine:3.25",
+		Image:    goldenCacheImage,
 		Command:  []string{"echo", "hello"},
 		Env:      map[string]string{"FOO": "bar", "BAZ": "qux"},
 		WorkDir:  "/app",

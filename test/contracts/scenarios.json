@@ -1916,7 +1916,7 @@
         },
         {
           "id": "running_provider_versions_pinned",
-          "description": "The actual ready provider records SDK 1.49.0, CLI 1.9.1 and server 1.32.0."
+          "description": "The actual ready provider records SDK 1.53.0, CLI 1.9.1 and server 1.32.0."
         },
         {
           "id": "raw_http_receipts_and_independent_effects",

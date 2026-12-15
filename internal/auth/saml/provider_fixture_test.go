@@ -99,7 +99,7 @@ type signedSAMLFixture struct {
 
 func newSignedSAMLFixture(t *testing.T, mutateAssertion func(*crewsaml.Assertion)) signedSAMLFixture {
 	t.Helper()
-	setSAMLFixtureGlobals(t)
+	setSAMLFixtureRandomness(t)
 
 	idp := newFixtureIDP(t)
 	replay := &memoryReplayCache{records: map[string]time.Time{}}
@@ -111,6 +111,7 @@ func newSignedSAMLFixture(t *testing.T, mutateAssertion func(*crewsaml.Assertion
 	})
 	require.NoError(t, err)
 	provider.now = func() time.Time { return samlFixtureNow }
+	provider.serviceProvider.Clock = idp.Clock
 
 	rec := httptest.NewRecorder()
 	beginReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, samlFixturePublicBaseURL+"/auth/sso/saml/login", nil)
@@ -260,6 +261,7 @@ func newFixtureIDP(t *testing.T) *crewsaml.IdentityProvider {
 	cert, signer := fixtureKeyPair(t)
 	metadataURL := mustParseFixtureURL("https://idp.example.com/metadata")
 	return &crewsaml.IdentityProvider{
+		Clock:           dsig.NewFakeClockAt(samlFixtureNow),
 		Signer:          signer,
 		Certificate:     cert,
 		MetadataURL:     metadataURL,
@@ -317,17 +319,11 @@ func tamperSAMLResponse(t *testing.T, encoded, oldValue, newValue string) string
 	return base64.StdEncoding.EncodeToString(bytes.Replace(decoded, []byte(oldValue), []byte(newValue), 1))
 }
 
-func setSAMLFixtureGlobals(t *testing.T) {
+func setSAMLFixtureRandomness(t *testing.T) {
 	t.Helper()
-	oldTimeNow := crewsaml.TimeNow
-	oldClock := crewsaml.Clock
 	oldRandReader := crewsaml.RandReader
-	crewsaml.TimeNow = func() time.Time { return samlFixtureNow }
-	crewsaml.Clock = dsig.NewFakeClockAt(samlFixtureNow)
 	crewsaml.RandReader = &samlFixtureRandReader{}
 	t.Cleanup(func() {
-		crewsaml.TimeNow = oldTimeNow
-		crewsaml.Clock = oldClock
 		crewsaml.RandReader = oldRandReader
 	})
 }

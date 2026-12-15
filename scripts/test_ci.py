@@ -851,6 +851,13 @@ def job_selectors(name):
 
 
 class ConnectorsLaneWiringTests(unittest.TestCase):
+    def test_connector_browser_and_scenario_track_temporal_sdk(self):
+        sdk = re.search(r"^\s*go\.temporal\.io/sdk v(\S+)", (ROOT / "go.mod").read_text(), re.M)
+        self.assertIsNotNone(sdk)
+        browser = (ROOT / "ui/e2e/helpers/connectors.ts").read_text()
+        self.assertIn(f'sdk: "{sdk[1]}"', browser)
+        self.assertIn(f"SDK {sdk[1]}, CLI", MANIFEST_PATH.read_text())
+
     def test_connector_lane_runs_for_shared_dependencies_and_blocks_ci_ok(self):
         job = JOBS["connectors"]
         selectors = job_selectors("connectors")

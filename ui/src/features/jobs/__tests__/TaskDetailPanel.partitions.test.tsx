@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -178,19 +178,48 @@ describe("TaskDetailPanel partition table", () => {
     vi.clearAllMocks();
     vi.mocked(api.getAllPartitions).mockResolvedValue(groupOf(unstructuredRows));
     globalThis.fetch = vi.fn(() => Promise.resolve(noContentLogResponse())) as unknown as typeof fetch;
+  });
 
-    // @tanstack/react-virtual measures the scroll container via
-    // offsetWidth/offsetHeight on mount; jsdom reports 0 for both, which
-    // makes the virtualizer's row range empty (outerSize <= 0). Stub a real
-    // viewport size so the partition rows actually render under jsdom.
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      value: 240,
+  it("keeps rows on a zero resize and adjusts the range on a real resize", async () => {
+    const callbacks = new Map<Element, () => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly report: () => void;
+      constructor(report: () => void) { this.report = report; }
+      observe(element: Element) { callbacks.set(element, this.report); }
+      unobserve(element: Element) { callbacks.delete(element); }
+      disconnect() { callbacks.clear(); }
     });
-    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
-      configurable: true,
-      value: 640,
-    });
+    try {
+      const many = Array.from({ length: 80 }, (_, index) => ({
+        ...unstructuredRows[0], index, value: `p${index}`, task_run_id: `tr-${index}`,
+      }));
+      vi.mocked(api.getAllPartitions).mockResolvedValue(groupOf(many));
+      const view = renderPanel(
+        <TaskDetailPanel taskId="task-fanned" jobId="job-1" runId="run-1"
+          runTask={{ ...runTask, partition_count: many.length }} onClose={() => {}} />,
+      );
+      await openDetailsTab();
+      const table = await screen.findByTestId("partition-table");
+      const viewport = Array.from(callbacks.keys()).find((el) => table.contains(el))!;
+      const resize = (height: number) => {
+        Object.defineProperty(viewport, "clientHeight", { configurable: true, value: height });
+        act(() => callbacks.get(viewport)!());
+      };
+      const count = () => within(table).queryAllByTestId("partition-row").length;
+      await waitFor(() => expect(count()).toBeGreaterThan(0));
+      const initial = count();
+      resize(0);
+      expect(count()).toBe(initial);
+      resize(90);
+      await waitFor(() => expect(count()).toBeLessThan(initial));
+      expect(count()).toBeGreaterThan(0);
+      resize(0);
+      await waitFor(() => expect(count()).toBe(initial));
+      view.unmount();
+      expect(callbacks.has(viewport)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("renders partition rows and hides fingerprint/depends-on for an unstructured group", async () => {
