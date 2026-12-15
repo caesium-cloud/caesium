@@ -88,13 +88,15 @@ describe("execution relationships", () => {
     vi.spyOn(api, "getConnectorHistory").mockResolvedValue({ workflow_id: "publication", run_id: "external-run", scope: "default", observed_at: delegation.verified_at, events: [] });
     vi.mocked(api.getConnectorRelationships).mockResolvedValue({ ...page, incomplete: true, cursor: "relationships-next" });
     show(<ExecutionDetailPage />);
-    const next = await screen.findByRole("button", { name: "Next relationships" });
+    // The panel mounts after execution discovery, then fetches its own page.
+    const panel = within(await screen.findByTestId("external-relationships"));
+    const next = await panel.findByRole("button", { name: "Next relationships" });
     await waitFor(() => expect(next).toBeEnabled());
     expect(api.getConnectorHistory).toHaveBeenCalledWith("fixture", "http-execution", { cursor: "history-only-cursor", page_size: 5 }, expect.any(AbortSignal));
     expect(api.getConnectorRelationships).toHaveBeenLastCalledWith("fixture", "http-execution", { cursor: undefined, page_size: 25 }, expect.any(AbortSignal));
     fireEvent.click(next);
     await waitFor(() => expect(api.getConnectorRelationships).toHaveBeenLastCalledWith("fixture", "http-execution", { cursor: "relationships-next", page_size: 25 }, expect.any(AbortSignal)));
-    fireEvent.change(screen.getByLabelText("Requested relationships page size", { exact: true }), { target: { value: "1" } });
+    fireEvent.change(panel.getByLabelText("Requested relationships page size", { exact: true }), { target: { value: "1" } });
     await waitFor(() => expect(api.getConnectorRelationships).toHaveBeenLastCalledWith("fixture", "http-execution", { cursor: undefined, page_size: 1 }, expect.any(AbortSignal)));
   });
 
