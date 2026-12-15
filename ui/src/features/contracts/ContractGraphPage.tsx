@@ -2,7 +2,8 @@ import { PageHeader as ConsolePageHeader } from "@/components/ui/page-header";
 import { type FormEvent, memo, useMemo, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import ReactFlow, {
+import {
+  ReactFlow,
   Background,
   BaseEdge,
   Controls,
@@ -10,10 +11,11 @@ import ReactFlow, {
   Handle,
   Position,
   getSmoothStepPath,
+  type Edge,
+  type Node,
   type EdgeProps,
   type NodeProps,
-} from "reactflow";
-import "reactflow/dist/style.css";
+} from "@xyflow/react";
 import { Database, EyeOff, GitBranch, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -257,7 +259,7 @@ function DatasetFilterForm({
               placeholder="lake/customers"
               data-testid="contract-dataset-filter"
               onChange={(event) => onDatasetInput(event.target.value)}
-              className="h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-ring"
+              className="h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs outline-hidden transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-ring"
             />
           </label>
           <div className="flex items-end">
@@ -315,7 +317,7 @@ function LegendVerdict({ label, className }: { label: string; className: string 
   return <span className={cn("rounded border px-2 py-0.5 text-[11px] font-bold", className)}>{label}</span>;
 }
 
-const ContractNode = memo(({ data }: NodeProps<ContractFlowNodeData>) => {
+const ContractNode = memo(({ data }: NodeProps<Node<ContractFlowNodeData>>) => {
   const isJob = data.kind === "job";
   const isExternal = data.kind === "external";
   const testId = contractNodeTestId(data);
@@ -411,7 +413,7 @@ const ContractEdge = memo(({
   style,
   markerEnd,
   data,
-}: EdgeProps<ContractFlowEdgeData>) => {
+}: EdgeProps<Edge<ContractFlowEdgeData>>) => {
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX,
     sourceY,

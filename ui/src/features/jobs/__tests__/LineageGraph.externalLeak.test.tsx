@@ -7,9 +7,9 @@ import type { ImpactDownstreamNode } from "@/lib/api";
 // The registered REAL node and edge renderers are mounted, so link targets,
 // title attributes, tooltips and edge endpoint labels are the ones a browser
 // would see. Only reactflow's measurement and layout are replaced.
-vi.mock("reactflow", () => ({
+vi.mock("@xyflow/react", () => ({
   __esModule: true,
-  default: () => null,
+  ReactFlow: () => null,
   Background: () => null,
   BaseEdge: () => null,
   Controls: () => null,

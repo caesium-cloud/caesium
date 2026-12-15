@@ -26,7 +26,7 @@ export function LogSearchInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full bg-transparent text-xs text-text-1 outline-none placeholder:text-text-3"
+        className="w-full bg-transparent text-xs text-text-1 outline-hidden placeholder:text-text-3"
       />
     </div>
   );

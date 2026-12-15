@@ -19,7 +19,7 @@ vi.mock("@tanstack/react-router", () => ({
   useSearch: () => ({}),
 }));
 
-vi.mock("reactflow", () => {
+vi.mock("@xyflow/react", () => {
   type Component = (props: Record<string, unknown>) => ReactNode;
   const ReactFlow = ({
     nodes = [],
@@ -56,7 +56,7 @@ vi.mock("reactflow", () => {
   );
   return {
     __esModule: true,
-    default: ReactFlow,
+    ReactFlow,
     Background: () => null,
     BaseEdge: () => null,
     Controls: () => null,

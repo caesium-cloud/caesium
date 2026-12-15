@@ -380,7 +380,7 @@ function VerifyForm({
         value={committedReceiptText}
         onChange={(event) => onChange(event.target.value)}
         spellCheck={false}
-        className="min-h-[128px] w-full resize-y rounded-md border border-border/70 bg-background/60 p-3 text-xs text-text-1 outline-none focus:border-primary"
+        className="min-h-[128px] w-full resize-y rounded-md border border-border/70 bg-background/60 p-3 text-xs text-text-1 outline-hidden focus:border-primary"
         placeholder='{"receipt_version":1,"run_id":"...","job_id":"...","tasks":[],"degraded":false,"receipt_digest":"..."}'
       />
 

@@ -27,7 +27,7 @@ vi.mock("@tanstack/react-router", () => ({
   useSearch: () => ({}),
 }));
 
-vi.mock("reactflow", () => {
+vi.mock("@xyflow/react", () => {
   const ReactFlow = ({
     nodes = [],
     edges = [],
@@ -70,7 +70,7 @@ vi.mock("reactflow", () => {
 
   return {
     __esModule: true,
-    default: ReactFlow,
+    ReactFlow,
     Background: () => null,
     BaseEdge: () => null,
     Controls: () => null,

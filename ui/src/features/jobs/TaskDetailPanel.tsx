@@ -574,7 +574,7 @@ export function TaskDetailPanel({
                   aria-label="Log partition"
                   value={selectedInstance?.task_run_id ?? ""}
                   onChange={(event) => setSelectedTaskRunId(event.target.value)}
-                  className="min-w-0 flex-1 rounded border border-border/50 bg-card px-1.5 py-0.5 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-cyan/40"
+                  className="min-w-0 flex-1 rounded border border-border/50 bg-card px-1.5 py-0.5 text-[11px] text-foreground focus:outline-hidden focus:ring-1 focus:ring-cyan/40"
                 >
                   {instances.map((instance) => (
                     <option key={instance.task_run_id} value={instance.task_run_id}>
@@ -731,7 +731,7 @@ function PartitionTable({
           onChange={(e) => setStatusFilter(e.target.value)}
           data-testid="partition-status-filter"
           aria-label="Filter partitions by status"
-          className="rounded border border-border/50 bg-card px-1.5 py-0.5 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-cyan/40"
+          className="rounded border border-border/50 bg-card px-1.5 py-0.5 text-[11px] text-foreground focus:outline-hidden focus:ring-1 focus:ring-cyan/40"
         >
           <option value="">All statuses</option>
           {PARTITION_STATUS_OPTIONS.map((option) => (

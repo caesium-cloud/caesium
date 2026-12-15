@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { JobDAG } from "../JobDAG";
+import { ReactFlow } from "@xyflow/react";
 import type { Atom, JobDAGResponse, TaskRun } from "@/lib/api";
 
 const { flowDimensions, fitView } = vi.hoisted(() => ({
@@ -8,7 +9,7 @@ const { flowDimensions, fitView } = vi.hoisted(() => ({
   fitView: vi.fn(),
 }));
 
-vi.mock("reactflow", () => {
+vi.mock("@xyflow/react", () => {
   const ReactFlow = ({
     nodes = [],
     edges = [],
@@ -81,7 +82,7 @@ vi.mock("reactflow", () => {
 
   return {
     __esModule: true,
-    default: ReactFlow,
+    ReactFlow: vi.fn(ReactFlow),
     Background: () => null,
     Controls: () => null,
     useNodesInitialized: () => true,
@@ -138,6 +139,24 @@ const atoms: Record<string, Atom> = {
 };
 
 describe("JobDAG", () => {
+  it("retains measured sizes across selection without fixing the node dimensions", () => {
+    const dag: JobDAGResponse = {
+      job_id: "job-1",
+      nodes: [{ id: "task-1", atom_id: "atom-1" }],
+      edges: [],
+    };
+    const view = render(<JobDAG dag={dag} atoms={atoms} />);
+    const flow = vi.mocked(ReactFlow);
+    const dimensions = { width: 260, height: 112 };
+    act(() => flow.mock.lastCall?.[0].onNodesChange?.([{ type: "dimensions", id: "task-1", dimensions }]));
+    view.rerender(<JobDAG dag={dag} atoms={atoms} selectedTaskId="task-1" />);
+    const node = flow.mock.lastCall?.[0].nodes?.[0];
+    expect(node?.data.isSelected).toBe(true);
+    expect(node?.measured).toEqual(dimensions);
+    expect(node).not.toHaveProperty("width");
+    expect(node).not.toHaveProperty("height");
+  });
+
   it("refits after React Flow observes a settled canvas resize", () => {
     let nextFrame = 0;
     const frames = new Map<number, FrameRequestCallback>();

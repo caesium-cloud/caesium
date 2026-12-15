@@ -323,7 +323,7 @@ export function DatabaseConsolePage() {
                     max={1000}
                     value={limit}
                     onChange={(event) => handleLimitChange(event.target.value)}
-                    className="w-20 rounded-md border border-graphite/40 bg-midnight/70 px-2 py-1 text-text-1 outline-none ring-0 transition focus:border-primary"
+                    className="w-20 rounded-md border border-graphite/40 bg-midnight/70 px-2 py-1 text-text-1 outline-hidden ring-0 transition focus:border-primary"
                   />
                 </div>
               </div>
@@ -350,7 +350,7 @@ export function DatabaseConsolePage() {
                   onSelect={(event) => setCursorPosition(event.currentTarget.selectionStart)}
                   spellCheck={false}
                   disabled={databaseConsoleUnavailable}
-                  className="min-h-[220px] w-full resize-y bg-transparent px-4 py-4 text-sm leading-6 text-text-1 outline-none placeholder:text-text-3"
+                  className="min-h-[220px] w-full resize-y bg-transparent px-4 py-4 text-sm leading-6 text-text-1 outline-hidden placeholder:text-text-3"
                   placeholder="SELECT * FROM job_runs ORDER BY started_at DESC LIMIT 25;"
                 />
 
@@ -468,7 +468,7 @@ export function DatabaseConsolePage() {
                   value={schemaSearch}
                   onChange={(event) => setSchemaSearch(event.target.value)}
                   placeholder="Search tables or columns"
-                  className="w-full rounded-md border border-input bg-background px-10 py-2.5 text-sm outline-none transition focus:border-primary"
+                  className="w-full rounded-md border border-input bg-background px-10 py-2.5 text-sm outline-hidden transition focus:border-primary"
                 />
               </label>
 

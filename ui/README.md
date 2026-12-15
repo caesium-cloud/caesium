@@ -6,7 +6,7 @@ This package contains the embedded React operator UI that is built into the Caes
 
 - React 19 + TypeScript
 - Vite
-- Tailwind CSS + shadcn/ui primitives
+- Tailwind CSS 4 via the Vite plugin + shadcn/ui primitives. Theme tokens, source paths, and the class-based dark variant live in `src/index.css`.
 - TanStack Query + TanStack Router
 - React Flow for DAG rendering
 - Recharts for stats visualizations

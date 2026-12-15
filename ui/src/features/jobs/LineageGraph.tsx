@@ -1,7 +1,8 @@
 import { type FormEvent, memo, useCallback, useMemo, useState } from "react";
 import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import ReactFlow, {
+import {
+  ReactFlow,
   Background,
   BaseEdge,
   Controls,
@@ -14,8 +15,7 @@ import ReactFlow, {
   type EdgeProps,
   type Node,
   type NodeProps,
-} from "reactflow";
-import "reactflow/dist/style.css";
+} from "@xyflow/react";
 import dagre from "dagre";
 import { EyeOff, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -485,7 +485,7 @@ function LabeledInput({
         placeholder={placeholder}
         data-testid={testId}
         onChange={(event) => onChange(event.target.value)}
-        className="h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-ring"
+        className="h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs outline-hidden transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-ring"
       />
     </label>
   );
@@ -690,7 +690,7 @@ function jobLabel(jobAlias?: string) {
   return "unknown job";
 }
 
-const LineageDatasetNode = memo(({ data }: NodeProps<LineageNodeData>) => {
+const LineageDatasetNode = memo(({ data }: NodeProps<Node<LineageNodeData>>) => {
   const isRoot = data.kind === "root";
   const testId = isRoot ? "lineage-root-node" : lineageImpactNodeTestId(data.namespace, data.name, data.jobId);
   const hop = typeof data.depth === "number" ? data.depth + 1 : undefined;
@@ -767,7 +767,7 @@ LineageDatasetNode.displayName = "LineageDatasetNode";
 /** Label of a downstream node another namespace owns (identity-and-access B5). */
 export const externalImpactLabel = "Another namespace";
 
-const LineageExternalNode = memo(({ data }: NodeProps<LineageNodeData>) => {
+const LineageExternalNode = memo(({ data }: NodeProps<Node<LineageNodeData>>) => {
   const hop = typeof data.depth === "number" ? data.depth + 1 : undefined;
   return (
     <div
@@ -805,7 +805,7 @@ const LineageImpactEdge = memo(({
   style,
   markerEnd,
   data,
-}: EdgeProps<LineageEdgeData>) => {
+}: EdgeProps<Edge<LineageEdgeData>>) => {
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX,
     sourceY,

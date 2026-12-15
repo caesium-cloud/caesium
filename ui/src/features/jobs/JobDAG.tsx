@@ -1,5 +1,6 @@
 import { useMemo, useCallback, useEffect, useState, type ReactNode } from 'react';
-import ReactFlow, {
+import {
+  ReactFlow,
   Controls,
   Background,
   MarkerType,
@@ -11,17 +12,16 @@ import ReactFlow, {
   type Edge,
   type FitViewOptions,
   Position,
-} from 'reactflow';
-import 'reactflow/dist/style.css';
+} from '@xyflow/react';
 import dagre from 'dagre';
 import { ShieldCheck } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { isRecord } from '@/lib/typeGuards';
 import type { JobDAGResponse, Atom, JobTask, TaskRun } from '@/lib/api';
 import { taskPresentation } from './task-presentation';
-import { TaskNode } from './components/TaskNode';
+import { TaskNode, type TaskFlowNode } from './components/TaskNode';
 import { BranchNode } from './components/BranchNode';
-import { DataFlowEdge } from './components/DataFlowEdge';
+import { DataFlowEdge, type TaskFlowEdge } from './components/DataFlowEdge';
 
 const nodeWidth = 260;
 const nodeHeight = 112;
@@ -195,7 +195,7 @@ export function JobDAG({ dag, runStartedAt, runStatus, runCompletedAt, atoms, ta
         return degreeByNode;
     }, [dag.edges, dag.nodes]);
 
-    const initialNodes: Node[] = useMemo(() => {
+    const initialNodes: TaskFlowNode[] = useMemo(() => {
         if (!dag.nodes) return [];
         return dag.nodes.map(n => {
             const atom = atoms[n.atom_id];
@@ -208,7 +208,7 @@ export function JobDAG({ dag, runStartedAt, runStatus, runCompletedAt, atoms, ta
             return {
                 id: n.id,
                 type: nodeType,
-                ...nodeDimensions[n.id],
+                measured: nodeDimensions[n.id],
                 data: {
                   label: taskDefinition?.name || "task",
                   runStartedAt,
@@ -234,7 +234,7 @@ export function JobDAG({ dag, runStartedAt, runStatus, runCompletedAt, atoms, ta
         });
     }, [dag, runStartedAt, runStatus, runCompletedAt, atoms, taskDefinitions, resolvedTaskStatus, taskMetadata, taskRunData, taskStatus, selectedTaskId, edgeDegreeByNode, nodeDimensions]);
 
-    const initialEdges: Edge[] = useMemo(() => {
+    const initialEdges: TaskFlowEdge[] = useMemo(() => {
         if (!dag.edges) return [];
         const dagNodesById = new Map(dag.nodes.map((node) => [node.id, node]));
 

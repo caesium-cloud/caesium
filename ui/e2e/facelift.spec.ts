@@ -53,6 +53,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     await page.screenshot({ path: testInfo.outputPath("search-open.png") });
     await page.keyboard.press("Tab");
     await expect(close).toBeFocused();
+    // The focused close button uses a themed ring in place of the native outline.
+    const ringColor = await close.evaluate(el => {
+      const sample = document.createElement("span");
+      sample.style.color = "hsl(var(--ring))";
+      el.append(sample);
+      const color = getComputedStyle(sample).color;
+      sample.remove();
+      return color;
+    });
+    await expect.poll(() => close.evaluate(el => getComputedStyle(el).boxShadow)).toContain(ringColor);
     await page.keyboard.press("Tab");
     await expect(input).toBeFocused();
     await input.fill("no-search-match-4bc995eb");

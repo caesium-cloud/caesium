@@ -34,18 +34,23 @@ async function contrast(text: Locator, background: Locator) {
   return (Math.max(light, dark) + .05) / (Math.min(light, dark) + .05);
 }
 
-test("job DAG displays the React Flow attribution link on the canvas", async ({ page, request }) => {
+test("job DAG displays themed handles and the React Flow attribution link on the canvas", async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const [definition] = await loadFixtureDefinitions("branching.job.yaml");
   await applyDefinitions(request, definition);
   const job = await findJobByAlias(request, String(definition.metadata!.alias));
   await page.goto(`/jobs/${job.id}`);
   const canvas = page.getByTestId("job-dag-canvas");
+  // Unlayered vendor CSS would replace the console's 8px handles with 6px ones.
+  const handle = canvas.getByTestId("task-node-target-handle").first();
+  await expect(handle).toHaveCSS("width", "8px");
+  await expect(handle).toHaveCSS("height", "8px");
+  await expect(handle).toHaveCSS("border-color", await canvas.evaluate(el => getComputedStyle(el).backgroundColor));
   const attribution = canvas.locator(".react-flow__attribution");
   const credit = attribution.getByRole("link", { name: "React Flow attribution" });
   await expect(credit).toBeVisible();
   await expect(credit).toHaveText("React Flow");
-  await expect(credit).toHaveAttribute("href", /^https:\/\/reactflow\.dev\/?$/);
+  await expect(credit).toHaveAttribute("href", /^https:\/\/reactflow\.dev(?:\?utm_source=attribution|\/attribution)$/);
   await expect(attribution).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const mutedForeground = await canvas.evaluate(el => {
     const sample = document.createElement("span");

@@ -1,6 +1,13 @@
 import { memo } from 'react';
-import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from 'reactflow';
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type Edge, type EdgeProps } from '@xyflow/react';
 import { ShieldCheck } from "lucide-react";
+
+export type TaskFlowEdge = Edge<{
+  outputCount: number;
+  running: boolean;
+  contractDefined: boolean;
+  onOpenDetails: () => void;
+}>;
 
 export const DataFlowEdge = memo(({
   id,
@@ -13,7 +20,7 @@ export const DataFlowEdge = memo(({
   style,
   markerEnd,
   data,
-}: EdgeProps) => {
+}: EdgeProps<TaskFlowEdge>) => {
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX,
     sourceY,
@@ -27,7 +34,7 @@ export const DataFlowEdge = memo(({
   const outputCount = data?.outputCount ?? 0;
   const contractDefined = data?.contractDefined ?? false;
   const showLabel = outputCount > 0 || contractDefined;
-  const onOpenDetails = data?.onOpenDetails as (() => void) | undefined;
+  const onOpenDetails = data?.onOpenDetails;
 
   return (
     <>

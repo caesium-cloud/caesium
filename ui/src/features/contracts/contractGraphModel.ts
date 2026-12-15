@@ -1,6 +1,6 @@
 import dagre from "dagre";
 import type { CSSProperties } from "react";
-import { MarkerType, Position, type Edge, type Node } from "reactflow";
+import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import type {
   ContractDatasetRef,
   ContractEdgeClass,
@@ -13,7 +13,7 @@ import type {
 export const contractNodeWidth = 260;
 export const contractNodeHeight = 80;
 
-export interface ContractFlowNodeData {
+export type ContractFlowNodeData = {
   id: string;
   kind: string;
   alias?: string;
@@ -21,9 +21,9 @@ export interface ContractFlowNodeData {
   label: string;
   detail: string;
   jobId?: string;
-}
+};
 
-export interface ContractFlowEdgeData {
+export type ContractFlowEdgeData = {
   edgeId: string;
   /** Undefined for an edge collapsed to its endpoints (identity-and-access B5). */
   edgeClass?: ContractEdgeClass;
@@ -34,7 +34,7 @@ export interface ContractFlowEdgeData {
   sourceLabel: string;
   targetLabel: string;
   testId: string;
-}
+};
 
 export function buildContractFlow(
   graph: ContractGraphResponse,

@@ -89,7 +89,7 @@ export function AtomsPage() {
             value={search}
             onChange={e => { setSearch(e.target.value); setPage(0); }}
             placeholder="Search by image, command, ID..."
-            className="w-full rounded-md border bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           />
           {search && (
             <button aria-label="Clear atom search" onClick={() => { setSearch(""); setPage(0); }} className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground">
