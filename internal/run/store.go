@@ -6876,32 +6876,38 @@ type pageTask struct {
 	CacheHit bool
 }
 
-func pageTaskRunsByJobRunID(db *gorm.DB, runIDs []uuid.UUID) (map[uuid.UUID][]pageTask, error) {
-	out := make(map[uuid.UUID][]pageTask, len(runIDs))
+func pageTaskRunsByJobRunID(db *gorm.DB, runIDs []uuid.UUID) (map[uuid.UUID][]*pageTask, error) {
+	out := make(map[uuid.UUID][]*pageTask, len(runIDs))
 	if len(runIDs) == 0 {
 		return out, nil
 	}
-	var rows []pageTask
+	var rows []*pageTask
 	if err := db.Model(&models.TaskRun{}).
 		Select("job_run_id", "task_id", "status", "cache_hit").
 		Where("job_run_id IN ?", runIDs).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
-		out[row.JobRunID] = append(out[row.JobRunID], row)
+	// Reuse the first row's slot for single-task runs. Cap it at one so
+	// appending a sibling never overwrites another run's row.
+	for i, row := range rows {
+		if group := out[row.JobRunID]; group != nil {
+			out[row.JobRunID] = append(group, row)
+		} else {
+			out[row.JobRunID] = rows[i : i+1 : i+1]
+		}
 	}
 	return out, nil
 }
 
-func (r *JobRun) summarizePageTasks(rows []pageTask) {
+func (r *JobRun) summarizePageTasks(rows []*pageTask) {
 	// As in collapseFanOutGroups, a task gets one vote. The first row
 	// supplies CacheHit and siblings jointly determine the group's status.
 	if len(rows) == 1 {
 		r.countTask(rows[0].Status, rows[0].CacheHit)
 		return
 	}
-	groups := make(map[uuid.UUID][]pageTask)
+	groups := make(map[uuid.UUID][]*pageTask)
 	for _, row := range rows {
 		groups[row.TaskID] = append(groups[row.TaskID], row)
 	}
@@ -7315,7 +7321,7 @@ var callbackRunSelectColumns = []string{
 }
 
 func (s *Store) loadCallbackRunsWithDB(conn *gorm.DB, runID uuid.UUID) ([]*CallbackRun, error) {
-	var rows []callbackRunRow
+	var rows []*callbackRunRow
 	if err := conn.
 		Table("callback_runs").
 		Select(callbackRunSelectColumns).
@@ -7326,8 +7332,8 @@ func (s *Store) loadCallbackRunsWithDB(conn *gorm.DB, runID uuid.UUID) ([]*Callb
 	}
 
 	result := make([]*CallbackRun, 0, len(rows))
-	for idx := range rows {
-		result = append(result, convertCallbackRunRow(&rows[idx]))
+	for _, row := range rows {
+		result = append(result, convertCallbackRunRow(row))
 	}
 	return result, nil
 }
@@ -7337,7 +7343,7 @@ func (s *Store) loadCallbackRunsByJobRunID(conn *gorm.DB, runIDs []uuid.UUID) (m
 	if len(runIDs) == 0 {
 		return out, nil
 	}
-	var rows []callbackRunRow
+	var rows []*callbackRunRow
 	if err := conn.
 		Table("callback_runs").
 		Select(callbackRunSelectColumns).
@@ -7346,8 +7352,7 @@ func (s *Store) loadCallbackRunsByJobRunID(conn *gorm.DB, runIDs []uuid.UUID) (m
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	for idx := range rows {
-		row := &rows[idx]
+	for _, row := range rows {
 		out[row.JobRunID] = append(out[row.JobRunID], convertCallbackRunRow(row))
 	}
 	return out, nil

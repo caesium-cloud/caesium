@@ -43,35 +43,35 @@
     "BenchmarkDequeuerIdleDrainOnce.sql_stmts/op": 1,
     "BenchmarkDequeuerIdleDrainOnce.sql_writes/op": 0,
     "BenchmarkListRuns20.allocs/op": 1576,
-    "BenchmarkListRuns20.B/op": 101150,
+    "BenchmarkListRuns20.B/op": 95999,
     "BenchmarkListRuns20.sql_stmts/op": 4,
-    "BenchmarkLoadRunTopologySequential32.allocs/op": 740,
-    "BenchmarkLoadRunTopologySequential32.B/op": 49347,
+    "BenchmarkLoadRunTopologySequential32.allocs/op": 650,
+    "BenchmarkLoadRunTopologySequential32.B/op": 46289,
     "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 3,
     "BenchmarkLogDebugAtInfoLevel.allocs/op": 0,
     "BenchmarkLogDebugAtInfoLevel.B/op": 0,
-    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 82,
-    "BenchmarkOwnerApplyCompletionLinear64.B/op": 23920,
-    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 30,
-    "BenchmarkOwnerApplyCompletionWide32.B/op": 14192,
-    "BenchmarkOwnerCloneLinear256.allocs/op": 11,
-    "BenchmarkOwnerCloneLinear256.B/op": 44688,
-    "BenchmarkOwnerCloneLinear64.allocs/op": 11,
-    "BenchmarkOwnerCloneLinear64.B/op": 11344,
-    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 50,
-    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 12400,
-    "BenchmarkOwnerNewRunStateLinear64.allocs/op": 11,
-    "BenchmarkOwnerNewRunStateLinear64.B/op": 11344,
+    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 74,
+    "BenchmarkOwnerApplyCompletionLinear64.B/op": 16256,
+    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 22,
+    "BenchmarkOwnerApplyCompletionWide32.B/op": 10176,
+    "BenchmarkOwnerCloneLinear256.allocs/op": 7,
+    "BenchmarkOwnerCloneLinear256.B/op": 32312,
+    "BenchmarkOwnerCloneLinear64.allocs/op": 7,
+    "BenchmarkOwnerCloneLinear64.B/op": 8632,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 42,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 8192,
+    "BenchmarkOwnerNewRunStateLinear64.allocs/op": 7,
+    "BenchmarkOwnerNewRunStateLinear64.B/op": 8632,
     "BenchmarkOwnerReadyTasksWide32.allocs/op": 1,
     "BenchmarkOwnerReadyTasksWide32.B/op": 512,
     "BenchmarkOwnerSnapshotLinear64.allocs/op": 223,
-    "BenchmarkOwnerSnapshotLinear64.B/op": 35693,
+    "BenchmarkOwnerSnapshotLinear64.B/op": 30704,
     "BenchmarkRecoverCheckpointPlusTailLinear64.allocs/op": 116,
     "BenchmarkRecoverCheckpointPlusTailLinear64.B/op": 29597,
-    "BenchmarkRecoverFromScratchLinear64.allocs/op": 15,
-    "BenchmarkRecoverFromScratchLinear64.B/op": 16104,
-    "BenchmarkRecoverFromScratchWide32.allocs/op": 21,
-    "BenchmarkRecoverFromScratchWide32.B/op": 9928,
+    "BenchmarkRecoverFromScratchLinear64.allocs/op": 7,
+    "BenchmarkRecoverFromScratchLinear64.B/op": 8632,
+    "BenchmarkRecoverFromScratchWide32.allocs/op": 13,
+    "BenchmarkRecoverFromScratchWide32.B/op": 5912,
     "BenchmarkRecoverRestoreLinear64.allocs/op": 117,
     "BenchmarkRecoverRestoreLinear64.B/op": 29129,
     "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": 78,
@@ -315,6 +315,93 @@
         "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": {
           "from": 80,
           "to": 78
+        }
+      }
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Store remaining dependencies and outcomes on owner tasks, rebuild v1 checkpoints in one pass, pack topology edges and reuse projected rows. Nine samples per series across three linux/arm64 builder runs with Go 1.27.5.",
+      "values_sha256": "bad0292a214788f9987878e5cc8f102d02cac399ceab0ce78bc947b1fbc396ed",
+      "updates": {
+        "BenchmarkListRuns20.B/op": {
+          "from": 101150,
+          "to": 95999
+        },
+        "BenchmarkLoadRunTopologySequential32.B/op": {
+          "from": 49347,
+          "to": 46289
+        },
+        "BenchmarkLoadRunTopologySequential32.allocs/op": {
+          "from": 740,
+          "to": 650
+        },
+        "BenchmarkOwnerApplyCompletionLinear64.B/op": {
+          "from": 23920,
+          "to": 16256
+        },
+        "BenchmarkOwnerApplyCompletionLinear64.allocs/op": {
+          "from": 82,
+          "to": 74
+        },
+        "BenchmarkOwnerApplyCompletionWide32.B/op": {
+          "from": 14192,
+          "to": 10176
+        },
+        "BenchmarkOwnerApplyCompletionWide32.allocs/op": {
+          "from": 30,
+          "to": 22
+        },
+        "BenchmarkOwnerCloneLinear256.B/op": {
+          "from": 44688,
+          "to": 32312
+        },
+        "BenchmarkOwnerCloneLinear256.allocs/op": {
+          "from": 11,
+          "to": 7
+        },
+        "BenchmarkOwnerCloneLinear64.B/op": {
+          "from": 11344,
+          "to": 8632
+        },
+        "BenchmarkOwnerCloneLinear64.allocs/op": {
+          "from": 11,
+          "to": 7
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": {
+          "from": 12400,
+          "to": 8192
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": {
+          "from": 50,
+          "to": 42
+        },
+        "BenchmarkOwnerNewRunStateLinear64.B/op": {
+          "from": 11344,
+          "to": 8632
+        },
+        "BenchmarkOwnerNewRunStateLinear64.allocs/op": {
+          "from": 11,
+          "to": 7
+        },
+        "BenchmarkOwnerSnapshotLinear64.B/op": {
+          "from": 35693,
+          "to": 30704
+        },
+        "BenchmarkRecoverFromScratchLinear64.B/op": {
+          "from": 16104,
+          "to": 8632
+        },
+        "BenchmarkRecoverFromScratchLinear64.allocs/op": {
+          "from": 15,
+          "to": 7
+        },
+        "BenchmarkRecoverFromScratchWide32.B/op": {
+          "from": 9928,
+          "to": 5912
+        },
+        "BenchmarkRecoverFromScratchWide32.allocs/op": {
+          "from": 21,
+          "to": 13
         }
       }
     }

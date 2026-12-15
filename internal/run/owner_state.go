@@ -34,6 +34,10 @@ type OwnerTaskState struct {
 	// Queue membership is derived from ready on restore. Keeping it with
 	// the task avoids a second UUID index on every state and staged clone.
 	inReady bool
+	// v1 stores these separately. During execution the task owns its
+	// remaining predecessor count and Status doubles as its outcome.
+	hasOutcome bool
+	indegree   int
 }
 
 // RunTopology is the immutable DAG shape for a run, loaded once at construction.
@@ -106,15 +110,17 @@ type completionRecord struct {
 //
 // RunState is not safe for concurrent use; the owner serializes mutations.
 type RunState struct {
-	topo          RunTopology
-	tasks         map[uuid.UUID]*OwnerTaskState
-	indegree      map[uuid.UUID]int
-	outcomes      map[uuid.UUID]TaskStatus // terminal outcomes, for trigger-rule eval
-	ready         []uuid.UUID
-	seq           int64 // per-run terminal_sequence cursor (monotonic, dense)
-	seqExhausted  bool  // a transition needed a sequence past math.MaxInt64; see SequenceExhausted
-	terminalCount int
-	total         int
+	topo  RunTopology
+	tasks map[uuid.UUID]*OwnerTaskState
+	// A catalog outcome can survive replacement by fan-out instances.
+	// Keep only outcomes that cannot be read from a current task.
+	detachedOutcomes map[uuid.UUID]TaskStatus
+	failures         int
+	ready            []uuid.UUID
+	seq              int64 // per-run terminal_sequence cursor (monotonic, dense)
+	seqExhausted     bool  // a transition needed a sequence past math.MaxInt64; see SequenceExhausted
+	terminalCount    int
+	total            int
 	// completions records, per completed task, the durable effect its completion
 	// had, so a repeat delivery of the same completion replays that effect rather
 	// than a zero-valued one.  See ApplyCompletion.
@@ -198,21 +204,19 @@ func (rs *RunState) ensureFanOutMaps() {
 func NewRunState(topo RunTopology, startSeq int64) *RunState {
 	n := len(topo.Order)
 	rs := &RunState{
-		topo:     topo,
-		tasks:    make(map[uuid.UUID]*OwnerTaskState, n),
-		indegree: make(map[uuid.UUID]int, n),
-		seq:      startSeq,
-		total:    n,
+		topo:  topo,
+		tasks: make(map[uuid.UUID]*OwnerTaskState, n),
+		seq:   startSeq,
+		total: n,
 	}
 	if n > 0 {
 		slab := make([]OwnerTaskState, n)
 		idx := 0
 		for id := range topo.Order {
 			deg := len(topo.Predecessors[id])
-			slab[idx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1, inReady: deg == 0}
+			slab[idx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1, inReady: deg == 0, indegree: deg}
 			rs.tasks[id] = &slab[idx]
 			idx++
-			rs.indegree[id] = deg
 			if deg == 0 {
 				rs.ready = append(rs.ready, id)
 			}
@@ -283,14 +287,7 @@ func (rs *RunState) markTerminal(id uuid.UUID, status TaskStatus) int64 {
 		return 0
 	}
 	rs.seq++
-	ts.Status = status
-	ts.ClaimedBy = ""
-	ts.LeaseExpiresAtMs = 0
-	if rs.outcomes == nil {
-		rs.outcomes = make(map[uuid.UUID]TaskStatus, rs.total)
-	}
-	rs.outcomes[id] = status
-	rs.removeReady(id)
+	rs.recordOutcome(id, ts, status)
 	rs.terminalCount++
 	return rs.seq
 }
@@ -509,10 +506,10 @@ func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTrig
 			if st == nil || IsTerminal(st.Status) {
 				continue
 			}
-			if rs.indegree[succ] > 0 {
-				rs.indegree[succ]--
+			if st.indegree > 0 {
+				st.indegree--
 			}
-			if rs.indegree[succ] != 0 {
+			if st.indegree != 0 {
 				continue
 			}
 
@@ -564,14 +561,7 @@ func (rs *RunState) applyTerminalRow(taskID uuid.UUID, status TaskStatus, stored
 		return nil
 	}
 	wasTerminal := IsTerminal(ts.Status)
-	ts.Status = status
-	ts.ClaimedBy = ""
-	ts.LeaseExpiresAtMs = 0
-	if rs.outcomes == nil {
-		rs.outcomes = make(map[uuid.UUID]TaskStatus, rs.total)
-	}
-	rs.outcomes[taskID] = status
-	rs.removeReady(taskID)
+	rs.recordOutcome(taskID, ts, status)
 	if !wasTerminal {
 		rs.terminalCount++
 	} else {
@@ -901,12 +891,35 @@ func (rs *RunState) IsComplete() bool { return rs.terminalCount >= rs.total }
 // HasFailures reports whether any task reached the failed terminal state — used
 // to decide the run's final status when the DAG completes.
 func (rs *RunState) HasFailures() bool {
-	for _, status := range rs.outcomes {
-		if status == TaskStatusFailed {
-			return true
-		}
+	return rs.failures > 0
+}
+
+func (rs *RunState) detachOutcome(id uuid.UUID, status TaskStatus) {
+	if rs.detachedOutcomes == nil {
+		rs.detachedOutcomes = make(map[uuid.UUID]TaskStatus)
 	}
-	return false
+	rs.detachedOutcomes[id] = status
+}
+
+// Replaying a later row may replace an earlier failure. Count the current
+// outcomes so the owner can check HasFailures without scanning the whole DAG.
+func (rs *RunState) recordOutcome(id uuid.UUID, ts *OwnerTaskState, status TaskStatus) {
+	previous := ts.Status
+	if !ts.hasOutcome {
+		previous = rs.detachedOutcomes[id]
+		delete(rs.detachedOutcomes, id)
+	}
+	if previous == TaskStatusFailed {
+		rs.failures--
+	}
+	if status == TaskStatusFailed {
+		rs.failures++
+	}
+	ts.Status = status
+	ts.hasOutcome = true
+	ts.ClaimedBy = ""
+	ts.LeaseExpiresAtMs = 0
+	rs.removeReady(id)
 }
 
 // Sequence returns the current terminal_sequence cursor (the highest stamped).
@@ -927,11 +940,13 @@ func (rs *RunState) ExpandTask(taskID uuid.UUID, instances []ExpandedInstance) {
 	rs.ensureFanOutMaps()
 	rs.removeReady(taskID)
 	wasTerminal := false
-	if ts := rs.tasks[taskID]; ts != nil && IsTerminal(ts.Status) {
-		wasTerminal = true
+	if ts := rs.tasks[taskID]; ts != nil {
+		wasTerminal = IsTerminal(ts.Status)
+		if ts.hasOutcome {
+			rs.detachOutcome(taskID, ts.Status)
+		}
 	}
 	delete(rs.tasks, taskID)
-	delete(rs.indegree, taskID)
 	if rs.total > 0 {
 		rs.total--
 	}
@@ -947,10 +962,9 @@ func (rs *RunState) ExpandTask(taskID uuid.UUID, instances []ExpandedInstance) {
 		if id == uuid.Nil {
 			continue
 		}
-		slab[slabIdx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1}
+		slab[slabIdx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1, indegree: inst.OutstandingPredecessors}
 		rs.tasks[id] = &slab[slabIdx]
 		slabIdx++
-		rs.indegree[id] = inst.OutstandingPredecessors
 		rs.catalogOf[id] = taskID
 		rs.instanceOrder[id] = catalogOrder*10000 + inst.PartitionIndex
 		rs.partitionKeys[id] = inst.Partition.Key
@@ -997,10 +1011,11 @@ func (rs *RunState) rebaseExpansionOutstanding(g *ExpandedGroup) {
 	// Only when this state actually holds the catalog node the group replaces.
 	// For a group whose task this state never tracked, indegree would read 0 and
 	// every instance would be dispatched immediately; the planner's counts stand.
-	if _, known := rs.tasks[g.TaskID]; !known {
+	catalog := rs.tasks[g.TaskID]
+	if catalog == nil {
 		return
 	}
-	base := rs.indegree[g.TaskID]
+	base := catalog.indegree
 	inGroup := make(map[string]int, len(g.Instances))
 	for _, deps := range g.Dependents {
 		for _, key := range deps {
@@ -1153,7 +1168,7 @@ func (rs *RunState) appendPredecessorStatuses(dst []TaskStatus, id uuid.UUID) []
 			}))
 			continue
 		}
-		if st, ok := rs.outcomes[p]; ok {
+		if st, ok := rs.detachedOutcomes[p]; ok {
 			out = append(out, st)
 			continue
 		}
@@ -1280,9 +1295,9 @@ func (rs *RunState) RehydrateInGroupEdges(rows []models.TaskRun, catalog []model
 		if policy, ok := catalogFailurePolicy[catalogID]; ok {
 			rs.SetGroupFailurePolicy(catalogID, policy)
 		}
-		if _, hasCatalog := rs.tasks[catalogID]; hasCatalog {
+		if task := rs.tasks[catalogID]; task != nil {
 			expanded := make([]ExpandedInstance, 0, len(insts))
-			base := rs.indegree[catalogID]
+			base := task.indegree
 			for _, row := range insts {
 				deps := dependencies[row.ID]
 				indegree := max(len(deps), 0)
@@ -1355,43 +1370,46 @@ type checkpointState[K comparable] struct {
 	Completions   map[K]completionRecord `json:"completions,omitempty"`
 }
 
-// The key cache lives only for this snapshot. Expansions and recovery can
-// leave different key sets in each map, so resolve keys from each map itself.
-func checkpointKeys[V any](src map[uuid.UUID]V, keys map[uuid.UUID]string) map[string]V {
-	if src == nil {
-		return nil
-	}
-	out := make(map[string]V, len(src))
-	for id, v := range src {
-		key, ok := keys[id]
-		if !ok {
-			key = id.String()
-			keys[id] = key
-		}
-		out[key] = v
-	}
-	return out
-}
-
 // Snapshot serializes the mutable run state to a checkpoint blob (JSON in v1).
-// The active-only / incremental size optimizations from the design are layered
-// by the checkpoint writer; this produces a complete, self-contained snapshot.
+// Project the per-task fields back into the separate v1 maps, formatting each
+// UUID once without building another UUID-to-string index.
 func (rs *RunState) Snapshot() ([]byte, error) {
-	keys := make(map[uuid.UUID]string, len(rs.tasks))
-	outcomes := checkpointKeys(rs.outcomes, keys)
-	if outcomes == nil {
-		outcomes = map[string]TaskStatus{}
-	}
 	snap := checkpointState[string]{
 		Version:       runStateSnapshotVersion,
-		Tasks:         checkpointKeys(rs.tasks, keys),
-		Indegree:      checkpointKeys(rs.indegree, keys),
-		Outcomes:      outcomes,
+		Tasks:         make(map[string]*OwnerTaskState, len(rs.tasks)),
+		Indegree:      make(map[string]int, len(rs.tasks)),
+		Outcomes:      make(map[string]TaskStatus, min(rs.terminalCount, len(rs.tasks))),
 		Ready:         rs.ready,
 		Sequence:      rs.seq,
 		TerminalCount: rs.terminalCount,
 		Total:         rs.total,
-		Completions:   checkpointKeys(rs.completions, keys),
+	}
+	if len(rs.completions) > 0 {
+		snap.Completions = make(map[string]completionRecord, len(rs.completions))
+	}
+	for id, ts := range rs.tasks {
+		key := id.String()
+		snap.Tasks[key] = ts
+		if ts != nil {
+			snap.Indegree[key] = ts.indegree
+			if ts.hasOutcome {
+				snap.Outcomes[key] = ts.Status
+			}
+		}
+		if rec, ok := rs.completions[id]; ok {
+			snap.Completions[key] = rec
+		}
+	}
+	for id, status := range rs.detachedOutcomes {
+		snap.Outcomes[id.String()] = status
+	}
+	// A completion may outlive its catalog node after expansion.
+	if len(snap.Completions) != len(rs.completions) {
+		for id, rec := range rs.completions {
+			if _, present := rs.tasks[id]; !present {
+				snap.Completions[id.String()] = rec
+			}
+		}
 	}
 	return json.Marshal(snap)
 }
@@ -1443,8 +1461,6 @@ func Restore(topo RunTopology, blob []byte) (*RunState, error) {
 	rs := &RunState{
 		topo:          topo,
 		tasks:         snap.Tasks,
-		indegree:      snap.Indegree,
-		outcomes:      snap.Outcomes,
 		ready:         snap.Ready,
 		seq:           snap.Sequence,
 		terminalCount: snap.TerminalCount,
@@ -1454,8 +1470,20 @@ func Restore(topo RunTopology, blob []byte) (*RunState, error) {
 	if rs.tasks == nil {
 		rs.tasks = make(map[uuid.UUID]*OwnerTaskState)
 	}
-	if rs.indegree == nil {
-		rs.indegree = make(map[uuid.UUID]int)
+	for id, count := range snap.Indegree {
+		if ts := rs.tasks[id]; ts != nil {
+			ts.indegree = count
+		}
+	}
+	for id, status := range snap.Outcomes {
+		if status == TaskStatusFailed {
+			rs.failures++
+		}
+		if ts := rs.tasks[id]; ts != nil && ts.Status == status && IsTerminal(status) {
+			ts.hasOutcome = true
+		} else {
+			rs.detachOutcome(id, status)
+		}
 	}
 	for _, id := range rs.ready {
 		if ts := rs.tasks[id]; ts != nil {
@@ -1485,14 +1513,15 @@ func (rs *RunState) Clone() *RunState {
 		return nil
 	}
 	out := &RunState{
-		topo:          rs.topo,
-		tasks:         make(map[uuid.UUID]*OwnerTaskState, len(rs.tasks)),
-		indegree:      make(map[uuid.UUID]int, len(rs.indegree)),
-		ready:         append([]uuid.UUID(nil), rs.ready...),
-		seq:           rs.seq,
-		seqExhausted:  rs.seqExhausted,
-		terminalCount: rs.terminalCount,
-		total:         rs.total,
+		topo:             rs.topo,
+		tasks:            make(map[uuid.UUID]*OwnerTaskState, len(rs.tasks)),
+		failures:         rs.failures,
+		detachedOutcomes: maps.Clone(rs.detachedOutcomes),
+		ready:            append([]uuid.UUID(nil), rs.ready...),
+		seq:              rs.seq,
+		seqExhausted:     rs.seqExhausted,
+		terminalCount:    rs.terminalCount,
+		total:            rs.total,
 	}
 	if len(rs.tasks) > 0 {
 		slab := make([]OwnerTaskState, len(rs.tasks))
@@ -1505,11 +1534,6 @@ func (rs *RunState) Clone() *RunState {
 			out.tasks[id] = &slab[idx]
 			idx++
 		}
-	}
-	maps.Copy(out.indegree, rs.indegree)
-	if len(rs.outcomes) > 0 {
-		out.outcomes = make(map[uuid.UUID]TaskStatus, len(rs.outcomes))
-		maps.Copy(out.outcomes, rs.outcomes)
 	}
 	if len(rs.completions) > 0 {
 		out.completions = make(map[uuid.UUID]completionRecord, len(rs.completions))
