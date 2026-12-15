@@ -752,6 +752,8 @@ PY
 # CAESIUM_RESOURCE_STATS_ENABLED defaults to false; the journey's task run is
 # the only thing that reaches the resource sampler and its projections, so the
 # feature is enabled here exactly as `just integration-up` enables it.
+# Exercise the opt-in SQL diagnostic ring on this isolated fixture only.
+# Other servers retain the default fast path without rendered SQL.
 log "starting coverage server $SERVER_NAME on network $NETWORK (no host port; engine socket group $SOCK_GID)"
 coverage_journey_track_pending_name "$SERVER_NAME" "$IMAGE_ID" || die "coverage server ownership could not be retained"
 SERVER_ID="$("$CONTAINER_CLI" run -d \
@@ -766,6 +768,7 @@ SERVER_ID="$("$CONTAINER_CLI" run -d \
   --group-add "$SOCK_GID" \
   -e GOCOVERDIR=/var/lib/caesium/coverage \
   -e CAESIUM_DATABASE_PATH=/var/lib/caesium/dqlite \
+  -e CAESIUM_DB_TRACE_ENABLED=true \
   -e CAESIUM_LOG_LEVEL=info \
   -e CAESIUM_AUTH_MODE=none \
   -e DOCKER_HOST=unix:///var/run/docker.sock \

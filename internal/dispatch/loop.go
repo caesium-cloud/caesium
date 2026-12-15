@@ -358,6 +358,10 @@ func (l *DispatchLoop) Run(ctx context.Context) {
 // tick executes one dispatch sweep: discover peers, find owned runs with ready
 // tasks, and POST a DispatchRequest for each task up to BatchSize.
 func (l *DispatchLoop) tick(ctx context.Context) {
+	start := time.Now()
+	defer func() {
+		metrics.OwnerDispatchTickDurationSeconds.Observe(time.Since(start).Seconds())
+	}()
 	// 0. Failover sweep (in-memory mode only): take over any lease whose owner
 	//    let it expire, so a dead owner's runs get a live owner that recovers and
 	//    resumes them.  This runs FIRST, before peer discovery — taking over a

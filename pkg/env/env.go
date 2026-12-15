@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/authmode"
+	"github.com/caesium-cloud/caesium/pkg/dbtrace"
 	"github.com/caesium-cloud/caesium/pkg/log"
 	"github.com/kelseyhightower/envconfig"
 )
@@ -54,10 +56,15 @@ func Process() error {
 		return err
 	}
 
-	// set the log level
+	// set the log level and console ring buffer behavior
 	if err := log.SetLevel(variables.LogLevel); err != nil {
 		return fmt.Errorf("failed to set log level: %w", err)
 	}
+	if err := log.SetConsoleLevel(variables.LogConsoleLevel); err != nil {
+		return fmt.Errorf("failed to set log console level: %w", err)
+	}
+	log.SetConsoleEnabled(variables.LogConsoleEnabled)
+	dbtrace.SetEnabled(variables.DBTraceEnabled)
 
 	return nil
 }
@@ -139,7 +146,40 @@ func validate() error {
 		return err
 	}
 
+	if err := validatePprof(); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+func validatePprof() error {
+	if variables.MutexProfileFraction < 0 {
+		return errors.New("CAESIUM_MUTEX_PROFILE_FRACTION must be greater than or equal to 0")
+	}
+	if variables.BlockProfileRate < 0 {
+		return errors.New("CAESIUM_BLOCK_PROFILE_RATE must be greater than or equal to 0")
+	}
+	addr := strings.TrimSpace(variables.PprofAddr)
+	if addr == "" {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || strings.TrimSpace(port) == "" {
+		return fmt.Errorf("CAESIUM_PPROF_ADDR must be a valid host:port address: %q", addr)
+	}
+	if !variables.PprofAllowNonLoopback && !isLoopbackHost(host) {
+		return fmt.Errorf("CAESIUM_PPROF_ADDR (%q) must bind a loopback address unless CAESIUM_PPROF_ALLOW_NON_LOOPBACK=true", addr)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // validateAuthGroupRefresh checks the group refresh settings
@@ -272,8 +312,17 @@ type Environment struct {
 	LogLevel          string `default:"info" split_words:"true"`
 	LogFormat         string `default:"json" split_words:"true"`
 	LogConsoleEnabled bool   `default:"true" split_words:"true"`
-	Port              int    `default:"8080"`
-	DockerHost        string `default:"" split_words:"true"`
+	LogConsoleLevel   string `envconfig:"LOG_CONSOLE_LEVEL" default:""`
+	DBTraceEnabled    bool   `envconfig:"DB_TRACE_ENABLED" default:"false"`
+	// PprofAddr optionally binds a dedicated net/http/pprof listener (for
+	// example "127.0.0.1:6060"). Non-loopback binds are rejected unless
+	// PprofAllowNonLoopback is also true.
+	PprofAddr             string `envconfig:"PPROF_ADDR" default:""`
+	PprofAllowNonLoopback bool   `envconfig:"PPROF_ALLOW_NON_LOOPBACK" default:"false"`
+	MutexProfileFraction  int    `envconfig:"MUTEX_PROFILE_FRACTION" default:"0"`
+	BlockProfileRate      int    `envconfig:"BLOCK_PROFILE_RATE" default:"0"`
+	Port                  int    `default:"8080"`
+	DockerHost            string `default:"" split_words:"true"`
 	// DockerSubpathHelperImage is the image the docker engine uses for the
 	// short-lived helper container that creates a VolumeMount.SubPath
 	// sub-directory before a step mounts it (internal/atom/docker's

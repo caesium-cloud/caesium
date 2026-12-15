@@ -4,14 +4,16 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
 var (
-	logLevel zap.AtomicLevel
-	ring     *RingBuffer
+	logLevel             zap.AtomicLevel
+	ring                 *RingBuffer
+	consoleLevelOverride atomic.Bool
 )
 
 const defaultRingSize = 2000
@@ -81,10 +83,19 @@ func Buffer() *RingBuffer {
 	return ring
 }
 
+// DebugEnabled reports whether any configured sink (primary output or log
+// console ring buffer) currently accepts debug-level entries.
+func DebugEnabled() bool {
+	return zap.L().Core().Enabled(zapcore.DebugLevel)
+}
+
 // Debug logs a debug message. Refer to:
 // https://godoc.org/go.uber.org/zap
 // for more details.
 func Debug(msg string, kv ...any) {
+	if !DebugEnabled() {
+		return
+	}
 	zap.S().Debugw(msg, kv...)
 }
 
@@ -123,31 +134,70 @@ func Fatal(msg string, kv ...any) {
 	zap.S().Fatalw(msg, kv...)
 }
 
+func parseLevel(level string) (zapcore.Level, error) {
+	switch strings.ToUpper(strings.TrimSpace(level)) {
+	case "DEBUG":
+		return zapcore.DebugLevel, nil
+	case "INFO":
+		return zapcore.InfoLevel, nil
+	case "WARN", "WARNING":
+		return zapcore.WarnLevel, nil
+	case "ERROR":
+		return zapcore.ErrorLevel, nil
+	case "PANIC":
+		return zapcore.PanicLevel, nil
+	case "FATAL":
+		return zapcore.FatalLevel, nil
+	default:
+		return zapcore.InfoLevel, fmt.Errorf("invalid log level string: %v", level)
+	}
+}
+
 // SetLevel sets the log level by specifying a string which
 // can be any of:
 // ["DEBUG", "INFO", "WARNING", "ERROR", "PANIC", "FATAL"],
-// case-insensitive.
+// case-insensitive. Unless SetConsoleLevel has set an explicit override, the
+// in-memory log console ring buffer tracks this level too so disabled debug
+// logs do not pay ring-buffer encoding overhead.
 func SetLevel(level string) error {
-	switch strings.ToUpper(level) {
-	case "DEBUG":
-		logLevel.SetLevel(zapcore.DebugLevel)
-	case "INFO":
-		logLevel.SetLevel(zapcore.InfoLevel)
-	case "WARN":
-		fallthrough
-	case "WARNING":
-		logLevel.SetLevel(zapcore.WarnLevel)
-	case "ERROR":
-		logLevel.SetLevel(zapcore.ErrorLevel)
-	case "PANIC":
-		logLevel.SetLevel(zapcore.PanicLevel)
-	case "FATAL":
-		logLevel.SetLevel(zapcore.FatalLevel)
-	default:
-		return fmt.Errorf("invalid log level string: %v", level)
+	lvl, err := parseLevel(level)
+	if err != nil {
+		return err
 	}
-
+	logLevel.SetLevel(lvl)
+	if !consoleLevelOverride.Load() {
+		ring.SetLevel(lvl)
+	}
 	return nil
+}
+
+// SetConsoleLevel overrides the minimum level retained by the in-memory log
+// console ring buffer (CAESIUM_LOG_CONSOLE_LEVEL). Passing an empty string
+// clears the override so the ring buffer follows SetLevel again.
+func SetConsoleLevel(level string) error {
+	if strings.TrimSpace(level) == "" {
+		consoleLevelOverride.Store(false)
+		ring.SetLevel(logLevel.Level())
+		return nil
+	}
+	lvl, err := parseLevel(level)
+	if err != nil {
+		return err
+	}
+	consoleLevelOverride.Store(true)
+	ring.SetLevel(lvl)
+	return nil
+}
+
+// SetConsoleEnabled toggles whether the in-memory log console ring buffer
+// captures log entries (CAESIUM_LOG_CONSOLE_ENABLED).
+func SetConsoleEnabled(enabled bool) {
+	ring.SetEnabled(enabled)
+}
+
+// GetConsoleLevel returns the current minimum level of the log console ring buffer.
+func GetConsoleLevel() zapcore.Level {
+	return ring.Level()
 }
 
 // GetLevel returns the current log level.

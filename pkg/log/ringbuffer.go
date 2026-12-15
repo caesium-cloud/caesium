@@ -1,6 +1,7 @@
 package log
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"sync"
@@ -9,6 +10,13 @@ import (
 
 	"go.uber.org/zap/zapcore"
 )
+
+var ringFieldEncoder = zapcore.NewJSONEncoder(zapcore.EncoderConfig{
+	EncodeLevel:    zapcore.LowercaseLevelEncoder,
+	EncodeTime:     zapcore.ISO8601TimeEncoder,
+	EncodeDuration: zapcore.StringDurationEncoder,
+	EncodeCaller:   zapcore.ShortCallerEncoder,
+})
 
 // LogEntry is a single structured log record stored in the ring buffer.
 type LogEntry struct {
@@ -31,17 +39,40 @@ type RingBuffer struct {
 	count       int
 	seq         atomic.Uint64
 	subscribers map[chan LogEntry]struct{}
-	level       zapcore.Level
+	level       atomic.Int32
+	enabled     atomic.Bool
 }
 
 // NewRingBuffer creates a ring buffer that stores up to size entries.
 func NewRingBuffer(size int, level zapcore.Level) *RingBuffer {
-	return &RingBuffer{
+	rb := &RingBuffer{
 		entries:     make([]LogEntry, size),
 		size:        size,
 		subscribers: make(map[chan LogEntry]struct{}),
-		level:       level,
 	}
+	rb.level.Store(int32(level))
+	rb.enabled.Store(true)
+	return rb
+}
+
+// SetLevel updates the minimum log level recorded by the ring buffer.
+func (rb *RingBuffer) SetLevel(level zapcore.Level) {
+	rb.level.Store(int32(level))
+}
+
+// Level returns the minimum log level recorded by the ring buffer.
+func (rb *RingBuffer) Level() zapcore.Level {
+	return zapcore.Level(rb.level.Load())
+}
+
+// SetEnabled enables or disables recording into the ring buffer.
+func (rb *RingBuffer) SetEnabled(enabled bool) {
+	rb.enabled.Store(enabled)
+}
+
+// IsEnabled reports whether recording into the ring buffer is enabled.
+func (rb *RingBuffer) IsEnabled() bool {
+	return rb.enabled.Load()
 }
 
 // Snapshot returns a copy of all buffered entries in chronological order.
@@ -74,13 +105,12 @@ func (rb *RingBuffer) Subscribe(ctx context.Context) <-chan LogEntry {
 	rb.subscribers[ch] = struct{}{}
 	rb.mu.Unlock()
 
-	go func() {
-		<-ctx.Done()
+	context.AfterFunc(ctx, func() {
 		rb.mu.Lock()
 		delete(rb.subscribers, ch)
 		close(ch)
 		rb.mu.Unlock()
-	}()
+	})
 
 	return ch
 }
@@ -88,7 +118,7 @@ func (rb *RingBuffer) Subscribe(ctx context.Context) <-chan LogEntry {
 // --- zapcore.Core implementation ---
 
 func (rb *RingBuffer) Enabled(lvl zapcore.Level) bool {
-	return lvl >= rb.level
+	return rb.enabled.Load() && lvl >= zapcore.Level(rb.level.Load())
 }
 
 func (rb *RingBuffer) With(fields []zapcore.Field) zapcore.Core {
@@ -113,12 +143,12 @@ func (rb *RingBuffer) Write(entry zapcore.Entry, fields []zapcore.Field) error {
 	}
 
 	if len(fields) > 0 {
-		enc := zapcore.NewMapObjectEncoder()
-		for _, f := range fields {
-			f.AddTo(enc)
-		}
-		if data, err := json.Marshal(enc.Fields); err == nil {
-			le.Fields = data
+		if buf, err := ringFieldEncoder.EncodeEntry(zapcore.Entry{}, fields); err == nil {
+			trimmed := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+			if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("{}")) {
+				le.Fields = bytes.Clone(trimmed)
+			}
+			buf.Free()
 		}
 	}
 

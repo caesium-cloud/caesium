@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"sync"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -15,15 +16,16 @@ import (
 // Embedding the raw Tx keeps every statement outside the pool's retry decorator.
 type guardedTx struct {
 	*sql.Tx
-	conn *sql.Conn
-	mu   sync.Mutex
-	done bool
-	stop func() bool
+	conn      *sql.Conn
+	poolLabel string
+	mu        sync.Mutex
+	done      bool
+	stop      func() bool
 }
 
 var _ gorm.Tx = (*guardedTx)(nil)
 
-func beginGuardedTransaction(ctx context.Context, pool *sql.DB, opts *sql.TxOptions) (gorm.ConnPool, error) {
+func beginGuardedTransaction(ctx context.Context, pool *sql.DB, opts *sql.TxOptions, poolLabel string) (gorm.ConnPool, error) {
 	conn, err := pool.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -35,7 +37,8 @@ func beginGuardedTransaction(ctx context.Context, pool *sql.DB, opts *sql.TxOpti
 		discardTransactionConnection(conn)
 		return nil, err
 	}
-	guard := &guardedTx{Tx: tx, conn: conn}
+	// Cancellation can run Rollback as soon as AfterFunc is registered.
+	guard := &guardedTx{Tx: tx, conn: conn, poolLabel: poolLabel}
 	guard.mu.Lock()
 	// database/sql may roll back on cancellation without a caller completing
 	// this wrapper. Release the separately acquired pin in that case as well.
@@ -44,9 +47,55 @@ func beginGuardedTransaction(ctx context.Context, pool *sql.DB, opts *sql.TxOpti
 	return guard, nil
 }
 
-func (tx *guardedTx) Commit() error { return tx.finish(tx.Tx.Commit) }
+func (tx *guardedTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if tx.poolLabel == "" {
+		return tx.Tx.ExecContext(ctx, query, args...)
+	}
+	start := time.Now()
+	res, err := tx.Tx.ExecContext(ctx, query, args...)
+	observeDBOp(tx.poolLabel, classifySQLOp(query), time.Since(start))
+	return res, err
+}
 
-func (tx *guardedTx) Rollback() error { return tx.finish(tx.Tx.Rollback) }
+func (tx *guardedTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if tx.poolLabel == "" {
+		return tx.Tx.QueryContext(ctx, query, args...)
+	}
+	start := time.Now()
+	rows, err := tx.Tx.QueryContext(ctx, query, args...)
+	observeDBOp(tx.poolLabel, classifySQLOp(query), time.Since(start))
+	return rows, err
+}
+
+func (tx *guardedTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if tx.poolLabel == "" {
+		return tx.Tx.QueryRowContext(ctx, query, args...)
+	}
+	start := time.Now()
+	row := tx.Tx.QueryRowContext(ctx, query, args...)
+	observeDBOp(tx.poolLabel, classifySQLOp(query), time.Since(start))
+	return row
+}
+
+func (tx *guardedTx) Commit() error {
+	if tx.poolLabel == "" {
+		return tx.finish(tx.Tx.Commit)
+	}
+	start := time.Now()
+	err := tx.finish(tx.Tx.Commit)
+	observeDBOp(tx.poolLabel, "commit", time.Since(start))
+	return err
+}
+
+func (tx *guardedTx) Rollback() error {
+	if tx.poolLabel == "" {
+		return tx.finish(tx.Tx.Rollback)
+	}
+	start := time.Now()
+	err := tx.finish(tx.Tx.Rollback)
+	observeDBOp(tx.poolLabel, "rollback", time.Since(start))
+	return err
+}
 
 func (tx *guardedTx) finish(complete func() error) error {
 	tx.mu.Lock()

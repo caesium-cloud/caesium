@@ -10,6 +10,7 @@ import (
 	triggersvc "github.com/caesium-cloud/caesium/api/rest/service/trigger"
 	"github.com/caesium-cloud/caesium/internal/authz"
 	"github.com/caesium-cloud/caesium/internal/event"
+	"github.com/caesium-cloud/caesium/internal/metrics"
 	"github.com/caesium-cloud/caesium/internal/models"
 	runstorage "github.com/caesium-cloud/caesium/internal/run"
 	"github.com/caesium-cloud/caesium/pkg/db"
@@ -26,6 +27,7 @@ type Job interface {
 	List(*ListRequest) (models.Jobs, error)
 	ListRecentRuns([]uuid.UUID, int) (map[uuid.UUID][]RunListSummary, error)
 	Get(uuid.UUID) (*models.Job, error)
+	CheckExists(uuid.UUID) error
 	GetByIDPrefix(string) (*models.Job, error)
 	Queue(uuid.UUID) ([]QueueItem, error)
 	CancelQueuedRun(uuid.UUID, uuid.UUID) error
@@ -283,6 +285,19 @@ func (j *jobService) Get(id uuid.UUID) (*models.Job, error) {
 	return job, nil
 }
 
+// CheckExists verifies a non-deleted job with id exists without loading or
+// attaching its latest run, returning gorm.ErrRecordNotFound when absent.
+func (j *jobService) CheckExists(id uuid.UUID) error {
+	var found struct {
+		One int `gorm:"column:one"`
+	}
+	return j.db.WithContext(j.ctx).
+		Model(&models.Job{}).
+		Select("1 AS one").
+		Where("id = ?", id).
+		Take(&found).Error
+}
+
 // GetByIDPrefix resolves a job by full ID or unique canonical ID prefix
 // (models.FindJobByIDPrefix, the same lookup the auth middleware authorises
 // against) and attaches its latest run.
@@ -417,6 +432,7 @@ func (j *jobService) Delete(id uuid.UUID) error {
 		return nil
 	})
 	if err == nil && deleted {
+		metrics.DeleteJobMetrics(id.String())
 		j.publishEvents(pendingEvents...)
 		if notifyErr := triggersvc.NotifyMutation(j.ctx); notifyErr != nil {
 			log.Warn("event trigger router reload failed after job delete", "job_id", id, "error", notifyErr)

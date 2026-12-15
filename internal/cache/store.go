@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/authz"
+	"github.com/caesium-cloud/caesium/internal/metrics"
 	"github.com/caesium-cloud/caesium/internal/models"
 	pkgtask "github.com/caesium-cloud/caesium/pkg/task"
 	"github.com/google/uuid"
@@ -125,6 +126,25 @@ func (s *Store) Put(entry *Entry) error {
 	}).Create(model).Error
 }
 
+// RefreshEntriesMetric samples persisted rows at startup and periodically so
+// cache upserts and evictions never wait on a full-table count. Keep the last
+// successful sample if the database is temporarily unavailable.
+func RefreshEntriesMetric(ctx context.Context, conn *gorm.DB, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		var count int64
+		if err := conn.WithContext(ctx).Model(&models.TaskCache{}).Count(&count).Error; err == nil {
+			metrics.TaskCacheEntries.Set(float64(count))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // maxPriorEntriesForShortCircuit bounds how many historical cache entries
 // PriorEntriesByTask loads as short-circuit candidates. The proof
 // (EquivalentPriorHash) substitutes the MOST-RECENT proven-equal prior, so
@@ -186,13 +206,15 @@ func (s *Store) PriorEntriesByTask(jobID uuid.UUID, taskName, excludeHash string
 
 // Invalidate removes cache entries for a specific task.
 func (s *Store) Invalidate(jobID uuid.UUID, taskName string) error {
-	return s.db.Where("job_id = ? AND task_name = ?", jobID, taskName).
-		Delete(&models.TaskCache{}).Error
+	res := s.db.Where("job_id = ? AND task_name = ?", jobID, taskName).
+		Delete(&models.TaskCache{})
+	return res.Error
 }
 
 // InvalidateJob removes all cache entries for a job.
 func (s *Store) InvalidateJob(jobID uuid.UUID) error {
-	return s.db.Where("job_id = ?", jobID).Delete(&models.TaskCache{}).Error
+	res := s.db.Where("job_id = ?", jobID).Delete(&models.TaskCache{})
+	return res.Error
 }
 
 // ListByJob returns all cache entries for a job.

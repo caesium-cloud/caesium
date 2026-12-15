@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/atom"
@@ -113,6 +115,18 @@ func (e *kubernetesEngine) listNamespaces(req *atom.EngineListRequest) []string 
 // (CAESIUM_KUBERNETES_CONFIG) joined with kubeConfig, or $HOME/.kube/config
 // when that env var is unset — NOT the standard KUBECONFIG env var, which
 // clientcmd.BuildConfigFromFlags never consults once given an explicit path.
+type k8sClientKey struct {
+	configPath string
+	inCluster  bool
+	modUnix    int64
+	size       int64
+}
+
+var (
+	k8sClientMu    sync.Mutex
+	k8sClientCache = make(map[k8sClientKey]corev1.CoreV1Interface)
+)
+
 var getKubernetesCore = func(k8sCfg string) (corev1.CoreV1Interface, error) {
 	configPath := k8sCfg
 	if configPath == "" {
@@ -121,6 +135,21 @@ var getKubernetesCore = func(k8sCfg string) (corev1.CoreV1Interface, error) {
 	} else {
 		configPath = filepath.Join(configPath, kubeConfig)
 	}
+
+	key := k8sClientKey{configPath: configPath}
+	if info, err := os.Stat(configPath); err == nil {
+		key.modUnix = info.ModTime().UnixNano()
+		key.size = info.Size()
+	} else {
+		key.inCluster = true
+	}
+
+	k8sClientMu.Lock()
+	if cached, ok := k8sClientCache[key]; ok {
+		k8sClientMu.Unlock()
+		return cached, nil
+	}
+	k8sClientMu.Unlock()
 
 	config, err := clientcmd.BuildConfigFromFlags("", configPath)
 	if err != nil {
@@ -131,14 +160,20 @@ var getKubernetesCore = func(k8sCfg string) (corev1.CoreV1Interface, error) {
 				"load kubeconfig %s and in-cluster config both failed (last error: %w)",
 				configPath, err)
 		}
+		key = k8sClientKey{configPath: configPath, inCluster: true}
 	}
 
 	cli, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, fmt.Errorf("build kubernetes client: %w", err)
 	}
+	core := cli.CoreV1()
 
-	return cli.CoreV1(), nil
+	k8sClientMu.Lock()
+	k8sClientCache[key] = core
+	k8sClientMu.Unlock()
+
+	return core, nil
 }
 
 // NewEngine creates a new instance of kubernetes.Engine for interacting with

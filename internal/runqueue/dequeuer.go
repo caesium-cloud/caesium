@@ -295,16 +295,15 @@ func (d *Dequeuer) reclaimStaleClaims(ctx context.Context) error {
 		}
 		return query
 	}
-	if d.quotaOnly {
-		// Quota-only mode owns quota-held rows alone, and stays read-only
-		// while it has nothing to release.
-		var count int64
-		if err := stale().Count(&count).Error; err != nil {
-			return err
-		}
-		if count == 0 {
-			return nil
-		}
+	// Stay read-only when nothing is stale so idle ticks avoid issuing an
+	// unconditional UPDATE against the serialized writer/Raft log (matching
+	// HoldDrainer.reclaimStaleClaims).
+	var count int64
+	if err := stale().Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return nil
 	}
 	result := stale().Updates(map[string]any{
 		"claimed_by": "",

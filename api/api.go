@@ -26,7 +26,13 @@ import (
 	"github.com/caesium-cloud/caesium/pkg/log"
 	"github.com/labstack/echo-contrib/v5/echoprometheus"
 	"github.com/labstack/echo/v5"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
+
+var httpRequestDurationBuckets = []float64{
+	0.0005, 0.001, 0.002, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
+}
 
 type InternalWakeupHandler func(ctx context.Context, id string, ttl int)
 
@@ -70,7 +76,7 @@ func Start(ctx context.Context, bus event.Bus, authSvc *auth.Service, auditor *a
 	registerInternalWakeup(e, vars, wakeupHandler)
 
 	// metrics
-	e.Use(echoprometheus.NewMiddleware("caesium"))
+	e.Use(newMetricsMiddleware())
 	registerMetrics(e, vars, authSvc, auditor, limiter, sessions)
 
 	// REST
@@ -348,10 +354,48 @@ func credentialLoginFailed(err error, status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
+func newMetricsMiddleware() echo.MiddlewareFunc {
+	return echoprometheus.NewMiddlewareWithConfig(echoprometheus.MiddlewareConfig{
+		Subsystem:                 "caesium",
+		DoNotUseRequestPathFor404: true,
+		Skipper:                   shouldSkipHTTPMetrics,
+		LabelFuncs: map[string]echoprometheus.LabelValueFunc{
+			// Collapse the unvalidated Host header so spoofed headers cannot
+			// multiply HTTP metric series.
+			"host": func(*echo.Context, error) string { return "" },
+		},
+		HistogramOptsFunc: func(opts prometheus.HistogramOpts) prometheus.HistogramOpts {
+			if opts.Name == "request_duration_seconds" {
+				opts.Buckets = httpRequestDurationBuckets
+			}
+			return opts
+		},
+	})
+}
+
+func shouldSkipHTTPMetrics(c *echo.Context) bool {
+	req := c.Request()
+	route := c.Path()
+	rawPath := req.URL.Path
+	if route == "/metrics" || rawPath == "/metrics" {
+		return true
+	}
+	if req.Method == http.MethodGet && (route == "/v1/events" || rawPath == "/v1/events") {
+		return true
+	}
+	if route == "/v1/logs/stream" || rawPath == "/v1/logs/stream" {
+		return true
+	}
+	if route == "/v1/jobs/:id/runs/:run_id/logs" {
+		return true
+	}
+	return false
+}
+
 func registerMetrics(e *echo.Echo, vars env.Environment, authSvc *auth.Service, auditor *auth.AuditLogger, limiter *auth.RateLimiter, sessions *auth.SessionStore) {
 	metrics.Register()
 
-	handler := echoprometheus.NewHandler()
+	handler := echo.WrapHandler(promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{}))
 	if (vars.AuthMode == "api-key" || vars.SSOEnabled()) && authSvc != nil {
 		e.GET("/metrics", handler, authmw.Auth(authmw.AuthDeps{
 			Service:    authSvc,

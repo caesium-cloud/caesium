@@ -2325,6 +2325,40 @@ performance-gate mode="advisory": lane-candidate-check
     echo "performance-gate: advisory mode; the verdict above is recorded, not enforced"
     exit 0
 
+# Run the deterministic Go benchmark ratchet (allocs/op, B/op, sql_stmts/op,
+# sql_writes/op) inside the builder image and check against scripts/perf-ratchet.json.
+perf-ratchet *args: builder-full
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="{{ repo_dir }}/.tmp/perf-ratchet-bench.txt"
+    mkdir -p "{{ repo_dir }}/.tmp"
+    read -r pattern benchtime packages < <(python3 -c 'import json; d = json.load(open("scripts/perf-ratchet.json"))["benchmarks"]; print(d["pattern"], d.get("benchtime", "100ms"), " ".join(d["packages"]))')
+    cache_args=()
+    if [ -n "${CAESIUM_GOCACHE:-}" ]; then
+        mkdir -p "$CAESIUM_GOCACHE"
+        cache_args+=(-v "$CAESIUM_GOCACHE:/root/.cache/go-build")
+    fi
+    {{ container_cli }} run --rm --platform {{ platform }} \
+        ${cache_args[@]+"${cache_args[@]}"} \
+        -v {{ repo_dir }}:{{ bld_dir }} \
+        -w {{ bld_dir }} \
+        -e GOFLAGS=-buildvcs=false \
+        -e PATTERN="$pattern" \
+        -e BENCHTIME="$benchtime" \
+        -e PACKAGES="$packages" \
+        {{ local_builder_ref }}:{{ tag }}-full \
+        sh -c 'set -eu; mkdir -p ui/dist && touch ui/dist/index.html && set -f; go test -run="^$" -bench="$PATTERN" -benchmem -benchtime="$BENCHTIME" -count=3 $PACKAGES' \
+        | tee "$out"
+    python3 scripts/check-perf-ratchet.py --ratchet scripts/perf-ratchet.json --input "$out" {{ args }}
+
+# Run the deterministic benchmark ratchet and tighten any improved ceilings.
+perf-ratchet-tighten reason:
+    just tag={{ tag }} perf-ratchet --tighten --reason "{{ reason }}"
+
+# Capture Go pprof profiles (bench or live) separately from scripts/performance.sh.
+perf-profile mode="bench" *args:
+    CAESIUM_PLATFORM="{{ platform }}" CAESIUM_BUILDER_IMAGE="${CAESIUM_BUILDER_IMAGE:-{{ local_builder_ref }}:{{ tag }}-full}" bash scripts/perf-profile.sh "{{ mode }}" {{ args }}
+
 # Spin up the local dev registry and configure the cluster's containerd to
 # pull from it via host.docker.internal. Idempotent. Targets Docker Desktop
 # Kubernetes; other clusters (Kind, Minikube) need different wiring.

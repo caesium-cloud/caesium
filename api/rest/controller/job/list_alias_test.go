@@ -111,6 +111,7 @@ func (f *aliasListFake) ListRecentRuns([]uuid.UUID, int) (map[uuid.UUID][]jsvc.R
 	return map[uuid.UUID][]jsvc.RunListSummary{}, nil
 }
 func (f *aliasListFake) Get(uuid.UUID) (*models.Job, error) { return nil, nil }
+func (f *aliasListFake) CheckExists(uuid.UUID) error        { return nil }
 func (f *aliasListFake) GetByIDPrefix(string) (*models.Job, error) {
 	return nil, nil
 }

@@ -2215,6 +2215,23 @@ step lacked the `publish-dry-run` guard every other writer has, so a dry run
 would have pushed `caesiumcloud/resource-stress`; the wiring test now pins the
 five writer steps by name.
 
+### Local performance checks
+
+Run `just perf-ratchet --require-tighten` to compare the median of three
+benchmark samples against the allocation, byte and SQL budgets in
+`scripts/perf-ratchet.json`. Missing series and regressions fail the check.
+When an improvement repeats, run `just perf-ratchet-tighten "reason"` and
+review the changed ceilings. The digest covers ceilings and effective
+metric policies. Pass `--base-ratchet path/to/base.json` to the checker
+to verify that previous change entries remain intact.
+
+Use `just perf-profile bench ./internal/run BenchmarkOwnerSnapshotLinear64`
+for CPU and allocation profiles, or `just perf-profile live open-api-read-mix`
+to profile an isolated server with the load driver. Build the full builder
+image with `just builder-full` first. The live run needs Docker socket access.
+Treat the profiles in `.tmp/perf-profile/` as sensitive. Use the separate
+base/candidate comparison below for timing claims.
+
 ### Base/candidate performance comparison (distributed-testing W5/E3)
 
 `scripts/performance.sh` builds both SHAs with `just build-release`, records

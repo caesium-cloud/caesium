@@ -19,7 +19,7 @@ func Tasks(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "bad request").Wrap(err)
 	}
 
-	if _, err = job.Service(ctx).Get(id); err != nil {
+	if err = job.Service(ctx).CheckExists(id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return echo.ErrNotFound
 		}

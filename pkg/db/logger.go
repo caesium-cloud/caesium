@@ -53,8 +53,23 @@ func (l *zapLogger) Trace(_ context.Context, begin time.Time, fc func() (sql str
 	}
 
 	elapsed := time.Since(begin)
+	traceOn := dbtrace.Enabled()
+	isNotFound := err != nil && errors.Is(err, gorm.ErrRecordNotFound)
+	isErr := err != nil && !isNotFound
+	isSlow := elapsed > slowQueryThreshold
+	logDebug := (isNotFound || l.level >= gormlogger.Info) && log.DebugEnabled()
+
+	if !traceOn && !isErr && !isSlow && !logDebug {
+		return
+	}
+
 	sql, rows := fc()
-	dbtrace.Record(sql, rows, elapsed, err)
+	if traceOn {
+		dbtrace.Record(sql, rows, elapsed, err)
+	}
+	if !isErr && !isSlow && !logDebug {
+		return
+	}
 
 	fields := []any{
 		"source", "gorm",
@@ -64,11 +79,11 @@ func (l *zapLogger) Trace(_ context.Context, begin time.Time, fc func() (sql str
 	}
 
 	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case isNotFound:
 		log.Debug("record not found", fields...)
-	case err != nil:
+	case isErr:
 		log.Error("database error", append(fields, "error", err)...)
-	case elapsed > slowQueryThreshold:
+	case isSlow:
 		log.Warn("slow query", fields...)
 	default:
 		if l.level >= gormlogger.Info {

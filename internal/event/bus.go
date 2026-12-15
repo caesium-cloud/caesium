@@ -210,14 +210,15 @@ func (b *bus) Subscribe(ctx context.Context, filter Filter) (<-chan Event, error
 	b.mu.Lock()
 	b.subscribers[ch] = filter
 	b.mu.Unlock()
+	metrics.EventBusSubscribers.Inc()
 
-	go func() {
-		<-ctx.Done()
+	context.AfterFunc(ctx, func() {
 		b.mu.Lock()
 		delete(b.subscribers, ch)
 		close(ch)
 		b.mu.Unlock()
-	}()
+		metrics.EventBusSubscribers.Dec()
+	})
 
 	return ch, nil
 }

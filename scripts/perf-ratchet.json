@@ -1,0 +1,223 @@
+{
+  "schema_version": 1,
+  "benchmarks": {
+    "packages": [
+      "./internal/run",
+      "./pkg/db",
+      "./pkg/log",
+      "./internal/event",
+      "./internal/runqueue"
+    ],
+    "pattern": "^(BenchmarkOwner|BenchmarkRecover|BenchmarkLoadRunTopologySequential32$|BenchmarkListRuns20$|BenchmarkDBLoggerTraceWarnFast$|BenchmarkLogDebugAtInfoLevel$|BenchmarkBusPublishLogChunkSubs100FilteredOut$|BenchmarkDequeuerIdleDrainOnce$)",
+    "benchtime": "100ms"
+  },
+  "metric_policy": {
+    "allocs/op": {
+      "slack_pct": 0.5,
+      "tighten_pct": 2.0,
+      "integer": true
+    },
+    "B/op": {
+      "slack_pct": 1.0,
+      "tighten_pct": 2.0,
+      "integer": true
+    },
+    "sql_stmts/op": {
+      "slack_pct": 0.0,
+      "tighten_min_drop": 1.0,
+      "integer": false
+    },
+    "sql_writes/op": {
+      "slack_pct": 0.0,
+      "tighten_min_drop": 1.0,
+      "integer": false
+    }
+  },
+  "ceilings": {
+    "BenchmarkBusPublishLogChunkSubs100FilteredOut.allocs/op": 0,
+    "BenchmarkBusPublishLogChunkSubs100FilteredOut.B/op": 0,
+    "BenchmarkDBLoggerTraceWarnFast.allocs/op": 0,
+    "BenchmarkDBLoggerTraceWarnFast.B/op": 0,
+    "BenchmarkDequeuerIdleDrainOnce.allocs/op": 157,
+    "BenchmarkDequeuerIdleDrainOnce.B/op": 13720,
+    "BenchmarkDequeuerIdleDrainOnce.sql_stmts/op": 2,
+    "BenchmarkDequeuerIdleDrainOnce.sql_writes/op": 0,
+    "BenchmarkListRuns20.allocs/op": 1963,
+    "BenchmarkListRuns20.B/op": 232562,
+    "BenchmarkListRuns20.sql_stmts/op": 4,
+    "BenchmarkLoadRunTopologySequential32.allocs/op": 1911,
+    "BenchmarkLoadRunTopologySequential32.B/op": 279288,
+    "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 3,
+    "BenchmarkLogDebugAtInfoLevel.allocs/op": 0,
+    "BenchmarkLogDebugAtInfoLevel.B/op": 0,
+    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 84,
+    "BenchmarkOwnerApplyCompletionLinear64.B/op": 23920,
+    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 39,
+    "BenchmarkOwnerApplyCompletionWide32.B/op": 16504,
+    "BenchmarkOwnerCloneLinear256.allocs/op": 13,
+    "BenchmarkOwnerCloneLinear256.B/op": 44688,
+    "BenchmarkOwnerCloneLinear64.allocs/op": 13,
+    "BenchmarkOwnerCloneLinear64.B/op": 11344,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 52,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 12400,
+    "BenchmarkOwnerNewRunStateLinear64.allocs/op": 13,
+    "BenchmarkOwnerNewRunStateLinear64.B/op": 11344,
+    "BenchmarkOwnerReadyTasksWide32.allocs/op": 1,
+    "BenchmarkOwnerReadyTasksWide32.B/op": 512,
+    "BenchmarkOwnerSnapshotLinear64.allocs/op": 416,
+    "BenchmarkOwnerSnapshotLinear64.B/op": 53200,
+    "BenchmarkRecoverCheckpointPlusTailLinear64.allocs/op": 134,
+    "BenchmarkRecoverCheckpointPlusTailLinear64.B/op": 29597,
+    "BenchmarkRecoverFromScratchLinear64.allocs/op": 80,
+    "BenchmarkRecoverFromScratchLinear64.B/op": 17304,
+    "BenchmarkRecoverFromScratchWide32.allocs/op": 35,
+    "BenchmarkRecoverFromScratchWide32.B/op": 13216,
+    "BenchmarkRecoverRestoreLinear64.allocs/op": 117,
+    "BenchmarkRecoverRestoreLinear64.B/op": 29816,
+    "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": 80,
+    "BenchmarkRecoverRunningReDispatchLinear32.B/op": 15037
+  },
+  "changes": [
+    {
+      "date": "2026-12-15",
+      "rationale": "Initial deterministic benchmark ratchet baseline (go1.27.5 linux/arm64, after logging ring-buffer and dbtrace gating; prior to API/run/runqueue quick wins).",
+      "values_sha256": "6b9452723cff44d7400261dd506d00a5db28edefbc8788bada52487da112b21d"
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Tighten ceilings after batching callback runs, guarding idle run_queue reclaim, slab-allocating/lazy-initing RunState, and batching catalog topology loading.",
+      "values_sha256": "32b071ee6fd94a1ba4120dfaab5ccca13c582d95f61ac71e1d781992ee930069",
+      "updates": {
+        "BenchmarkDequeuerIdleDrainOnce.B/op": {
+          "from": 14912,
+          "to": 13720
+        },
+        "BenchmarkDequeuerIdleDrainOnce.allocs/op": {
+          "from": 161,
+          "to": 157
+        },
+        "BenchmarkDequeuerIdleDrainOnce.sql_writes/op": {
+          "from": 1,
+          "to": 0
+        },
+        "BenchmarkListRuns20.B/op": {
+          "from": 1302387,
+          "to": 232562
+        },
+        "BenchmarkListRuns20.allocs/op": {
+          "from": 3130,
+          "to": 1963
+        },
+        "BenchmarkListRuns20.sql_stmts/op": {
+          "from": 23,
+          "to": 4
+        },
+        "BenchmarkLoadRunTopologySequential32.B/op": {
+          "from": 3347765,
+          "to": 279288
+        },
+        "BenchmarkLoadRunTopologySequential32.allocs/op": {
+          "from": 11811,
+          "to": 1911
+        },
+        "BenchmarkLoadRunTopologySequential32.sql_stmts/op": {
+          "from": 98,
+          "to": 3
+        },
+        "BenchmarkOwnerApplyCompletionLinear64.B/op": {
+          "from": 40816,
+          "to": 23920
+        },
+        "BenchmarkOwnerApplyCompletionLinear64.allocs/op": {
+          "from": 489,
+          "to": 84
+        },
+        "BenchmarkOwnerApplyCompletionWide32.B/op": {
+          "from": 28232,
+          "to": 16504
+        },
+        "BenchmarkOwnerApplyCompletionWide32.allocs/op": {
+          "from": 324,
+          "to": 39
+        },
+        "BenchmarkOwnerCloneLinear256.allocs/op": {
+          "from": 280,
+          "to": 13
+        },
+        "BenchmarkOwnerCloneLinear64.B/op": {
+          "from": 11920,
+          "to": 11344
+        },
+        "BenchmarkOwnerCloneLinear64.allocs/op": {
+          "from": 88,
+          "to": 13
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": {
+          "from": 20912,
+          "to": 12400
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": {
+          "from": 261,
+          "to": 52
+        },
+        "BenchmarkOwnerNewRunStateLinear64.B/op": {
+          "from": 11944,
+          "to": 11344
+        },
+        "BenchmarkOwnerNewRunStateLinear64.allocs/op": {
+          "from": 89,
+          "to": 13
+        },
+        "BenchmarkOwnerReadyTasksWide32.B/op": {
+          "from": 3720,
+          "to": 512
+        },
+        "BenchmarkOwnerReadyTasksWide32.allocs/op": {
+          "from": 8,
+          "to": 1
+        },
+        "BenchmarkRecoverCheckpointPlusTailLinear64.B/op": {
+          "from": 31253,
+          "to": 29597
+        },
+        "BenchmarkRecoverCheckpointPlusTailLinear64.allocs/op": {
+          "from": 209,
+          "to": 134
+        },
+        "BenchmarkRecoverFromScratchLinear64.B/op": {
+          "from": 26824,
+          "to": 17304
+        },
+        "BenchmarkRecoverFromScratchLinear64.allocs/op": {
+          "from": 415,
+          "to": 80
+        },
+        "BenchmarkRecoverFromScratchWide32.B/op": {
+          "from": 21280,
+          "to": 13216
+        },
+        "BenchmarkRecoverFromScratchWide32.allocs/op": {
+          "from": 282,
+          "to": 35
+        },
+        "BenchmarkRecoverRestoreLinear64.allocs/op": {
+          "from": 128,
+          "to": 117
+        },
+        "BenchmarkRecoverRunningReDispatchLinear32.B/op": {
+          "from": 15551,
+          "to": 15037
+        },
+        "BenchmarkRecoverRunningReDispatchLinear32.allocs/op": {
+          "from": 92,
+          "to": 80
+        }
+      }
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Include effective metric policy in the digest. All limits and tightening rules are unchanged.",
+      "values_sha256": "f27bfcd3f0adcb1c87c173ea8f109e775e85b38c5a6101614aff54308754185c"
+    }
+  ]
+}

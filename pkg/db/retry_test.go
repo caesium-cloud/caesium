@@ -756,6 +756,8 @@ func TestRWSplitReadOnlyTransactionDoesNotWaitForSerializedWriter(t *testing.T) 
 	require.Equal(t, 1, writePool.db.Stats().InUse)
 	require.Equal(t, 1, readPool.db.Stats().InUse)
 	require.IsType(t, &guardedTx{}, reader, "snapshot statements bypass per-statement retry")
+	require.Equal(t, "read", reader.(*guardedTx).poolLabel)
+	require.Equal(t, "write", writer.(*guardedTx).poolLabel)
 }
 
 func TestDatabaseRetryPathsUseInjectedWaitSchedule(t *testing.T) {

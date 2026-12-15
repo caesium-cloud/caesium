@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -152,39 +153,78 @@ type ResolvedGroup struct {
 	Duration time.Duration
 }
 
+// ensureFanOutMaps lazily allocates the fan-out bookkeeping maps on first use
+// so unfanned DAGs do not allocate ten empty maps per RunState/Clone/Restore.
+func (rs *RunState) ensureFanOutMaps() {
+	if rs.catalogOf == nil {
+		rs.catalogOf = make(map[uuid.UUID]uuid.UUID)
+	}
+	if rs.instancesOf == nil {
+		rs.instancesOf = make(map[uuid.UUID][]uuid.UUID)
+	}
+	if rs.inGroupAdj == nil {
+		rs.inGroupAdj = make(map[uuid.UUID][]uuid.UUID)
+	}
+	if rs.instanceOrder == nil {
+		rs.instanceOrder = make(map[uuid.UUID]int)
+	}
+	if rs.maxParallel == nil {
+		rs.maxParallel = make(map[uuid.UUID]int)
+	}
+	if rs.partitionKeys == nil {
+		rs.partitionKeys = make(map[uuid.UUID]string)
+	}
+	if rs.failurePolicy == nil {
+		rs.failurePolicy = make(map[uuid.UUID]string)
+	}
+	if rs.groupNames == nil {
+		rs.groupNames = make(map[uuid.UUID]string)
+	}
+	if rs.groupStarted == nil {
+		rs.groupStarted = make(map[uuid.UUID]time.Time)
+	}
+	if rs.groupObserved == nil {
+		rs.groupObserved = make(map[uuid.UUID]bool)
+	}
+}
+
 // NewRunState builds a fresh RunState for a run that has not started executing:
 // every task is pending with indegree equal to its predecessor count, and tasks
 // with no predecessors are seeded into the ready queue.  startSeq is the
 // terminal_sequence to count up from (0 for a new run; the checkpoint's
 // sequence_high when seeding before replay).
 func NewRunState(topo RunTopology, startSeq int64) *RunState {
+	n := len(topo.Order)
 	rs := &RunState{
-		topo:          topo,
-		tasks:         make(map[uuid.UUID]*OwnerTaskState, len(topo.Order)),
-		indegree:      make(map[uuid.UUID]int, len(topo.Order)),
-		outcomes:      make(map[uuid.UUID]TaskStatus),
-		inReady:       make(map[uuid.UUID]bool),
-		seq:           startSeq,
-		completions:   make(map[uuid.UUID]completionRecord),
-		catalogOf:     make(map[uuid.UUID]uuid.UUID),
-		instancesOf:   make(map[uuid.UUID][]uuid.UUID),
-		inGroupAdj:    make(map[uuid.UUID][]uuid.UUID),
-		instanceOrder: make(map[uuid.UUID]int),
-		maxParallel:   make(map[uuid.UUID]int),
-		partitionKeys: make(map[uuid.UUID]string),
-		failurePolicy: make(map[uuid.UUID]string),
-		groupNames:    make(map[uuid.UUID]string),
-		groupStarted:  make(map[uuid.UUID]time.Time),
-		groupObserved: make(map[uuid.UUID]bool),
+		topo:     topo,
+		tasks:    make(map[uuid.UUID]*OwnerTaskState, n),
+		indegree: make(map[uuid.UUID]int, n),
+		seq:      startSeq,
+		total:    n,
 	}
-	for id := range topo.Order {
-		rs.tasks[id] = &OwnerTaskState{Status: TaskStatusPending, Attempt: 1}
-		rs.indegree[id] = len(topo.Predecessors[id])
-		rs.total++
-	}
-	for id := range rs.tasks {
-		if rs.indegree[id] == 0 {
-			rs.pushReady(id)
+	if n > 0 {
+		slab := make([]OwnerTaskState, n)
+		idx := 0
+		for id := range topo.Order {
+			slab[idx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1}
+			rs.tasks[id] = &slab[idx]
+			idx++
+			deg := len(topo.Predecessors[id])
+			rs.indegree[id] = deg
+			if deg == 0 {
+				rs.ready = append(rs.ready, id)
+			}
+		}
+		if len(rs.ready) > 1 {
+			slices.SortStableFunc(rs.ready, func(a, b uuid.UUID) int {
+				return topo.Order[a] - topo.Order[b]
+			})
+		}
+		if len(rs.ready) > 0 {
+			rs.inReady = make(map[uuid.UUID]bool, len(rs.ready))
+			for _, id := range rs.ready {
+				rs.inReady[id] = true
+			}
 		}
 	}
 	return rs
@@ -199,11 +239,19 @@ func (rs *RunState) pushReady(id uuid.UUID) {
 	if ts := rs.tasks[id]; ts == nil || IsTerminal(ts.Status) {
 		return
 	}
-	rs.ready = append(rs.ready, id)
+	if rs.inReady == nil {
+		rs.inReady = make(map[uuid.UUID]bool, 4)
+	}
 	rs.inReady[id] = true
-	sort.SliceStable(rs.ready, func(i, j int) bool {
-		return rs.orderOf(rs.ready[i]) < rs.orderOf(rs.ready[j])
+	targetOrder := rs.orderOf(id)
+	if n := len(rs.ready); n == 0 || targetOrder >= rs.orderOf(rs.ready[n-1]) {
+		rs.ready = append(rs.ready, id)
+		return
+	}
+	idx := sort.Search(len(rs.ready), func(i int) bool {
+		return rs.orderOf(rs.ready[i]) > targetOrder
 	})
+	rs.ready = slices.Insert(rs.ready, idx, id)
 }
 
 func (rs *RunState) orderOf(id uuid.UUID) int {
@@ -246,6 +294,9 @@ func (rs *RunState) markTerminal(id uuid.UUID, status TaskStatus) int64 {
 	ts.Status = status
 	ts.ClaimedBy = ""
 	ts.LeaseExpiresAtMs = 0
+	if rs.outcomes == nil {
+		rs.outcomes = make(map[uuid.UUID]TaskStatus, rs.total)
+	}
 	rs.outcomes[id] = status
 	rs.removeReady(id)
 	rs.terminalCount++
@@ -291,7 +342,8 @@ func (rs *RunState) ApplyCompletion(taskID uuid.UUID, status TaskStatus, branchS
 	res.Applied = true
 	res.TerminalSequence = rs.markTerminal(taskID, status)
 
-	seeds := []uuid.UUID{taskID}
+	var seedBuf [4]uuid.UUID
+	seeds := append(seedBuf[:0], taskID)
 	if status == TaskStatusFailed && rs.groupFailsFast(taskID) {
 		// fail_fast (the schema DEFAULT — pkg/jobdef validateSteps applies it
 		// whenever fanOut.failurePolicy is omitted): the first instance failure
@@ -342,7 +394,7 @@ func (rs *RunState) ApplyCompletion(taskID uuid.UUID, status TaskStatus, branchS
 			})
 			seeds = append(seeds, sib)
 		}
-	} else if status == TaskStatusFailed {
+	} else if status == TaskStatusFailed && len(rs.inGroupAdj[taskID]) > 0 {
 		// In-group skip cascade, the owner-side counterpart of
 		// skipInGroupDependentsTx: a failed instance skips its *transitive*
 		// dependents, not just its direct ones. Walking only one level leaves a
@@ -395,6 +447,9 @@ func (rs *RunState) ApplyCompletion(taskID uuid.UUID, status TaskStatus, branchS
 	res.Skipped = append(res.Skipped, skipped...)
 	res.Complete = rs.terminalCount >= rs.total
 
+	if rs.completions == nil {
+		rs.completions = make(map[uuid.UUID]completionRecord, rs.total)
+	}
 	rs.completions[taskID] = completionRecord{
 		TerminalSequence: res.TerminalSequence,
 		Skipped:          append([]SkippedTask(nil), res.Skipped...),
@@ -405,6 +460,9 @@ func (rs *RunState) ApplyCompletion(taskID uuid.UUID, status TaskStatus, branchS
 func (rs *RunState) prependCompletionSkips(id uuid.UUID, extra []SkippedTask) {
 	if rs == nil || len(extra) == 0 {
 		return
+	}
+	if rs.completions == nil {
+		rs.completions = make(map[uuid.UUID]completionRecord, rs.total)
 	}
 	rec := rs.completions[id]
 	rec.Skipped = append(append([]SkippedTask(nil), extra...), rec.Skipped...)
@@ -433,7 +491,8 @@ func (rs *RunState) advanceSuccessors(seeds []uuid.UUID) (ready []uuid.UUID, ski
 // (leaveUnsatisfiedPending). The unsatisfied-trigger policy stays a parameter
 // so replay does not double-handle persisted skips.
 func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTriggerPolicy) (ready []uuid.UUID, skipped []SkippedTask) {
-	queue := append([]uuid.UUID{}, seeds...)
+	var queueBuf [8]uuid.UUID
+	queue := append(queueBuf[:0], seeds...)
 	// A fan-out group's cross-step edge belongs to the *group*, not to each
 	// instance: the successor inherited one indegree unit for the whole group
 	// (its catalog predecessor count), so the group must decrement it exactly
@@ -443,7 +502,11 @@ func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTrig
 	// group. Without this guard each seed decrements the successor again, so it
 	// reaches zero while other predecessors are still running (dispatching it
 	// early) and is appended to `ready` once per seed.
-	walkedGroups := make(map[uuid.UUID]bool, len(seeds))
+	var walkedGroups map[uuid.UUID]bool
+	if len(rs.catalogOf) > 0 || len(seeds) > 1 {
+		walkedGroups = make(map[uuid.UUID]bool, len(seeds))
+	}
+	var predBuf [4]TaskStatus
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
@@ -461,7 +524,7 @@ func (rs *RunState) traverseSuccessors(seeds []uuid.UUID, policy unsatisfiedTrig
 				continue
 			}
 
-			predStatuses := rs.predecessorStatuses(succ)
+			predStatuses := rs.appendPredecessorStatuses(predBuf[:0], succ)
 			rule := rs.triggerRule(succ)
 			if SatisfiesTriggerRule(rule, predStatuses) {
 				rs.pushReady(succ)
@@ -504,6 +567,9 @@ func (rs *RunState) ApplyTerminalRow(taskID uuid.UUID, status TaskStatus, stored
 	ts.Status = status
 	ts.ClaimedBy = ""
 	ts.LeaseExpiresAtMs = 0
+	if rs.outcomes == nil {
+		rs.outcomes = make(map[uuid.UUID]TaskStatus, rs.total)
+	}
 	rs.outcomes[taskID] = status
 	rs.removeReady(taskID)
 	if !wasTerminal {
@@ -513,7 +579,9 @@ func (rs *RunState) ApplyTerminalRow(taskID uuid.UUID, status TaskStatus, stored
 		return nil
 	}
 
-	ready, _ := rs.traverseSuccessors([]uuid.UUID{taskID}, leaveUnsatisfiedPending)
+	var seedBuf [1]uuid.UUID
+	seedBuf[0] = taskID
+	ready, _ := rs.traverseSuccessors(seedBuf[:], leaveUnsatisfiedPending)
 	return ready
 }
 
@@ -639,6 +707,9 @@ func (rs *RunState) MarkDispatched(taskID uuid.UUID, claimedBy string, attempt i
 	// A group's clock starts at its first instance's dispatch (the design's
 	// "first instance start to group resolve"); TakeResolvedGroups closes it.
 	if cat, ok := rs.catalogOf[taskID]; ok {
+		if rs.groupStarted == nil {
+			rs.groupStarted = make(map[uuid.UUID]time.Time)
+		}
 		if _, started := rs.groupStarted[cat]; !started {
 			rs.groupStarted[cat] = time.Now()
 		}
@@ -657,6 +728,9 @@ func (rs *RunState) TakeResolvedGroups() []ResolvedGroup {
 	for catalogID := range rs.instancesOf {
 		if rs.groupObserved[catalogID] || !rs.groupResolved(catalogID) {
 			continue
+		}
+		if rs.groupObserved == nil {
+			rs.groupObserved = make(map[uuid.UUID]bool)
 		}
 		rs.groupObserved[catalogID] = true
 		var d time.Duration
@@ -679,14 +753,21 @@ func (rs *RunState) TakeResolvedGroups() []ResolvedGroup {
 // applying per-group fanOut.maxParallel so in-flight instances never exceed
 // the cap.
 func (rs *RunState) ReadyTasks() []uuid.UUID {
-	inFlight := make(map[uuid.UUID]int)
+	if len(rs.maxParallel) == 0 {
+		out := make([]uuid.UUID, len(rs.ready))
+		copy(out, rs.ready)
+		return out
+	}
+	inFlight := make(map[uuid.UUID]int, len(rs.maxParallel))
 	for id, ts := range rs.tasks {
 		if ts != nil && ts.Status == TaskStatusRunning {
 			cat := id
 			if c, ok := rs.catalogOf[id]; ok {
 				cat = c
 			}
-			inFlight[cat]++
+			if rs.maxParallel[cat] > 0 {
+				inFlight[cat]++
+			}
 		}
 	}
 	out := make([]uuid.UUID, 0, len(rs.ready))
@@ -695,11 +776,13 @@ func (rs *RunState) ReadyTasks() []uuid.UUID {
 		if c, ok := rs.catalogOf[id]; ok {
 			cat = c
 		}
-		if capn := rs.maxParallel[cat]; capn > 0 && inFlight[cat] >= capn {
-			continue
+		if capn := rs.maxParallel[cat]; capn > 0 {
+			if inFlight[cat] >= capn {
+				continue
+			}
+			inFlight[cat]++
 		}
 		out = append(out, id)
-		inFlight[cat]++
 	}
 	return out
 }
@@ -841,6 +924,7 @@ func (rs *RunState) ExpandTask(taskID uuid.UUID, instances []ExpandedInstance) {
 	if rs == nil || len(instances) == 0 {
 		return
 	}
+	rs.ensureFanOutMaps()
 	rs.removeReady(taskID)
 	wasTerminal := false
 	if ts := rs.tasks[taskID]; ts != nil && IsTerminal(ts.Status) {
@@ -857,12 +941,16 @@ func (rs *RunState) ExpandTask(taskID uuid.UUID, instances []ExpandedInstance) {
 	}
 	catalogOrder := rs.topo.Order[taskID]
 	ids := make([]uuid.UUID, 0, len(instances))
+	slab := make([]OwnerTaskState, len(instances))
+	slabIdx := 0
 	for _, inst := range instances {
 		id := inst.TaskRunID
 		if id == uuid.Nil {
 			continue
 		}
-		rs.tasks[id] = &OwnerTaskState{Status: TaskStatusPending, Attempt: 1}
+		slab[slabIdx] = OwnerTaskState{Status: TaskStatusPending, Attempt: 1}
+		rs.tasks[id] = &slab[slabIdx]
+		slabIdx++
 		rs.indegree[id] = inst.OutstandingPredecessors
 		rs.catalogOf[id] = taskID
 		rs.instanceOrder[id] = catalogOrder*10000 + inst.PartitionIndex
@@ -934,6 +1022,9 @@ func (rs *RunState) ApplyExpansion(exp *FanOutExpansion) []SkippedTask {
 	if rs == nil || exp == nil {
 		return nil
 	}
+	if len(exp.Groups) > 0 {
+		rs.ensureFanOutMaps()
+	}
 	var skipped []SkippedTask
 	for gi := range exp.Groups {
 		g := &exp.Groups[gi]
@@ -989,6 +1080,15 @@ func (rs *RunState) ApplyExpansion(exp *FanOutExpansion) []SkippedTask {
 // (may be nil) records which catalog groups this traversal has already walked,
 // so a group contributes its cross-step decrement exactly once.
 func (rs *RunState) successorIDs(current uuid.UUID, walkedGroups map[uuid.UUID]bool) []uuid.UUID {
+	if len(rs.catalogOf) == 0 && len(rs.instancesOf) == 0 && len(rs.inGroupAdj) == 0 {
+		if walkedGroups != nil {
+			if walkedGroups[current] {
+				return nil
+			}
+			walkedGroups[current] = true
+		}
+		return rs.topo.Adjacency[current]
+	}
 	var out []uuid.UUID
 	catalogID, isInstance := rs.catalogOf[current]
 	if !isInstance {
@@ -1033,24 +1133,25 @@ func (rs *RunState) groupResolved(catalogID uuid.UUID) bool {
 	return true
 }
 
-func (rs *RunState) predecessorStatuses(id uuid.UUID) []TaskStatus {
+func (rs *RunState) appendPredecessorStatuses(dst []TaskStatus, id uuid.UUID) []TaskStatus {
 	catalogID := id
 	if c, ok := rs.catalogOf[id]; ok {
 		catalogID = c
 	}
 	preds := rs.topo.Predecessors[catalogID]
-	out := make([]TaskStatus, 0, len(preds))
+	out := dst
+	if cap(out)-len(out) < len(preds) {
+		out = make([]TaskStatus, len(dst), len(dst)+len(preds))
+		copy(out, dst)
+	}
 	for _, p := range preds {
 		if insts := rs.instancesOf[p]; len(insts) > 0 {
-			rows := make([]models.TaskRun, 0, len(insts))
-			for _, inst := range insts {
-				st := TaskStatusPending
-				if ts := rs.tasks[inst]; ts != nil {
-					st = ts.Status
+			out = append(out, groupStatusFromCount(len(insts), func(i int) TaskStatus {
+				if ts := rs.tasks[insts[i]]; ts != nil {
+					return ts.Status
 				}
-				rows = append(rows, models.TaskRun{Status: string(st)})
-			}
-			out = append(out, groupStatusFromInstances(rows))
+				return TaskStatusPending
+			}))
 			continue
 		}
 		if st, ok := rs.outcomes[p]; ok {
@@ -1255,11 +1356,15 @@ type runStateSnapshot struct {
 // The active-only / incremental size optimizations from the design are layered
 // by the checkpoint writer; this produces a complete, self-contained snapshot.
 func (rs *RunState) Snapshot() ([]byte, error) {
+	outcomes := rs.outcomes
+	if outcomes == nil {
+		outcomes = map[uuid.UUID]TaskStatus{}
+	}
 	snap := runStateSnapshot{
 		Version:       runStateSnapshotVersion,
 		Tasks:         rs.tasks,
 		Indegree:      rs.indegree,
-		Outcomes:      rs.outcomes,
+		Outcomes:      outcomes,
 		Ready:         rs.ready,
 		Sequence:      rs.seq,
 		TerminalCount: rs.terminalCount,
@@ -1274,18 +1379,20 @@ func (rs *RunState) Snapshot() ([]byte, error) {
 // both go through it, so "the validator said yes" and "Restore succeeded" can
 // never disagree.
 func parseRunStateSnapshot(blob []byte) (*runStateSnapshot, error) {
-	var probe struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal(blob, &probe); err != nil {
-		return nil, fmt.Errorf("run state: unmarshal checkpoint: %w", err)
-	}
-	if probe.Version != runStateSnapshotVersion {
-		return nil, fmt.Errorf("%w: got %d", errUnknownCheckpointVersion, probe.Version)
-	}
 	var snap runStateSnapshot
 	if err := json.Unmarshal(blob, &snap); err != nil {
+		// Check whether a version mismatch caused a schema unmarshal failure so
+		// callers still receive errUnknownCheckpointVersion for foreign versions.
+		var probe struct {
+			Version int `json:"version"`
+		}
+		if probeErr := json.Unmarshal(blob, &probe); probeErr == nil && probe.Version != runStateSnapshotVersion {
+			return nil, fmt.Errorf("%w: got %d", errUnknownCheckpointVersion, probe.Version)
+		}
 		return nil, fmt.Errorf("run state: unmarshal checkpoint: %w", err)
+	}
+	if snap.Version != runStateSnapshotVersion {
+		return nil, fmt.Errorf("%w: got %d", errUnknownCheckpointVersion, snap.Version)
 	}
 	return &snap, nil
 }
@@ -1317,21 +1424,10 @@ func Restore(topo RunTopology, blob []byte) (*RunState, error) {
 		indegree:      snap.Indegree,
 		outcomes:      snap.Outcomes,
 		ready:         snap.Ready,
-		inReady:       make(map[uuid.UUID]bool, len(snap.Ready)),
 		seq:           snap.Sequence,
 		terminalCount: snap.TerminalCount,
 		total:         snap.Total,
 		completions:   snap.Completions,
-		catalogOf:     make(map[uuid.UUID]uuid.UUID),
-		instancesOf:   make(map[uuid.UUID][]uuid.UUID),
-		inGroupAdj:    make(map[uuid.UUID][]uuid.UUID),
-		instanceOrder: make(map[uuid.UUID]int),
-		maxParallel:   make(map[uuid.UUID]int),
-		partitionKeys: make(map[uuid.UUID]string),
-		failurePolicy: make(map[uuid.UUID]string),
-		groupNames:    make(map[uuid.UUID]string),
-		groupStarted:  make(map[uuid.UUID]time.Time),
-		groupObserved: make(map[uuid.UUID]bool),
 	}
 	if rs.tasks == nil {
 		rs.tasks = make(map[uuid.UUID]*OwnerTaskState)
@@ -1339,14 +1435,11 @@ func Restore(topo RunTopology, blob []byte) (*RunState, error) {
 	if rs.indegree == nil {
 		rs.indegree = make(map[uuid.UUID]int)
 	}
-	if rs.outcomes == nil {
-		rs.outcomes = make(map[uuid.UUID]TaskStatus)
-	}
-	if rs.completions == nil {
-		rs.completions = make(map[uuid.UUID]completionRecord)
-	}
-	for _, id := range rs.ready {
-		rs.inReady[id] = true
+	if len(rs.ready) > 0 {
+		rs.inReady = make(map[uuid.UUID]bool, len(rs.ready))
+		for _, id := range rs.ready {
+			rs.inReady[id] = true
+		}
 	}
 	return rs, nil
 }
@@ -1374,58 +1467,89 @@ func (rs *RunState) Clone() *RunState {
 		topo:          rs.topo,
 		tasks:         make(map[uuid.UUID]*OwnerTaskState, len(rs.tasks)),
 		indegree:      make(map[uuid.UUID]int, len(rs.indegree)),
-		outcomes:      make(map[uuid.UUID]TaskStatus, len(rs.outcomes)),
 		ready:         append([]uuid.UUID(nil), rs.ready...),
-		inReady:       make(map[uuid.UUID]bool, len(rs.inReady)),
 		seq:           rs.seq,
 		seqExhausted:  rs.seqExhausted,
 		terminalCount: rs.terminalCount,
 		total:         rs.total,
-		completions:   make(map[uuid.UUID]completionRecord, len(rs.completions)),
-		catalogOf:     make(map[uuid.UUID]uuid.UUID, len(rs.catalogOf)),
-		instancesOf:   make(map[uuid.UUID][]uuid.UUID, len(rs.instancesOf)),
-		inGroupAdj:    make(map[uuid.UUID][]uuid.UUID, len(rs.inGroupAdj)),
-		instanceOrder: make(map[uuid.UUID]int, len(rs.instanceOrder)),
-		maxParallel:   make(map[uuid.UUID]int, len(rs.maxParallel)),
-		partitionKeys: make(map[uuid.UUID]string, len(rs.partitionKeys)),
-		failurePolicy: make(map[uuid.UUID]string, len(rs.failurePolicy)),
-		groupNames:    make(map[uuid.UUID]string, len(rs.groupNames)),
-		groupStarted:  make(map[uuid.UUID]time.Time, len(rs.groupStarted)),
-		groupObserved: make(map[uuid.UUID]bool, len(rs.groupObserved)),
 	}
-	for id, ts := range rs.tasks {
-		if ts == nil {
-			continue
+	if len(rs.tasks) > 0 {
+		slab := make([]OwnerTaskState, len(rs.tasks))
+		idx := 0
+		for id, ts := range rs.tasks {
+			if ts == nil {
+				continue
+			}
+			slab[idx] = *ts
+			out.tasks[id] = &slab[idx]
+			idx++
 		}
-		copied := *ts
-		out.tasks[id] = &copied
 	}
 	maps.Copy(out.indegree, rs.indegree)
-	maps.Copy(out.outcomes, rs.outcomes)
-	maps.Copy(out.inReady, rs.inReady)
-	for id, rec := range rs.completions {
-		out.completions[id] = completionRecord{
-			TerminalSequence: rec.TerminalSequence,
-			Skipped:          append([]SkippedTask(nil), rec.Skipped...),
+	if len(rs.outcomes) > 0 {
+		out.outcomes = make(map[uuid.UUID]TaskStatus, len(rs.outcomes))
+		maps.Copy(out.outcomes, rs.outcomes)
+	}
+	if len(rs.inReady) > 0 {
+		out.inReady = make(map[uuid.UUID]bool, len(rs.inReady))
+		maps.Copy(out.inReady, rs.inReady)
+	}
+	if len(rs.completions) > 0 {
+		out.completions = make(map[uuid.UUID]completionRecord, len(rs.completions))
+		for id, rec := range rs.completions {
+			out.completions[id] = completionRecord{
+				TerminalSequence: rec.TerminalSequence,
+				Skipped:          append([]SkippedTask(nil), rec.Skipped...),
+			}
 		}
 	}
-	maps.Copy(out.catalogOf, rs.catalogOf)
+	if len(rs.catalogOf) > 0 {
+		out.catalogOf = make(map[uuid.UUID]uuid.UUID, len(rs.catalogOf))
+		maps.Copy(out.catalogOf, rs.catalogOf)
+	}
 	// instancesOf / inGroupAdj are appended to, so the slices must be copied and
 	// not merely re-headered: append into a shared backing array would write
 	// through to the original.
-	for id, insts := range rs.instancesOf {
-		out.instancesOf[id] = append([]uuid.UUID(nil), insts...)
+	if len(rs.instancesOf) > 0 {
+		out.instancesOf = make(map[uuid.UUID][]uuid.UUID, len(rs.instancesOf))
+		for id, insts := range rs.instancesOf {
+			out.instancesOf[id] = append([]uuid.UUID(nil), insts...)
+		}
 	}
-	for id, deps := range rs.inGroupAdj {
-		out.inGroupAdj[id] = append([]uuid.UUID(nil), deps...)
+	if len(rs.inGroupAdj) > 0 {
+		out.inGroupAdj = make(map[uuid.UUID][]uuid.UUID, len(rs.inGroupAdj))
+		for id, deps := range rs.inGroupAdj {
+			out.inGroupAdj[id] = append([]uuid.UUID(nil), deps...)
+		}
 	}
-	maps.Copy(out.instanceOrder, rs.instanceOrder)
-	maps.Copy(out.maxParallel, rs.maxParallel)
-	maps.Copy(out.partitionKeys, rs.partitionKeys)
-	maps.Copy(out.failurePolicy, rs.failurePolicy)
-	maps.Copy(out.groupNames, rs.groupNames)
-	maps.Copy(out.groupStarted, rs.groupStarted)
-	maps.Copy(out.groupObserved, rs.groupObserved)
+	if len(rs.instanceOrder) > 0 {
+		out.instanceOrder = make(map[uuid.UUID]int, len(rs.instanceOrder))
+		maps.Copy(out.instanceOrder, rs.instanceOrder)
+	}
+	if len(rs.maxParallel) > 0 {
+		out.maxParallel = make(map[uuid.UUID]int, len(rs.maxParallel))
+		maps.Copy(out.maxParallel, rs.maxParallel)
+	}
+	if len(rs.partitionKeys) > 0 {
+		out.partitionKeys = make(map[uuid.UUID]string, len(rs.partitionKeys))
+		maps.Copy(out.partitionKeys, rs.partitionKeys)
+	}
+	if len(rs.failurePolicy) > 0 {
+		out.failurePolicy = make(map[uuid.UUID]string, len(rs.failurePolicy))
+		maps.Copy(out.failurePolicy, rs.failurePolicy)
+	}
+	if len(rs.groupNames) > 0 {
+		out.groupNames = make(map[uuid.UUID]string, len(rs.groupNames))
+		maps.Copy(out.groupNames, rs.groupNames)
+	}
+	if len(rs.groupStarted) > 0 {
+		out.groupStarted = make(map[uuid.UUID]time.Time, len(rs.groupStarted))
+		maps.Copy(out.groupStarted, rs.groupStarted)
+	}
+	if len(rs.groupObserved) > 0 {
+		out.groupObserved = make(map[uuid.UUID]bool, len(rs.groupObserved))
+		maps.Copy(out.groupObserved, rs.groupObserved)
+	}
 	return out
 }
 

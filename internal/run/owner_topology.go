@@ -89,6 +89,22 @@ func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
 		Find(&tasks).Error; err != nil {
 		return nil, err
 	}
+	if len(tasks) == 0 {
+		return nil, nil
+	}
+
+	var allEdges []models.TaskEdge
+	if err := s.db.Where("job_id = ?", jobID).Find(&allEdges).Error; err != nil {
+		return nil, err
+	}
+
+	var edgesByFrom map[uuid.UUID][]uuid.UUID
+	if len(allEdges) > 0 {
+		edgesByFrom = make(map[uuid.UUID][]uuid.UUID, len(tasks))
+		for _, e := range allEdges {
+			edgesByFrom[e.FromTaskID] = append(edgesByFrom[e.FromTaskID], e.ToTaskID)
+		}
+	}
 
 	nodes := make([]topologyNode, 0, len(tasks))
 	for i := range tasks {
@@ -97,13 +113,21 @@ func (s *Store) catalogTopologyNodes(jobID uuid.UUID) ([]topologyNode, error) {
 		if rule == "" {
 			rule = jobdefschema.TriggerRuleAllSuccess
 		}
-		edges, err := s.successorEdgesTx(s.db, *t)
-		if err != nil {
-			return nil, err
+		var successors []uuid.UUID
+		if len(allEdges) > 0 {
+			successors = edgesByFrom[t.ID]
+		} else {
+			// Match successorEdgesTx implicit sequential chaining: first later
+			// task with strictly greater (position, created_at).
+			for j := i + 1; j < len(tasks); j++ {
+				if tasks[j].Position > t.Position || tasks[j].CreatedAt.After(t.CreatedAt) {
+					successors = []uuid.UUID{tasks[j].ID}
+					break
+				}
+			}
 		}
-		successors := make([]uuid.UUID, 0, len(edges))
-		for _, e := range edges {
-			successors = append(successors, e.ToTaskID)
+		if successors == nil {
+			successors = []uuid.UUID{}
 		}
 		nodes = append(nodes, topologyNode{taskID: t.ID, triggerRule: rule, successors: successors})
 	}

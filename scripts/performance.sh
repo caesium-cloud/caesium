@@ -897,7 +897,10 @@ start_server() {
 stop_server() {
   local side="$1" phase="$2" idx="$3"
   local name="caesium-perf-$ID-$side"
-  mkdir -p "$ARTIFACTS/$side/server-logs"
+  mkdir -p "$ARTIFACTS/$side/server-logs" "$ARTIFACTS/$side/server-metrics"
+  docker run --rm --platform "$DOCKER_PLATFORM" --network "container:$name" "$BUILDER_IMAGE" \
+    wget -q -O - http://127.0.0.1:8080/metrics \
+    >"$ARTIFACTS/$side/server-metrics/${phase}-${idx}.prom" 2>/dev/null || true
   docker logs --timestamps "$name" >"$ARTIFACTS/$side/server-logs/${phase}-${idx}.log" 2>&1 || true
   docker rm -f "$name" >/dev/null 2>&1 || true
 }
@@ -915,6 +918,7 @@ run_workload() {
     --network "container:$name" \
     -v "$ROOT:/bld/caesium" \
     -v "$DRIVER:/driver:ro" \
+    -v /var/run/docker.sock:/var/run/docker.sock:ro \
     -e CAESIUM_MANUAL_TRIGGER_API_KEY="$API_KEY" \
     -e CAESIUM_LOAD_SERVER=http://127.0.0.1:8080 \
     "$BUILDER_IMAGE" \
@@ -1287,6 +1291,39 @@ def correctness(label, workloads):
         failures.extend(str(x) for x in (bundle_doc.get("errors") or ["bundle.ok is false"]))
     return {"ok": not failures, "failures": failures}
 
+def system_series(label):
+    if os.environ.get("CAESIUM_PERF_SYSTEM_SERIES") != "1":
+        return {}
+    metrics_dir = art / label / "server-metrics"
+    if not metrics_dir.is_dir():
+        return {}
+    wanted = {
+        "process_cpu_seconds_total": "cpu_seconds_total",
+        "go_memstats_alloc_bytes_total": "alloc_bytes_total",
+        "go_memstats_mallocs_total": "mallocs_total",
+        "process_resident_memory_bytes": "rss_bytes",
+        "go_goroutines": "goroutines",
+        "process_open_fds": "open_fds",
+    }
+    collected = {}
+    for prom in sorted(metrics_dir.glob("*.prom")):
+        for line in prom.read_text(errors="replace").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            parts = line.rsplit(" ", 1)
+            if len(parts) != 2 or parts[0] not in wanted:
+                continue
+            try:
+                val = float(parts[1])
+            except ValueError:
+                continue
+            collected.setdefault(wanted[parts[0]], []).append(val)
+    return {
+        name: {"samples": vals, "lower_is_better": True}
+        for name, vals in sorted(collected.items())
+        if vals
+    }
+
 def side_doc(label, sha, image, image_id, cli_digest, built, go_version, builder_id, toolchain):
     workloads = {}
     workloads.update(workload_samples(label, "cold"))
@@ -1322,7 +1359,7 @@ def side_doc(label, sha, image, image_id, cli_digest, built, go_version, builder
         "benchmarks": bench_text(art / label / "bench.txt"),
         "browser": browser_series(label),
         "bundle": bundle(label),
-        "system": {},
+        "system": system_series(label),
     }
 
 families = []

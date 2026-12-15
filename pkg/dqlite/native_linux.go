@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/caesium-cloud/caesium/internal/metrics"
 	"github.com/caesium-cloud/caesium/pkg/env"
 	"github.com/caesium-cloud/caesium/pkg/log"
 	godqlite "github.com/canonical/go-dqlite/v3"
@@ -43,6 +45,9 @@ func openNativeConn(ctx context.Context, databaseName string) (*sql.DB, error) {
 
 		switch l {
 		case client.LogDebug:
+			if !log.DebugEnabled() {
+				return
+			}
 			fn = log.Debug
 		case client.LogInfo:
 		case client.LogWarn:
@@ -52,7 +57,15 @@ func openNativeConn(ctx context.Context, databaseName string) (*sql.DB, error) {
 		}
 
 		msg := fmt.Sprintf(format, a...)
-		fn("dqlite", dqliteLogFields(l, msg)...)
+		emit, suppressed := shouldLogDqliteWarning(l, msg)
+		if !emit {
+			return
+		}
+		fields := dqliteLogFields(l, msg)
+		if suppressed > 0 {
+			fields = append(fields, "suppressed_count", suppressed)
+		}
+		fn("dqlite", fields...)
 	}
 
 	dqApp, err := nativeApp(ctx, logFunc)
@@ -142,6 +155,10 @@ func snapshotParams(threshold, trailing int) (godqlite.SnapshotParams, error) {
 
 // Cluster returns the current dqlite cluster membership from the leader.
 func Cluster(ctx context.Context) ([]ClusterNode, error) {
+	start := time.Now()
+	defer func() {
+		metrics.DqliteRPCDurationSeconds.WithLabelValues("cluster").Observe(time.Since(start).Seconds())
+	}()
 	dqApp := currentApp.Load()
 	if dqApp == nil {
 		return nil, ErrNoNativeApp
@@ -196,6 +213,10 @@ func localNodeAddress(node client.NodeInfo) string {
 
 // IsLocalLeader reports whether this process hosts the current dqlite leader.
 func IsLocalLeader(ctx context.Context) (bool, error) {
+	start := time.Now()
+	defer func() {
+		metrics.DqliteRPCDurationSeconds.WithLabelValues("is_local_leader").Observe(time.Since(start).Seconds())
+	}()
 	dqApp := currentApp.Load()
 	if dqApp == nil {
 		return false, ErrNoNativeApp

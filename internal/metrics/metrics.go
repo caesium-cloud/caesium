@@ -1,9 +1,11 @@
 package metrics
 
 import (
+	"regexp"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 )
 
 var registerOnce sync.Once
@@ -819,7 +821,96 @@ var (
 		},
 		[]string{"job", "task"},
 	)
+
+	DBQueryDurationSeconds = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "caesium_db_query_duration_seconds",
+			Help:    "Duration of database pool statements in seconds, by pool role and SQL operation.",
+			Buckets: []float64{0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+		},
+		[]string{"pool", "op"},
+	)
+
+	DBPoolStatementsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "caesium_db_pool_statements_total",
+			Help: "Total database pool statements issued, by pool role and SQL operation.",
+		},
+		[]string{"pool", "op"},
+	)
+
+	OwnerCompleteDurationSeconds = prometheus.NewHistogram(
+		prometheus.HistogramOpts{
+			Name:    "caesium_owner_complete_duration_seconds",
+			Help:    "Duration of OwnerManager completion applications in seconds.",
+			Buckets: []float64{0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+		},
+	)
+
+	OwnerDispatchTickDurationSeconds = prometheus.NewHistogram(
+		prometheus.HistogramOpts{
+			Name:    "caesium_owner_dispatch_tick_duration_seconds",
+			Help:    "Duration of one owner dispatch loop tick in seconds.",
+			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+		},
+	)
+
+	OwnerCheckpointDurationSeconds = prometheus.NewHistogram(
+		prometheus.HistogramOpts{
+			Name:    "caesium_owner_checkpoint_duration_seconds",
+			Help:    "Duration of run-owner checkpoint writes in seconds.",
+			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+		},
+	)
+
+	OwnerCheckpointBytes = prometheus.NewHistogram(
+		prometheus.HistogramOpts{
+			Name:    "caesium_owner_checkpoint_bytes",
+			Help:    "Serialized size in bytes of persisted run-owner checkpoints.",
+			Buckets: prometheus.ExponentialBuckets(512, 2, 14),
+		},
+	)
+
+	OwnerRecoveryDurationSeconds = prometheus.NewHistogram(
+		prometheus.HistogramOpts{
+			Name:    "caesium_owner_recovery_duration_seconds",
+			Help:    "Duration of run-owner state recovery on takeover in seconds.",
+			Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15},
+		},
+	)
+
+	EventBusSubscribers = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "caesium_event_bus_subscribers",
+			Help: "Current number of active subscribers on the in-process event bus.",
+		},
+	)
+
+	DqliteRPCDurationSeconds = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "caesium_dqlite_rpc_duration_seconds",
+			Help:    "Duration of dqlite control-plane RPC calls in seconds, by operation.",
+			Buckets: []float64{0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+		},
+		[]string{"op"},
+	)
 )
+
+// DeleteJobMetrics removes job_id-scoped metric series after a job is deleted
+// so churned job IDs do not accumulate in /metrics.
+func DeleteJobMetrics(jobID string) {
+	match := prometheus.Labels{"job_id": jobID}
+	JobRunsTotal.DeletePartialMatch(match)
+	JobRunDurationSeconds.DeletePartialMatch(match)
+	TaskRunsTotal.DeletePartialMatch(match)
+	TaskRunDurationSeconds.DeletePartialMatch(match)
+	TaskOOMKillsTotal.DeletePartialMatch(match)
+	TaskMemoryPeakBytes.DeletePartialMatch(match)
+	TaskCPUSecondsTotal.DeletePartialMatch(match)
+	JobsActive.DeletePartialMatch(match)
+	CallbackRunsTotal.DeletePartialMatch(match)
+	TriggerFiresTotal.DeletePartialMatch(match)
+}
 
 // Register registers all custom Caesium metrics with the default Prometheus registry.
 func Register() {
@@ -901,6 +992,26 @@ func Register() {
 			AgentActionsTotal,
 			FanOutPartitionsTotal,
 			FanOutGroupDurationSeconds,
+			DBQueryDurationSeconds,
+			DBPoolStatementsTotal,
+			OwnerCompleteDurationSeconds,
+			OwnerDispatchTickDurationSeconds,
+			OwnerCheckpointDurationSeconds,
+			OwnerCheckpointBytes,
+			OwnerRecoveryDurationSeconds,
+			EventBusSubscribers,
+			DqliteRPCDurationSeconds,
 		)
+		// Replace the default Go collector once, under the same registration
+		// contract as the rest of the process metrics.
+		prometheus.Unregister(collectors.NewGoCollector())
+		prometheus.MustRegister(collectors.NewGoCollector(
+			collectors.WithGoCollectorRuntimeMetrics(
+				collectors.MetricsGC,
+				collectors.MetricsMemory,
+				collectors.MetricsScheduler,
+				collectors.GoRuntimeMetricsRule{Matcher: regexp.MustCompile(`^/sync/mutex/wait/total:seconds$`)},
+			),
+		))
 	})
 }

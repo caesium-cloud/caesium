@@ -172,7 +172,7 @@ func (s *Controller) RunLinks(c *echo.Context) error {
 	if err != nil {
 		return echo.ErrBadRequest
 	}
-	if _, err := jobsvc.Service(ctx).Get(jobID); err != nil {
+	if err := jobsvc.Service(ctx).CheckExists(jobID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return echo.ErrNotFound
 		}

@@ -374,3 +374,52 @@ func (s *MetricsSuite) TestResourceFamiliesRegisteredAndObserved() {
 		s.True(found[name], "missing registered family %s", name)
 	}
 }
+
+func (s *MetricsSuite) TestDeleteJobMetricsRemovesOnlyTargetJob() {
+	JobRunsTotal.WithLabelValues("job-del", "succeeded").Inc()
+	JobRunsTotal.WithLabelValues("job-keep", "succeeded").Inc()
+	JobsActive.WithLabelValues("job-del").Set(1)
+	JobsActive.WithLabelValues("job-keep").Set(1)
+
+	DeleteJobMetrics("job-del")
+
+	s.Equal(0.0, metrictestutil.CounterValue(s.T(), JobRunsTotal, "job-del", "succeeded"))
+	s.GreaterOrEqual(metrictestutil.CounterValue(s.T(), JobRunsTotal, "job-keep", "succeeded"), 1.0)
+	s.Equal(0.0, s.gaugeValue(JobsActive, "job-del"))
+	s.Equal(1.0, s.gaugeValue(JobsActive, "job-keep"))
+}
+
+func (s *MetricsSuite) TestRuntimeAndDBTelemetryRegistered() {
+	Register()
+	DBPoolStatementsTotal.WithLabelValues("read", "select").Inc()
+	DBQueryDurationSeconds.WithLabelValues("read", "select").Observe(0.001)
+	OwnerCompleteDurationSeconds.Observe(0.002)
+	OwnerDispatchTickDurationSeconds.Observe(0.003)
+	OwnerCheckpointDurationSeconds.Observe(0.004)
+	OwnerCheckpointBytes.Observe(1024)
+	OwnerRecoveryDurationSeconds.Observe(0.01)
+	EventBusSubscribers.Set(2)
+	DqliteRPCDurationSeconds.WithLabelValues("cluster").Observe(0.001)
+
+	families, err := prometheus.DefaultGatherer.Gather()
+	s.Require().NoError(err)
+	found := map[string]bool{}
+	for _, family := range families {
+		found[family.GetName()] = true
+	}
+	for _, name := range []string{
+		"caesium_db_pool_statements_total",
+		"caesium_db_query_duration_seconds",
+		"caesium_owner_complete_duration_seconds",
+		"caesium_owner_dispatch_tick_duration_seconds",
+		"caesium_owner_checkpoint_duration_seconds",
+		"caesium_owner_checkpoint_bytes",
+		"caesium_owner_recovery_duration_seconds",
+		"caesium_event_bus_subscribers",
+		"caesium_dqlite_rpc_duration_seconds",
+		"go_sched_latencies_seconds",
+		"go_sync_mutex_wait_total_seconds_total",
+	} {
+		s.True(found[name], "missing registered family %s", name)
+	}
+}

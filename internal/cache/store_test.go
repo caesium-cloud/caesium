@@ -1,13 +1,18 @@
 package cache
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/jobdef/testutil"
+	"github.com/caesium-cloud/caesium/internal/metrics"
+	metrictest "github.com/caesium-cloud/caesium/internal/metrics/testutil"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func newTestStore(t *testing.T) *Store {
@@ -302,4 +307,34 @@ func TestPruneRemovesExpiredEntries(t *testing.T) {
 	_, found, err = store.Get("hash-no-expiry")
 	require.NoError(t, err)
 	assert.True(t, found)
+}
+
+func TestEntriesMetricSamplesPersistedCacheOutsideWrites(t *testing.T) {
+	store := newTestStore(t)
+	var queries atomic.Int64
+	require.NoError(t, store.db.Callback().Query().Before("gorm:query").Register("test:count_queries", func(*gorm.DB) {
+		queries.Add(1)
+	}))
+	entry := sampleEntry()
+	require.NoError(t, store.Put(entry))
+	require.NoError(t, store.Put(entry))
+	require.Zero(t, queries.Load(), "neither insert nor conflict update should recount the cache")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RefreshEntriesMetric(ctx, store.db, 10*time.Millisecond)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	require.Eventually(t, func() bool {
+		return metrictest.GaugeValue(t, metrics.TaskCacheEntries) == 1
+	}, time.Second, time.Millisecond)
+	require.NoError(t, store.InvalidateJob(entry.JobID))
+	require.Eventually(t, func() bool {
+		return metrictest.GaugeValue(t, metrics.TaskCacheEntries) == 0
+	}, time.Second, time.Millisecond)
 }

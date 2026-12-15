@@ -2,6 +2,7 @@ package dbtrace
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -9,6 +10,21 @@ const (
 	maxRecentStatements = 16
 	maxSQLLength        = 4096
 )
+
+var enabled atomic.Bool
+
+// Enabled reports whether callers such as the GORM trace logger should record
+// executed SQL statements into the process-local diagnostic ring buffer.
+func Enabled() bool {
+	return enabled.Load()
+}
+
+// SetEnabled toggles automatic statement recording (CAESIUM_DB_TRACE_ENABLED).
+// Direct calls to Record still append entries so unit tests and targeted
+// instrumentation remain unaffected.
+func SetEnabled(v bool) {
+	enabled.Store(v)
+}
 
 // Statement describes a recently executed database statement. SQL is the
 // rendered statement emitted by GORM, including bound values where GORM can
