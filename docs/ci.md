@@ -1782,7 +1782,14 @@ it. The controller creates its own four-node kind cluster, three persistent
 StatefulSet members and artifact kubeconfig, and refuses a pre-existing cluster
 with the same id. It checks the pinned `v0.1.0` digest and every candidate
 archive/config/layer hash and node import before testing the image-only Helm
-upgrade. The cluster result is `$ARTIFACTS/cluster-qualification.json`; retain the printed local artifact directory after the command.
+upgrade. During seeding and the mixed-version window, the runtime can report
+the previous image as `import-<date>@sha256:…`. The controller accepts the
+digest of the verified single-platform archive's `index.json` alongside the
+registry image, platform manifest and config digests. Compare the reported
+digest with `archive_index_digest` in `previous-image-archive.json` when
+diagnosing a mismatch. The cluster result is
+`$ARTIFACTS/cluster-qualification.json`. Retain the printed local artifact
+directory after the command.
 
 ```sh
 CANDIDATE_SHA=$(git rev-parse HEAD)
