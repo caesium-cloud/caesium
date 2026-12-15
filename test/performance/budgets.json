@@ -1023,7 +1023,7 @@
       "date": "2026-12-15",
       "rationale": "Refresh only the fixed reference after #804 changed the Go version, workload catalog and settings. Retain all budget values and the original calibration history.",
       "evidence": "test/performance/baseline.json records the A/A control at a58187136c8e8fa9bd12bc2bd08cc00c125c8aea on the calibrated M5 Max runner. Attempt 1 was inconclusive. Attempt 2 independently passed all 42 series at 10 repeats per side. No samples were pooled.",
-      "reviewed_in": "Dependency sweep follow-up, fixed baseline refresh for #804",
+      "reviewed_in": "https://github.com/caesium-cloud/caesium/pull/808",
       "values_sha256": "ad4ef87468e008e7982a77a9a939ab1fedbb91a312ca3cdfa8d04e6e13889cc7"
     }
   ]
