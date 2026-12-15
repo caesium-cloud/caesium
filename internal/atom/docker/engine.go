@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/atom"
@@ -76,10 +77,42 @@ type dockerEngine struct {
 	subpathHelperImage string
 }
 
+type dockerClientKey struct {
+	host       string
+	apiVersion string
+	certPath   string
+	tlsVerify  string
+}
+
+var (
+	dockerClientMu    sync.Mutex
+	dockerClientCache = make(map[dockerClientKey]*client.Client)
+)
+
+func sharedDockerClient() (*client.Client, error) {
+	key := dockerClientKey{
+		host:       os.Getenv("DOCKER_HOST"),
+		apiVersion: os.Getenv("DOCKER_API_VERSION"),
+		certPath:   os.Getenv("DOCKER_CERT_PATH"),
+		tlsVerify:  os.Getenv("DOCKER_TLS_VERIFY"),
+	}
+	dockerClientMu.Lock()
+	defer dockerClientMu.Unlock()
+	if cli, ok := dockerClientCache[key]; ok {
+		return cli, nil
+	}
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		return nil, err
+	}
+	dockerClientCache[key] = cli
+	return cli, nil
+}
+
 // NewEngine creates a new instance of docker.Engine
 // for interacting with docker.Atoms.
 func NewEngine(ctx context.Context) Engine {
-	cli, err := client.New(client.FromEnv)
+	cli, err := sharedDockerClient()
 	if err != nil {
 		panic(err)
 	}
