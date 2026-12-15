@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caesium-cloud/caesium/internal/authz"
 	jobdeftestutil "github.com/caesium-cloud/caesium/internal/jobdef/testutil"
 	"github.com/caesium-cloud/caesium/internal/models"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type StatsSuite struct {
@@ -68,12 +70,8 @@ func (s *StatsSuite) TestSummaryReturnsScanError() {
 		if tx.Statement.Table != "job_runs" {
 			return false
 		}
-		for _, selection := range tx.Statement.Selects {
-			if strings.Contains(strings.ToUpper(selection), "AVG(") {
-				return true
-			}
-		}
-		return false
+		expr, ok := tx.Statement.Clauses["SELECT"].Expression.(clause.Expr)
+		return ok && strings.Contains(expr.SQL, "AVG(")
 	}, want)
 
 	resp, err := (&Service{ctx: context.Background(), db: s.db}).Summary("7d")
@@ -89,7 +87,7 @@ func (s *StatsSuite) TestSummaryReturnsAliasLookupError() {
 
 	want := errors.New("alias lookup failed")
 	s.failQuery("stats_test_alias_error", func(tx *gorm.DB) bool {
-		_, isJobLookup := tx.Statement.Dest.(*models.Job)
+		_, isJobLookup := tx.Statement.Dest.(*[]jobAlias)
 		return tx.Statement.Table == "jobs" && isJobLookup
 	}, want)
 
@@ -99,9 +97,10 @@ func (s *StatsSuite) TestSummaryReturnsAliasLookupError() {
 }
 
 func (s *StatsSuite) TestLookupAliasTreatsMissingJobAsEmpty() {
-	alias, err := (&Service{ctx: context.Background(), db: s.db}).lookupAlias(uuid.NewString())
+	id := uuid.NewString()
+	aliases, err := NewWithDatabase(context.Background(), s.db).lookupAliases([]string{id})
 	s.NoError(err)
-	s.Empty(alias)
+	s.Empty(aliases[id])
 }
 
 func (s *StatsSuite) failQuery(name string, matches func(*gorm.DB) bool, want error) {
@@ -352,4 +351,91 @@ func (s *StatsSuite) createJobRun(jobID uuid.UUID, status string, started time.T
 		CompletedAt: completed,
 	}
 	s.Require().NoError(s.db.Create(run).Error)
+}
+
+func (s *StatsSuite) TestSummaryQueryBudgetWithFullRankings() {
+	now := time.Now().UTC()
+	atom := models.Atom{ID: uuid.New(), Engine: models.AtomEngineDocker, Image: "alpine:3.25"}
+	s.Require().NoError(s.db.Create(&atom).Error)
+	aliases := make(map[string]string)
+	for _, alias := range []string{"first", "second", "third", "fourth", "retired"} {
+		id := s.createJob(alias)
+		aliases[id.String()] = alias
+		task := models.Task{ID: uuid.New(), JobID: id, AtomID: atom.ID, Name: "step-" + alias}
+		s.Require().NoError(s.db.Create(&task).Error)
+		run := models.JobRun{ID: uuid.New(), JobID: id, Status: "failed", StartedAt: now.Add(-time.Minute), CompletedAt: &now}
+		s.Require().NoError(s.db.Create(&run).Error)
+		s.Require().NoError(s.db.Create(&models.TaskRun{
+			ID: uuid.New(), JobRunID: run.ID, TaskID: task.ID, AtomID: atom.ID, Status: "failed",
+			Engine: atom.Engine, Image: atom.Image,
+		}).Error)
+		if alias == "retired" {
+			s.Require().NoError(s.db.Delete(&models.Job{ID: id}).Error)
+		}
+	}
+
+	reads := 0
+	count := func(*gorm.DB) { reads++ }
+	s.Require().NoError(s.db.Callback().Query().After("gorm:query").Register("test:count_queries", count))
+	s.Require().NoError(s.db.Callback().Row().After("gorm:row").Register("test:count_rows", count))
+	resp, err := NewWithDatabase(context.Background(), s.db).Summary("7d")
+	s.Require().NoError(err)
+	s.Equal(int64(4), resp.Jobs.Total)
+	s.Equal(int64(5), resp.Jobs.RecentRuns)
+	failed, atoms, slow := map[string]string{}, map[string]string{}, map[string]string{}
+	for _, row := range resp.TopFailing {
+		failed[row.JobID] = row.Alias
+	}
+	for _, row := range resp.TopFailingAtoms {
+		s.Equal("step-"+row.Alias, row.AtomName)
+		atoms[row.JobID] = row.Alias
+	}
+	for _, row := range resp.SlowestJobs {
+		slow[row.JobID] = row.Alias
+	}
+	s.Equal(aliases, failed)
+	s.Equal(aliases, atoms)
+	s.Equal(aliases, slow)
+	s.LessOrEqual(reads, 7)
+}
+
+func (s *StatsSuite) TestSummaryWindowMetrics() {
+	id := s.createJob("windows")
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		age      time.Duration
+		status   string
+		duration time.Duration
+	}{
+		{time.Hour, "succeeded", 10 * time.Second},
+		{time.Hour, "cancelled", 20 * time.Second},
+		{2 * 24 * time.Hour, "failed", 30 * time.Second},
+		{10 * 24 * time.Hour, "failed", 40 * time.Second},
+	} {
+		start := now.Add(-tc.age)
+		end := start.Add(tc.duration)
+		s.createJobRun(id, tc.status, start, &end)
+	}
+	s.createJobRun(id, "running", now.Add(-time.Minute), nil)
+	// Neither a quarantined run nor a run from another namespace counts.
+	for _, run := range []models.JobRun{
+		{ID: uuid.New(), JobID: id, Quarantine: true},
+		{ID: uuid.New(), JobID: id, Namespace: "other"},
+	} {
+		run.Status, run.StartedAt, run.CompletedAt = "failed", now.Add(-time.Hour), &now
+		s.Require().NoError(s.db.Create(&run).Error)
+	}
+	ctx := authz.WithAllowedNamespaces(context.Background(), []string{models.DefaultNamespace})
+	for _, tc := range []struct {
+		window    string
+		rate, avg float64
+	}{
+		{"24h", 1, 15}, {"7d", 0.5, 20}, {"30d", 1.0 / 3, 25},
+	} {
+		resp, err := NewWithDatabase(ctx, s.db).Summary(tc.window)
+		s.Require().NoError(err)
+		s.Equal(int64(3), resp.Jobs.RecentRuns, tc.window)
+		s.Equal(tc.rate, resp.Jobs.SuccessRate, tc.window)
+		s.InDelta(tc.avg, resp.Jobs.AvgDurationSeconds, 0.001, tc.window)
+	}
 }

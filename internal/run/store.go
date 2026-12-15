@@ -6816,9 +6816,10 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 	if err != nil {
 		return nil, 0, false, err
 	}
-	runIDs := make([]uuid.UUID, len(runs))
+	// Both IN queries bind UUIDs as text. Encode each ID once per page.
+	runIDs := make([]string, len(runs))
 	for i, run := range runs {
-		runIDs[i] = run.ID
+		runIDs[i] = run.ID.String()
 	}
 	tasksByRun, err := pageTaskRunsByJobRunID(db, runIDs)
 	if err != nil {
@@ -6878,37 +6879,44 @@ func scanRunPage(q *gorm.DB, limit int) ([]*JobRun, bool, error) {
 // A list response needs only the counters. Avoid allocating full task
 // models, execution metadata, and public TaskRuns that would be discarded.
 type pageTask struct {
-	JobRunID uuid.UUID
 	TaskID   uuid.UUID
 	Status   TaskStatus
 	CacheHit bool
 }
 
-func pageTaskRunsByJobRunID(db *gorm.DB, runIDs []uuid.UUID) (map[uuid.UUID][]*pageTask, error) {
-	out := make(map[uuid.UUID][]*pageTask, len(runIDs))
+func pageTaskRunsByJobRunID(db *gorm.DB, runIDs []string) (map[uuid.UUID][]pageTask, error) {
+	out := make(map[uuid.UUID][]pageTask, len(runIDs))
 	if len(runIDs) == 0 {
 		return out, nil
 	}
-	var rows []*pageTask
-	if err := db.Model(&models.TaskRun{}).
+	rows, err := db.Model(&models.TaskRun{}).
 		Select("job_run_id", "task_id", "status", "cache_hit").
-		Where("job_run_id IN ?", runIDs).
-		Find(&rows).Error; err != nil {
+		Where("job_run_id IN ?", runIDs).Rows()
+	if err != nil {
 		return nil, err
 	}
-	// Reuse the first row's slot for single-task runs. Cap it at one so
-	// appending a sibling never overwrites another run's row.
-	for i, row := range rows {
-		if group := out[row.JobRunID]; group != nil {
-			out[row.JobRunID] = append(group, row)
-		} else {
-			out[row.JobRunID] = rows[i : i+1 : i+1]
+	defer func() { _ = rows.Close() }()
+
+	// Reserve one row per requested run. Cap each slice at one so that
+	// appending siblings cannot overwrite another run's counters.
+	first := make([]pageTask, len(runIDs))
+	var id uuid.UUID
+	var task pageTask
+	for rows.Next() {
+		if err := rows.Scan(&id, &task.TaskID, &task.Status, &task.CacheHit); err != nil {
+			return nil, err
 		}
+		group := out[id]
+		if group == nil {
+			i := len(out)
+			group = first[i : i : i+1]
+		}
+		out[id] = append(group, task)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
-func (r *JobRun) summarizePageTasks(rows []*pageTask) {
+func (r *JobRun) summarizePageTasks(rows []pageTask) {
 	// As in collapseFanOutGroups, a task gets one vote. The first row
 	// supplies CacheHit and siblings jointly determine the group's status.
 	if len(rows) == 1 {
@@ -6916,7 +6924,8 @@ func (r *JobRun) summarizePageTasks(rows []*pageTask) {
 		return
 	}
 	groups := make(map[uuid.UUID][]*pageTask)
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		groups[row.TaskID] = append(groups[row.TaskID], row)
 	}
 	for _, group := range groups {
@@ -7341,7 +7350,7 @@ func (s *Store) loadCallbackRunsWithDB(conn *gorm.DB, runID uuid.UUID) ([]*Callb
 	return result, nil
 }
 
-func (s *Store) loadCallbackRunsByJobRunID(conn *gorm.DB, runIDs []uuid.UUID) (map[uuid.UUID][]*CallbackRun, error) {
+func (s *Store) loadCallbackRunsByJobRunID(conn *gorm.DB, runIDs []string) (map[uuid.UUID][]*CallbackRun, error) {
 	out := make(map[uuid.UUID][]*CallbackRun)
 	if len(runIDs) == 0 {
 		return out, nil

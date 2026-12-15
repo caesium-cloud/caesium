@@ -42,11 +42,11 @@
     "BenchmarkDequeuerIdleDrainOnce.B/op": 3952,
     "BenchmarkDequeuerIdleDrainOnce.sql_stmts/op": 1,
     "BenchmarkDequeuerIdleDrainOnce.sql_writes/op": 0,
-    "BenchmarkListRuns20.allocs/op": 1203,
-    "BenchmarkListRuns20.B/op": 61132,
+    "BenchmarkListRuns20.allocs/op": 984,
+    "BenchmarkListRuns20.B/op": 56966,
     "BenchmarkListRuns20.sql_stmts/op": 4,
-    "BenchmarkLoadRunTopologySequential32.allocs/op": 650,
-    "BenchmarkLoadRunTopologySequential32.B/op": 46289,
+    "BenchmarkLoadRunTopologySequential32.allocs/op": 432,
+    "BenchmarkLoadRunTopologySequential32.B/op": 44454,
     "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 3,
     "BenchmarkLogDebugAtInfoLevel.allocs/op": 0,
     "BenchmarkLogDebugAtInfoLevel.B/op": 0,
@@ -449,6 +449,29 @@
         "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": {
           "from": 42,
           "to": 38
+        }
+      }
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Stream catalog tasks, edges and page counters into narrow values and reuse encoded run IDs across history queries. Nine samples per series across three linux/arm64 builder runs with Go 1.27.5.",
+      "values_sha256": "9b083502755de81cac41caf4d0e3e456674b24c02205414bd70dce91c7999dcd",
+      "updates": {
+        "BenchmarkListRuns20.B/op": {
+          "from": 61132,
+          "to": 56966
+        },
+        "BenchmarkListRuns20.allocs/op": {
+          "from": 1203,
+          "to": 984
+        },
+        "BenchmarkLoadRunTopologySequential32.B/op": {
+          "from": 46289,
+          "to": 44454
+        },
+        "BenchmarkLoadRunTopologySequential32.allocs/op": {
+          "from": 650,
+          "to": 432
         }
       }
     }

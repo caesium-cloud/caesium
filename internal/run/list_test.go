@@ -264,12 +264,12 @@ func TestPageTaskRunsByJobRunIDExcludesLargePayloadColumns(t *testing.T) {
 	// Check the executed SQL itself. A narrow scan destination alone could
 	// still fetch and discard every log blob.
 	var taskSQL string
-	require.NoError(t, f.db.Callback().Query().After("gorm:query").Register("test:task_projection", func(tx *gorm.DB) {
+	require.NoError(t, f.db.Callback().Row().After("gorm:row").Register("test:task_projection", func(tx *gorm.DB) {
 		if tx.Statement.Table == "task_runs" {
 			taskSQL = tx.Statement.SQL.String()
 		}
 	}))
-	tasksByRun, err := pageTaskRunsByJobRunID(f.db, []uuid.UUID{runID})
+	tasksByRun, err := pageTaskRunsByJobRunID(f.db, []string{runID.String()})
 	require.NoError(t, err)
 	require.Len(t, tasksByRun[runID], 2)
 	require.Contains(t, taskSQL, "cache_hit")
@@ -289,10 +289,10 @@ func TestPageCountersMatchDetailForFanOut(t *testing.T) {
 	jobID, taskID, other := uuid.New(), uuid.New(), uuid.New()
 	for _, status := range []TaskStatus{TaskStatusSucceeded, TaskStatusFailed, TaskStatusRunning, TaskStatusSkipped, TaskStatusCached} {
 		for _, firstHit := range []bool{true, false} {
-			rows := []*pageTask{
-				{jobID, taskID, status, firstHit},
-				{jobID, other, TaskStatusCached, false},
-				{jobID, taskID, TaskStatusSucceeded, !firstHit},
+			rows := []pageTask{
+				{taskID, status, firstHit},
+				{other, TaskStatusCached, false},
+				{taskID, TaskStatusSucceeded, !firstHit},
 			}
 			model := &models.JobRun{ID: jobID}
 			for _, row := range rows {
@@ -425,4 +425,25 @@ func TestStoreListOptionalFieldsAndSingleReader(t *testing.T) {
 	require.Nil(t, r.BackfillID)
 	require.Equal(t, []*TaskRun{}, r.Tasks)
 	require.Equal(t, []*CallbackRun{}, r.Callbacks)
+}
+
+func TestCatalogTopologySkipsTiesWithOneReader(t *testing.T) {
+	f := newListFixture(t)
+	conn, err := f.db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	db := f.db.WithContext(ctx)
+	start := time.Now().UTC()
+	require.NoError(t, db.Model(&models.Task{}).Where("job_id = ?", f.jobID).Update("created_at", start).Error)
+	later, last := uuid.New(), uuid.New()
+	require.NoError(t, db.Create(&models.Task{ID: later, JobID: f.jobID, AtomID: f.atomID, Name: "later", CreatedAt: start.Add(time.Second)}).Error)
+	require.NoError(t, db.Create(&models.Task{ID: last, JobID: f.jobID, AtomID: f.atomID, Name: "last", Position: 1, CreatedAt: start}).Error)
+	topo, err := NewStore(db).LoadRunTopology(f.addRun(t, string(StatusRunning)))
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{later}, topo.Adjacency[f.taskAlpha])
+	require.Equal(t, []uuid.UUID{later}, topo.Adjacency[f.taskBeta])
+	require.Equal(t, []uuid.UUID{last}, topo.Adjacency[later])
+	require.Empty(t, topo.Adjacency[last])
 }
