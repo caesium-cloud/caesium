@@ -8,6 +8,7 @@ import (
 	"github.com/caesium-cloud/caesium/cmd/cache"
 	"github.com/caesium-cloud/caesium/cmd/contract"
 	"github.com/caesium-cloud/caesium/cmd/dataset"
+	"github.com/caesium-cloud/caesium/cmd/db"
 	"github.com/caesium-cloud/caesium/cmd/dev"
 	"github.com/caesium-cloud/caesium/cmd/event"
 	"github.com/caesium-cloud/caesium/cmd/incident"
@@ -34,6 +35,7 @@ var cmds = []*cobra.Command{
 	contract.Cmd,
 	reproduce.Cmd,
 	dataset.Cmd,
+	db.Cmd,
 	dev.Cmd,
 	event.Cmd,
 	incident.Cmd,

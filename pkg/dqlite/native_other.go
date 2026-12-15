@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/canonical/go-dqlite/v3/client"
 )
@@ -39,4 +40,9 @@ func localNodeAddress(node client.NodeInfo) string {
 // IsLocalLeader is unavailable when the native embedded dqlite engine is not built.
 func IsLocalLeader(context.Context) (bool, error) {
 	return false, fmt.Errorf("%w: %w", ErrNoNativeApp, ErrUnsupportedPlatform)
+}
+
+// BackupImages requires a running native dqlite node.
+func BackupImages(context.Context, []string, int64) (map[string][]byte, time.Time, error) {
+	return nil, time.Time{}, ErrUnsupportedPlatform
 }

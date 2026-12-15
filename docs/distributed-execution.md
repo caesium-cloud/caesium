@@ -202,6 +202,8 @@ Distributed wakeups use the dqlite cluster membership list, not `CAESIUM_DATABAS
 
 ### Raft log retention
 
+For recovery after losing the cluster, configure [encrypted dqlite backups](database-backups.md).
+
 Every node that replicates the Raft log (voters and standbys) keeps each retained log entry in memory as well as in segment files under `CAESIUM_DATABASE_PATH`. An entry is one committed transaction's changed database pages, so a catalog write can be well over 100 KB. A node takes a snapshot every `CAESIUM_DATABASE_SNAPSHOT_THRESHOLD` entries and then releases every entry more than `CAESIUM_DATABASE_SNAPSHOT_TRAILING` entries behind it. Between snapshots a node therefore holds between `TRAILING` and `TRAILING + THRESHOLD` entries. When a node restarts it loads everything retained on disk back into memory.
 
 Caesium sets these explicitly. dqlite's built-in trailing of 8192 bounds the log at 9,216 entries. The F2 lifecycle qualification measured 77–137 KB catalog entries, which puts that bound near 1.26 GB. At that size the retained log alone pushed a voter to its 1 GiB memory limit. The defaults of `1024`/`2048` bound the log at 3,072 entries (about 421 MB at 137 KB per entry) and keep dqlite's default snapshot frequency.

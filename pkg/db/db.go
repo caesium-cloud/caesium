@@ -82,6 +82,18 @@ func openRouterFromEnv() (*Router, error) {
 		return nil, err
 	}
 
+	if isInternalDqlite(dbType) {
+		pool, err := catalog.DB()
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := checkRestoredLayout(ctx, pool, shardCount); err != nil {
+			return nil, fmt.Errorf("check restored layout: %w", err)
+		}
+	}
+
 	hot := make([]*gorm.DB, shardCount)
 	if shardCount == 1 {
 		hot[0] = catalog

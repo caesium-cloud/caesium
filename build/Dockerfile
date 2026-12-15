@@ -66,6 +66,7 @@ COPY . .
 #                            (sqlite-static) instead of compiling the
 #                            amalgamation - the form go-dqlite documents for
 #                            static builds.
+#   sqlite_serialize        enable in-memory validation of dqlite backup images
 #   containers_image_openpgp go.podman.io/image/v5 (via Podman 6) uses its
 #                            pure-Go OpenPGP implementation instead of libgpgme.
 #                            Required: Alpine ships no gpgme-static, and
@@ -78,7 +79,7 @@ COPY . .
 # -luv/-llz4/-lsqlite3 are appended explicitly: go-dqlite's cgo directives only
 # pass -ldqlite and a static libdqlite.a has no DT_NEEDED to pull them in.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go build -tags "libsqlite3,containers_image_openpgp" -trimpath \
+    go build -tags "libsqlite3,sqlite_serialize,containers_image_openpgp" -trimpath \
         -ldflags="-s -w -linkmode external -extldflags '-static -luv -llz4 -lsqlite3 -lm'" \
         -o /cli/caesium ./
 

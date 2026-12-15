@@ -27,6 +27,7 @@ is and what is still in flight; they are not operator documentation.
 | [rest-api.md](rest-api.md) | REST endpoints, auth endpoints, the SSE event stream, and the gated operator consoles. |
 | [identity-and-access.md](identity-and-access.md) | Identity and access operator guide: namespaces, grants, the access policy file, API keys, and native OIDC / SAML / LDAP sign-in. |
 | [distributed-execution.md](distributed-execution.md) | Execution modes, every worker and dqlite environment variable, run-owner mode, Raft log retention, database sharding, troubleshooting. |
+| [database-backups.md](database-backups.md) | Encrypted dqlite exports, S3 retention, monitoring and restoring a fresh cluster. |
 | [kubernetes-deployment.md](kubernetes-deployment.md) | The Helm chart, three-node Raft clusters, Kueue delegation, backup and member replacement, air-gapped notes. |
 | [sovereignty.md](sovereignty.md) | The air-gapped quickstart and the free-versus-paywalled comparison with other orchestrators. |
 | [open-lineage.md](open-lineage.md) | OpenLineage event emission, facets, and transports. |
@@ -71,6 +72,7 @@ is and what is still in flight; they are not operator documentation.
 
 | Plan | Scope |
 | --- | --- |
+| [dqlite-backup.md](exec-plans/active/dqlite-backup.md) | Online dqlite backup, scheduling and full-cluster disaster recovery. |
 | [closed-loop-arc.md](exec-plans/active/closed-loop-arc.md) | Umbrella for Plans 0 to 4. Owns cross-plan ordering and shared conventions; not itself a wave target. |
 | [resource-right-sizing.md](exec-plans/active/resource-right-sizing.md) | Plan 2, the compute loop: stats substrate, recommendations, OOM escalation. |
 | [backtesting.md](exec-plans/active/backtesting.md) | Plan 3, the proof loop: backtest proposals against recorded runs. |
