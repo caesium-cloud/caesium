@@ -1,10 +1,23 @@
+# -- Global settings shared across all chart containers (useful for air-gapped
+# clusters with a private registry mirror)
+global:
+  # -- Global container registry prepended to every chart image (e.g. "registry.internal:5000").
+  # Takes precedence over per-image `registry` fields when set.
+  imageRegistry: ""
+  # -- Global imagePullSecrets merged with `imagePullSecrets` on all chart pods
+  imagePullSecrets: []
+
 # -- Number of Caesium replicas (1 = standalone, 3+ = RAFT cluster)
 replicaCount: 1
 
 image:
+  # -- Optional registry prefix (e.g. "docker.io" or "registry.internal:5000")
+  registry: ""
   repository: caesiumcloud/caesium
   # -- Overrides the image tag whose default is the chart appVersion
   tag: ""
+  # -- Optional immutable digest (e.g. "sha256:..."). When set, overrides tag.
+  digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -50,6 +63,39 @@ peerDiscovery:
   # it joins the existing cluster as a new member instead (disk-loss
   # replacement). Adds up to this delay to ordinal 0's first start.
   probeSeconds: 20
+  # -- Init container image (must provide POSIX sh and nc)
+  image:
+    registry: ""
+    repository: busybox
+    tag: "1.38.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  # -- Resource requests/limits for the peer-discovery init container
+  resources: {}
+  # -- Security context for the peer-discovery init container
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+
+# -- Helm test pod (`helm test`) configuration
+test:
+  image:
+    registry: ""
+    repository: curlimages/curl
+    tag: "8.24.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources: {}
+  podSecurityContext: {}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
 
 # -- Headless service for StatefulSet peer discovery (always created)
 headlessService:

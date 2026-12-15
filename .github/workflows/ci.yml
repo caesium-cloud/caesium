@@ -710,6 +710,8 @@ jobs:
         run: helm template caesium ./helm/caesium --values ./helm/caesium/ci/test-values.yaml
       - name: Helm job-namespace RBAC and policy mount
         run: bash scripts/check-helm-job-namespaces.sh
+      - name: Helm air-gapped image and pull-secret overrides
+        run: bash scripts/check-helm-airgap.sh
 
   unit-test:
     needs: [changes, builder, reagents]

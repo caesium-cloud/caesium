@@ -166,9 +166,13 @@ All settings are in `helm/caesium/values.yaml`.
 
 | Key | Purpose | Default |
 |---|---|---|
+| `global.imageRegistry` | Registry prefix prepended to all chart images (`image`, `peerDiscovery.image`, `test.image`) | `""` |
+| `global.imagePullSecrets` | Pull secrets merged with `imagePullSecrets` on all chart pods (StatefulSet + `helm test`) | `[]` |
 | `replicaCount` | Number of Caesium replicas | `1` |
+| `image.registry` | Optional registry prefix for the Caesium image (overridden by `global.imageRegistry`) | `""` |
 | `image.repository` | Container image repository | `caesiumcloud/caesium` |
 | `image.tag` | Container image tag (defaults to chart `appVersion`) | `""` |
+| `image.digest` | Optional immutable digest (`sha256:...`); overrides `image.tag` when set | `""` |
 | `image.pullPolicy` | Kubernetes image pull policy | `IfNotPresent` |
 | `serviceAccount.create` | Create a dedicated ServiceAccount | `true` |
 | `config.logLevel` | `CAESIUM_LOG_LEVEL` | `info` |
@@ -179,6 +183,12 @@ All settings are in `helm/caesium/values.yaml`.
 | `config.databaseDSN` | PostgreSQL DSN when using `postgres` | `""` |
 | `config.extraEnv` | Extra env vars injected into pod spec | `[]` |
 | `peerDiscovery.probeSeconds` | How long ordinal 0 with an empty data directory probes the other ordinals before bootstrapping a new cluster | `20` |
+| `peerDiscovery.image.*` | `registry`, `repository`, `tag`, `digest`, `pullPolicy` for the peer-discovery init container | `busybox:1.38.0` |
+| `peerDiscovery.resources` | Resource requests/limits for the peer-discovery init container | `{}` |
+| `peerDiscovery.securityContext` | Security context for the peer-discovery init container | non-root + read-only rootfs |
+| `test.image.*` | `registry`, `repository`, `tag`, `digest`, `pullPolicy` for the `helm test` connection pod | `curlimages/curl:8.24.0` |
+| `test.resources` | Resource requests/limits for the `helm test` pod | `{}` |
+| `test.securityContext` | Security context for the `helm test` pod | non-root + read-only rootfs |
 | `persistence.enabled` | Enable PVC-backed dqlite storage | `true` |
 | `persistence.storageClass` | StorageClass name (empty = cluster default) | `""` |
 | `persistence.accessModes` | PVC access modes | `[ReadWriteOnce]` |
@@ -472,6 +482,40 @@ Residual risks and limits:
 ## Air-Gapped Deployment Notes
 
 Caesium itself has **no external runtime dependencies** — the binary embeds dqlite and requires no outbound network access to operate. The considerations for an air-gapped Kubernetes deployment are specific to the cluster runtime and image availability, not to Caesium itself.
+
+### Mirroring chart images (private registry)
+
+Every image rendered by the chart — the Caesium server (`caesiumcloud/caesium`), the peer-discovery init container (`busybox:1.38.0`), and the `helm test` pod (`curlimages/curl:8.24.0`) — can be pointed at a private registry mirror with a single global override:
+
+```bash
+helm install caesium oci://ghcr.io/caesium-cloud/charts/caesium \
+  --set global.imageRegistry=registry.internal:5000 \
+  --set 'global.imagePullSecrets[0].name=regcred'
+```
+
+If your mirror uses custom repository paths or immutable digests, override each image individually (`image.*`, `peerDiscovery.image.*`, and `test.image.*`):
+
+```yaml
+imagePullSecrets:
+  - name: regcred
+
+image:
+  registry: registry.internal:5000
+  repository: platform/caesium
+  digest: "sha256:..."
+
+peerDiscovery:
+  image:
+    registry: registry.internal:5000
+    repository: mirror/peer-discovery
+    tag: "1.38.0"
+
+test:
+  image:
+    registry: registry.internal:5000
+    repository: mirror/curl-client
+    tag: "8.24.0"
+```
 
 ### Pre-loading images
 

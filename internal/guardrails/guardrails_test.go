@@ -115,11 +115,21 @@ func TestPinnedContainerImageVersionsAreConsistent(t *testing.T) {
 			}
 			defer f.Close()
 
+			var lines []string
 			scanner := bufio.NewScanner(f)
-			lineNum := 0
 			for scanner.Scan() {
-				lineNum++
-				line := scanner.Text()
+				lines = append(lines, scanner.Text())
+			}
+			if err := scanner.Err(); err != nil {
+				return err
+			}
+
+			isHelmValues := filepath.ToSlash(path) == filepath.ToSlash(filepath.Join(root, "helm/caesium/values.yaml"))
+			helmRepoRe := regexp.MustCompile(`^\s*repository:\s*"?([^\s"#]+)"?\s*$`)
+			helmTagRe := regexp.MustCompile(`^\s*tag:\s*"?([^\s"#]+)"?\s*$`)
+
+			for idx, line := range lines {
+				lineNum := idx + 1
 
 				// Fast pre-filter: avoid running 9 regexes on every line in the
 				// repository under -race when none of the pinned image names appear.
@@ -127,6 +137,16 @@ func TestPinnedContainerImageVersionsAreConsistent(t *testing.T) {
 					!strings.Contains(line, "busybox") &&
 					!strings.Contains(line, "curlimages/curl") {
 					continue
+				}
+
+				// Helm values.yaml splits image refs across adjacent `repository:` and
+				// `tag:` keys; combine them so version drift is still caught.
+				if isHelmValues {
+					if m := helmRepoRe.FindStringSubmatch(line); m != nil && idx+1 < len(lines) {
+						if tm := helmTagRe.FindStringSubmatch(lines[idx+1]); tm != nil {
+							line = m[1] + ":" + tm[1]
+						}
+					}
 				}
 
 				// This one input is fixed by the historical cache-key digest.
@@ -167,7 +187,7 @@ func TestPinnedContainerImageVersionsAreConsistent(t *testing.T) {
 					}
 				}
 			}
-			return scanner.Err()
+			return nil
 		})
 		if err != nil {
 			t.Fatalf("walk %s: %v", subdir, err)
