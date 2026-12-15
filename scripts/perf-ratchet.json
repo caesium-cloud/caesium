@@ -38,28 +38,28 @@
     "BenchmarkBusPublishLogChunkSubs100FilteredOut.B/op": 0,
     "BenchmarkDBLoggerTraceWarnFast.allocs/op": 0,
     "BenchmarkDBLoggerTraceWarnFast.B/op": 0,
-    "BenchmarkDequeuerIdleDrainOnce.allocs/op": 66,
-    "BenchmarkDequeuerIdleDrainOnce.B/op": 5746,
+    "BenchmarkDequeuerIdleDrainOnce.allocs/op": 46,
+    "BenchmarkDequeuerIdleDrainOnce.B/op": 3952,
     "BenchmarkDequeuerIdleDrainOnce.sql_stmts/op": 1,
     "BenchmarkDequeuerIdleDrainOnce.sql_writes/op": 0,
-    "BenchmarkListRuns20.allocs/op": 1576,
-    "BenchmarkListRuns20.B/op": 95999,
+    "BenchmarkListRuns20.allocs/op": 1203,
+    "BenchmarkListRuns20.B/op": 61132,
     "BenchmarkListRuns20.sql_stmts/op": 4,
     "BenchmarkLoadRunTopologySequential32.allocs/op": 650,
     "BenchmarkLoadRunTopologySequential32.B/op": 46289,
     "BenchmarkLoadRunTopologySequential32.sql_stmts/op": 3,
     "BenchmarkLogDebugAtInfoLevel.allocs/op": 0,
     "BenchmarkLogDebugAtInfoLevel.B/op": 0,
-    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 74,
-    "BenchmarkOwnerApplyCompletionLinear64.B/op": 16256,
-    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 22,
-    "BenchmarkOwnerApplyCompletionWide32.B/op": 10176,
+    "BenchmarkOwnerApplyCompletionLinear64.allocs/op": 70,
+    "BenchmarkOwnerApplyCompletionLinear64.B/op": 9640,
+    "BenchmarkOwnerApplyCompletionWide32.allocs/op": 18,
+    "BenchmarkOwnerApplyCompletionWide32.B/op": 6888,
     "BenchmarkOwnerCloneLinear256.allocs/op": 7,
     "BenchmarkOwnerCloneLinear256.B/op": 32312,
     "BenchmarkOwnerCloneLinear64.allocs/op": 7,
     "BenchmarkOwnerCloneLinear64.B/op": 8632,
-    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 42,
-    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 8192,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": 38,
+    "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": 4904,
     "BenchmarkOwnerNewRunStateLinear64.allocs/op": 7,
     "BenchmarkOwnerNewRunStateLinear64.B/op": 8632,
     "BenchmarkOwnerReadyTasksWide32.allocs/op": 1,
@@ -402,6 +402,53 @@
         "BenchmarkRecoverFromScratchWide32.allocs/op": {
           "from": 21,
           "to": 13
+        }
+      }
+    },
+    {
+      "date": "2026-12-15",
+      "rationale": "Keep ordinary worker completion sequences on owner tasks, scan history directly into summaries and read idle queue flags without model reflection. Nine samples per series across three linux/arm64 builder runs with Go 1.27.5.",
+      "values_sha256": "fe89a6c8787d15cd298fdf5ca07e3fa37a329b087eaa8d0caa60a80f39e605e8",
+      "updates": {
+        "BenchmarkDequeuerIdleDrainOnce.B/op": {
+          "from": 5746,
+          "to": 3952
+        },
+        "BenchmarkDequeuerIdleDrainOnce.allocs/op": {
+          "from": 66,
+          "to": 46
+        },
+        "BenchmarkListRuns20.B/op": {
+          "from": 95999,
+          "to": 61132
+        },
+        "BenchmarkListRuns20.allocs/op": {
+          "from": 1576,
+          "to": 1203
+        },
+        "BenchmarkOwnerApplyCompletionLinear64.B/op": {
+          "from": 16256,
+          "to": 9640
+        },
+        "BenchmarkOwnerApplyCompletionLinear64.allocs/op": {
+          "from": 74,
+          "to": 70
+        },
+        "BenchmarkOwnerApplyCompletionWide32.B/op": {
+          "from": 10176,
+          "to": 6888
+        },
+        "BenchmarkOwnerApplyCompletionWide32.allocs/op": {
+          "from": 22,
+          "to": 18
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.B/op": {
+          "from": 8192,
+          "to": 4904
+        },
+        "BenchmarkOwnerDispatchCompleteCycleLinear32.allocs/op": {
+          "from": 42,
+          "to": 38
         }
       }
     }
