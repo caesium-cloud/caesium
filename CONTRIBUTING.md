@@ -56,7 +56,9 @@ directory first. For UI iteration, run `npm ci` and `npm run dev` in `ui/`.
 The [containerized test commands](#testing) still exercise the Linux builders
 and the real engines. Keep running them before submitting changes.
 
-The lock file pins nixpkgs, including a separate 26.05 input for Intel macOS.
+Keep the input named `nixpkgs` on 26.05 while supporting Intel macOS.
+`nix develop` uses that input to find Bash on every platform. Intel macOS
+also uses it for packages. Other platforms build from the `unstable` input.
 The flake uses the repository's Go and dqlite fixes. Update the toolchain
 and library sources alongside the test builder when changing those patches.
 After updating a Go module, replace only its corresponding `vendorHash`

@@ -1,6 +1,6 @@
 {
   "nodes": {
-    "intel-darwin": {
+    "nixpkgs": {
       "locked": {
         "lastModified": 1797259494,
         "narHash": "sha256-+Vz0eBlz+xyA0uRWqQpkycl7ojWKWRnFVnaoaXmCE6g=",
@@ -16,7 +16,13 @@
         "type": "github"
       }
     },
-    "nixpkgs": {
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "unstable": "unstable"
+      }
+    },
+    "unstable": {
       "locked": {
         "lastModified": 1797227151,
         "narHash": "sha256-ngcVGdmNiR216ZvosPOuNyeOrzyBwdx9WIrsmA9M+b8=",
@@ -30,12 +36,6 @@
         "ref": "nixpkgs-unstable",
         "repo": "nixpkgs",
         "type": "github"
-      }
-    },
-    "root": {
-      "inputs": {
-        "intel-darwin": "intel-darwin",
-        "nixpkgs": "nixpkgs"
       }
     }
   },

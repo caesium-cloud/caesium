@@ -1,20 +1,22 @@
 {
   description = "Caesium DAG scheduler";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
-  # The last nixpkgs release supporting Intel macOS.
-  inputs.intel-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+  # nix develop resolves bashInteractive from the input named nixpkgs,
+  # even when the dev shell uses another package set. It must support
+  # Intel macOS or Nix falls back to the system's Bash 3.2.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+  inputs.unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
     {
       self,
       nixpkgs,
-      intel-darwin,
+      unstable,
     }:
     let
       pkgsFor =
-        system: (if system == "x86_64-darwin" then intel-darwin else nixpkgs).legacyPackages.${system};
-      eachSystem = nixpkgs.lib.genAttrs [
+        system: (if system == "x86_64-darwin" then nixpkgs else unstable).legacyPackages.${system};
+      eachSystem = unstable.lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
         "x86_64-darwin"
