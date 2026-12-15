@@ -16,11 +16,9 @@ import (
 
 	"github.com/caesium-cloud/caesium/internal/incident"
 	"github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 )
 
 // These journeys never seed catalog rows or invoke a scheduler/executor directly.
@@ -272,8 +270,9 @@ func (s *IntegrationTestSuite) TestAutomaticRetryDelayConstantAndBackoff() {
 			taskID := s.maintenanceTaskID(jobID)
 			ctx, cancel := context.WithTimeout(s.T().Context(), 90*time.Second)
 			defer cancel()
-			filter := filters.NewArgs(filters.Arg("type", "container"), filters.Arg("event", "start"), filters.Arg("event", "die"))
-			messages, failures := cli.Events(ctx, events.ListOptions{Since: fmt.Sprint(time.Now().Unix()), Filters: filter})
+			filter := make(client.Filters).Add("type", "container").Add("event", "start", "die")
+			eventStream := cli.Events(ctx, client.EventsListOptions{Since: fmt.Sprint(time.Now().Unix()), Filters: filter})
+			messages, failures := eventStream.Messages, eventStream.Err
 			runID := s.maintenanceStart(jobID)
 			ids := map[int]string{}
 			observed := map[string]map[events.Action]events.Message{}
@@ -306,13 +305,14 @@ func (s *IntegrationTestSuite) TestAutomaticRetryDelayConstantAndBackoff() {
 					}
 					s.Require().Equal(concreteID, row.TaskRunID, "automatic retries reuse the exact durable task row")
 					if row.Status == "running" && row.RuntimeID != "" && ids[row.Attempt] == "" {
-						inspect, inspectErr := cli.ContainerInspect(ctx, row.RuntimeID)
+						inspectResult, inspectErr := cli.ContainerInspect(ctx, row.RuntimeID, client.ContainerInspectOptions{})
+						inspect := inspectResult.Container
 						if errdefs.IsNotFound(inspectErr) {
 							continue
 						}
 						s.Require().NoError(inspectErr)
 						s.Require().Equal(imageID, inspect.Image)
-						s.Require().Equal([]string{"sh", "-c", command}, []string(inspect.Config.Cmd))
+						s.Require().Equal([]string{"sh", "-c", command}, inspect.Config.Cmd)
 						if inspect.State.Running {
 							ids[row.Attempt] = inspect.ID
 							s.maintenanceLiveAttemptLogs(jobID, runID, taskID, concreteID, alias)
@@ -345,7 +345,7 @@ func (s *IntegrationTestSuite) TestAutomaticRetryDelayConstantAndBackoff() {
 				s.Require().Positive(start.TimeNano)
 				s.Require().Greater(die.TimeNano, start.TimeNano)
 				s.Require().Equal("17", die.Actor.Attributes["exitCode"])
-				_, inspectErr := cli.ContainerInspect(ctx, ids[attempt])
+				_, inspectErr := cli.ContainerInspect(ctx, ids[attempt], client.ContainerInspectOptions{})
 				s.Require().True(errdefs.IsNotFound(inspectErr), "each exact runtime must be absent after terminal completion")
 				if attempt > 1 {
 					s.Require().NotEqual(ids[attempt-1], ids[attempt])
@@ -610,7 +610,8 @@ func (s *IntegrationTestSuite) maintenanceRunCleanup(cli *client.Client, jobID, 
 		}
 		if len(page.Partitions) == 1 && page.Partitions[0].RuntimeID != "" {
 			row := page.Partitions[0]
-			inspect, err := cli.ContainerInspect(ctx, row.RuntimeID)
+			inspectResult, err := cli.ContainerInspect(ctx, row.RuntimeID, client.ContainerInspectOptions{})
+			inspect := inspectResult.Container
 			if errdefs.IsNotFound(err) {
 				ids[row.Attempt] = row.RuntimeID // exact public runtime is already absent
 			} else if s.NoError(err) && s.NotNil(inspect.Config) && s.Contains(strings.Join(inspect.Config.Cmd, " "), marker) {
@@ -632,7 +633,8 @@ func (s *IntegrationTestSuite) maintenanceRunCleanup(cli *client.Client, jobID, 
 		time.Sleep(250 * time.Millisecond)
 	}
 	for _, id := range ids {
-		inspect, err := cli.ContainerInspect(ctx, id)
+		inspectResult, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		inspect := inspectResult.Container
 		if errdefs.IsNotFound(err) {
 			continue
 		}
@@ -642,8 +644,9 @@ func (s *IntegrationTestSuite) maintenanceRunCleanup(cli *client.Client, jobID, 
 		if !s.NotNil(inspect.Config) || !s.Contains(strings.Join(inspect.Config.Cmd, " "), marker) {
 			continue
 		}
-		s.NoError(cli.ContainerRemove(ctx, inspect.ID, container.RemoveOptions{Force: true}))
-		_, err = cli.ContainerInspect(ctx, inspect.ID)
+		_, runtimeErr := cli.ContainerRemove(ctx, inspect.ID, client.ContainerRemoveOptions{Force: true})
+		s.NoError(runtimeErr)
+		_, err = cli.ContainerInspect(ctx, inspect.ID, client.ContainerInspectOptions{})
 		s.True(errdefs.IsNotFound(err), "owned admitted runtime must be absent after cleanup")
 	}
 }

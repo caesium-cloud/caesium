@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,13 +21,12 @@ import (
 	authpkg "github.com/caesium-cloud/caesium/internal/auth"
 	"github.com/caesium-cloud/caesium/internal/models"
 	cerrdefs "github.com/containerd/errdefs"
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
-	"github.com/docker/go-connections/nat"
 	gldap "github.com/go-ldap/ldap/v3"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,7 +42,7 @@ const (
 	openLDAPPeopleBase = "ou=people,dc=example,dc=org"
 )
 
-var openLDAPLDAPS = nat.Port("636/tcp")
+var openLDAPLDAPS = network.MustParsePort("636/tcp")
 
 func TestProviderAuthenticateOpenLDAPFixture(t *testing.T) {
 	cli := dockerClientOrSkip(t)
@@ -54,13 +54,14 @@ func TestProviderAuthenticateOpenLDAPFixture(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cleanupCancel()
-		_ = cli.ContainerRemove(cleanupCtx, containerID, dockercontainer.RemoveOptions{
+		_, _ = cli.ContainerRemove(cleanupCtx, containerID, client.ContainerRemoveOptions{
 			Force:         true,
 			RemoveVolumes: true,
 		})
 	})
 
-	require.NoError(t, cli.ContainerStart(ctx, containerID, dockercontainer.StartOptions{}))
+	_, startErr := cli.ContainerStart(ctx, containerID, client.ContainerStartOptions{})
+	require.NoError(t, startErr)
 	endpoints := openLDAPEndpoints(t, ctx, cli, containerID)
 	identity, provider, endpoint := waitForOpenLDAPIdentity(t, ctx, cli, containerID, endpoints)
 
@@ -198,7 +199,7 @@ func openLDAPAdmin(t *testing.T, endpoint string) *gldap.Conn {
 func dockerClientOrSkip(t *testing.T) *client.Client {
 	t.Helper()
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Skipf("Docker unavailable for OpenLDAP fixture: %v", err)
 	}
@@ -208,7 +209,7 @@ func dockerClientOrSkip(t *testing.T) *client.Client {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if _, err := cli.Ping(ctx); err != nil {
+	if _, err := cli.Ping(ctx, client.PingOptions{}); err != nil {
 		t.Skipf("Docker unavailable for OpenLDAP fixture: %v", err)
 	}
 	return cli
@@ -223,12 +224,12 @@ func ensureOpenLDAPImage(t *testing.T, ctx context.Context, cli *client.Client) 
 		require.NoError(t, err)
 	}
 
-	pulled, err := cli.ImagePull(ctx, openLDAPImage, image.PullOptions{})
+	pulled, err := cli.ImagePull(ctx, openLDAPImage, client.ImagePullOptions{})
 	require.NoError(t, err, "pull %s", openLDAPImage)
 	defer func() {
 		_ = pulled.Close()
 	}()
-	_, err = io.Copy(io.Discard, pulled)
+	err = pulled.Wait(ctx)
 	require.NoError(t, err, "read %s pull stream", openLDAPImage)
 }
 
@@ -236,9 +237,8 @@ func createOpenLDAPContainer(t *testing.T, ctx context.Context, cli *client.Clie
 	t.Helper()
 
 	ldifArchive := openLDAPLDIFArchive(t)
-	created, err := cli.ContainerCreate(
-		ctx,
-		&dockercontainer.Config{
+	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &dockercontainer.Config{
 			Image: openLDAPImage,
 			Env: []string{
 				"LDAP_ORGANISATION=Caesium",
@@ -247,26 +247,16 @@ func createOpenLDAPContainer(t *testing.T, ctx context.Context, cli *client.Clie
 				"LDAP_TLS=true",
 				"LDAP_TLS_VERIFY_CLIENT=never",
 			},
-			ExposedPorts: nat.PortSet{openLDAPLDAPS: struct{}{}},
+			ExposedPorts: network.PortSet{openLDAPLDAPS: struct{}{}},
 		},
-		&dockercontainer.HostConfig{
-			PortBindings: nat.PortMap{
-				openLDAPLDAPS: []nat.PortBinding{{HostIP: "127.0.0.1"}},
+		HostConfig: &dockercontainer.HostConfig{
+			PortBindings: network.PortMap{
+				openLDAPLDAPS: []network.PortBinding{{HostIP: netip.MustParseAddr("127.0.0.1")}},
 			},
-		},
-		nil,
-		nil,
-		"",
-	)
+		}})
 	require.NoError(t, err)
 
-	err = cli.CopyToContainer(
-		ctx,
-		created.ID,
-		"/",
-		ldifArchive,
-		dockercontainer.CopyToContainerOptions{},
-	)
+	_, err = cli.CopyToContainer(ctx, created.ID, client.CopyToContainerOptions{DestinationPath: "/", Content: ldifArchive})
 	require.NoError(t, err)
 	return created.ID
 }
@@ -312,7 +302,8 @@ func openLDAPLDIFArchive(t *testing.T) io.Reader {
 func openLDAPEndpoints(t *testing.T, ctx context.Context, cli *client.Client, containerID string) []string {
 	t.Helper()
 
-	inspect, err := cli.ContainerInspect(ctx, containerID)
+	inspectResult, err := cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	inspect := inspectResult.Container
 	require.NoError(t, err)
 
 	var endpoints []string
@@ -320,8 +311,8 @@ func openLDAPEndpoints(t *testing.T, ctx context.Context, cli *client.Client, co
 		if binding.HostPort == "" {
 			continue
 		}
-		host := binding.HostIP
-		if host == "" || host == "0.0.0.0" || host == "::" {
+		host := binding.HostIP.String()
+		if !binding.HostIP.IsValid() || binding.HostIP.IsUnspecified() {
 			host = "127.0.0.1"
 		}
 		endpoints = append(endpoints, net.JoinHostPort(host, binding.HostPort))
@@ -330,10 +321,10 @@ func openLDAPEndpoints(t *testing.T, ctx context.Context, cli *client.Client, co
 	}
 
 	for _, network := range inspect.NetworkSettings.Networks {
-		if network == nil || network.IPAddress == "" {
+		if network == nil || !network.IPAddress.IsValid() {
 			continue
 		}
-		endpoints = append(endpoints, net.JoinHostPort(network.IPAddress, "636"))
+		endpoints = append(endpoints, net.JoinHostPort(network.IPAddress.String(), "636"))
 	}
 
 	endpoints = compactStrings(endpoints)
@@ -417,7 +408,7 @@ func probeTCP(ctx context.Context, endpoint string) error {
 func openLDAPLogs(t *testing.T, ctx context.Context, cli *client.Client, containerID string) string {
 	t.Helper()
 
-	logs, err := cli.ContainerLogs(ctx, containerID, dockercontainer.LogsOptions{
+	logs, err := cli.ContainerLogs(ctx, containerID, client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Tail:       "120",

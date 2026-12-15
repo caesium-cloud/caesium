@@ -964,6 +964,8 @@ class Driver:
                'CAESIUM_DATABASE_SHARDS': '1', 'CAESIUM_DATABASE_PATH': '/var/lib/caesium/dqlite', 'CAESIUM_NODE_ADDRESS': '127.0.0.1:9001',
                'CAESIUM_DATABASE_CONSOLE_ENABLED': 'true', 'CAESIUM_EXECUTION_MODE': 'local', 'CAESIUM_WORKER_ENABLED': 'false',
                'CAESIUM_RUN_OWNER_ENABLED': 'false', 'CAESIUM_CACHE_ENABLED': 'false', 'CAESIUM_FRESHNESS_ENABLED': 'false',
+               # Poll both live engines while the eight-second fixture tasks run.
+               'CAESIUM_RESOURCE_STATS_ENABLED': 'true', 'CAESIUM_RESOURCE_STATS_SAMPLE_INTERVAL': '1s',
                'CAESIUM_SHUTDOWN_GRACE_PERIOD': '45s', 'CAESIUM_LOG_LEVEL': 'debug'}
         args = ['run', '-d', '--pull=never', '--name', name, *self.labels(), '--network', self.network, '--user', '0:0',
                 '-p', '127.0.0.1::8080', '--mount', 'type=bind,src=' + str(raw) + ',dst=/var/lib/caesium/coverage',
@@ -973,8 +975,7 @@ class Driver:
             # pod's namespace-qualified runtime id (identity-and-access C1).
             # kind serves no metrics.k8s.io API, so every sample reads as
             # unavailable (stats_source none) and the task outcome is unchanged.
-            env.update(CAESIUM_KUBERNETES_CONFIG='/coverage-kube', CAESIUM_KUBERNETES_NAMESPACE=self.namespace,
-                       CAESIUM_RESOURCE_STATS_ENABLED='true', CAESIUM_RESOURCE_STATS_SAMPLE_INTERVAL='1s')
+            env.update(CAESIUM_KUBERNETES_CONFIG='/coverage-kube', CAESIUM_KUBERNETES_NAMESPACE=self.namespace)
             args += ['--mount', 'type=bind,src=' + str(self.kube_dir) + ',dst=/coverage-kube,readonly']
         else:
             env['CAESIUM_PODMAN_URI'] = 'unix:///run/podman/podman.sock'

@@ -16,8 +16,7 @@ import (
 	"sync"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerclient "github.com/docker/docker/client"
+	dockerclient "github.com/moby/moby/client"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -395,21 +394,21 @@ func (s *IntegrationTestSuite) crashKubeMappedServer(ctx context.Context, pod *c
 		}
 	}
 	s.Require().NotEmpty(containerID, "caesium container id")
-	docker, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	docker, err := dockerclient.New(dockerclient.FromEnv)
 	s.Require().NoError(err)
 	defer docker.Close()
-	exec, err := docker.ContainerExecCreate(ctx, kindNode, dockercontainer.ExecOptions{
+	exec, err := docker.ExecCreate(ctx, kindNode, dockerclient.ExecCreateOptions{
 		Cmd:          []string{"ctr", "-n", "k8s.io", "tasks", "kill", "--signal", "SIGKILL", containerID},
 		AttachStdout: true,
 		AttachStderr: true,
 	})
 	s.Require().NoError(err)
-	attached, err := docker.ContainerExecAttach(ctx, exec.ID, dockercontainer.ExecAttachOptions{})
+	attached, err := docker.ExecAttach(ctx, exec.ID, dockerclient.ExecAttachOptions{})
 	s.Require().NoError(err)
 	var output bytes.Buffer
 	_, _ = io.Copy(&output, attached.Reader)
 	attached.Close()
-	inspect, err := docker.ContainerExecInspect(ctx, exec.ID)
+	inspect, err := docker.ExecInspect(ctx, exec.ID, dockerclient.ExecInspectOptions{})
 	s.Require().NoError(err)
 	s.Require().Zero(inspect.ExitCode, "ctr kill: %s", output.String())
 }

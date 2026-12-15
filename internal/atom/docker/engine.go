@@ -17,14 +17,13 @@ import (
 	"github.com/caesium-cloud/caesium/pkg/env"
 	"github.com/caesium-cloud/caesium/pkg/log"
 	cerrdefs "github.com/containerd/errdefs"
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/api/types/versions"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 )
 
 // subPathMinAPIVersion is the first Docker Engine API version that supports
@@ -80,7 +79,7 @@ type dockerEngine struct {
 // NewEngine creates a new instance of docker.Engine
 // for interacting with docker.Atoms.
 func NewEngine(ctx context.Context) Engine {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		panic(err)
 	}
@@ -106,12 +105,12 @@ func resolveSubPathHelperImage() string {
 
 // Get a Caesium Docker container and its corresponding metadata.
 func (e *dockerEngine) Get(req *atom.EngineGetRequest) (atom.Atom, error) {
-	metadata, err := e.backend.ContainerInspect(e.ctx, req.ID)
+	result, err := e.backend.ContainerInspect(e.ctx, req.ID, client.ContainerInspectOptions{})
 	if err != nil {
 		return nil, err
 	}
 
-	return &Atom{metadata: metadata}, nil
+	return &Atom{metadata: result.Container}, nil
 }
 
 // List all of Caesium's Docker containers. Note that List is a
@@ -121,33 +120,28 @@ func (e *dockerEngine) Get(req *atom.EngineGetRequest) (atom.Atom, error) {
 // This should be fine since DockerEngine.List should only really
 // be needed on start-up or in the event of a crash.
 func (e *dockerEngine) List(req *atom.EngineListRequest) ([]atom.Atom, error) {
-	opts := dockercontainer.ListOptions{
+	opts := client.ContainerListOptions{
 		All:     true,
-		Filters: filters.NewArgs(filters.KeyValuePair{Key: atom.Label}),
+		Filters: make(client.Filters).Add("label", atom.Label),
 	}
 
-	if !req.Since.IsZero() {
-		opts.Since = req.Since.Format(time.RFC3339Nano)
-	}
-
-	if !req.Before.IsZero() {
-		opts.Before = req.Before.Format(time.RFC3339Nano)
-	}
-
-	containers, err := e.backend.ContainerList(e.ctx, opts)
+	list, err := e.backend.ContainerList(e.ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-
-	atoms := make([]atom.Atom, len(containers))
-
-	for i, container := range containers {
-		atoms[i], err = e.Get(&atom.EngineGetRequest{ID: container.ID})
+	atoms := make([]atom.Atom, 0, len(list.Items))
+	for _, summary := range list.Items {
+		item, err := e.Get(&atom.EngineGetRequest{ID: summary.ID})
 		if err != nil {
 			return nil, err
 		}
+		// Docker's since and before filters accept container IDs, not timestamps.
+		created := item.CreatedAt()
+		if (!req.Since.IsZero() && !created.After(req.Since)) || (!req.Before.IsZero() && !created.Before(req.Before)) {
+			continue
+		}
+		atoms = append(atoms, item)
 	}
-
 	return atoms, nil
 }
 
@@ -161,9 +155,10 @@ func (e *dockerEngine) Create(req *atom.EngineCreateRequest) (atom.Atom, error) 
 	}
 
 	cfg := &dockercontainer.Config{
-		Image: imageRef,
-		Cmd:   req.Command,
-		Env:   formatEnv(req.Spec.Env),
+		Image:  imageRef,
+		Labels: map[string]string{atom.Label: ""},
+		Cmd:    req.Command,
+		Env:    formatEnv(req.Spec.Env),
 	}
 	if req.Spec.WorkDir != "" {
 		cfg.WorkingDir = req.Spec.WorkDir
@@ -204,7 +199,7 @@ func (e *dockerEngine) Create(req *atom.EngineCreateRequest) (atom.Atom, error) 
 	createCtx, cancelCreate := context.WithTimeout(context.Background(), createRequestTimeout)
 	defer cancelCreate()
 
-	created, err := e.backend.ContainerCreate(createCtx, cfg, hostCfg, nil, nil, req.Name)
+	created, err := e.backend.ContainerCreate(createCtx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, Name: req.Name})
 	if err != nil {
 		if e.ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			// A caller cancellation or the detached request's own deadline
@@ -225,7 +220,7 @@ func (e *dockerEngine) Create(req *atom.EngineCreateRequest) (atom.Atom, error) 
 		return nil, e.ctx.Err()
 	}
 
-	opts := dockercontainer.StartOptions{}
+	opts := client.ContainerStartOptions{}
 
 	log.Info(
 		"starting docker container",
@@ -234,7 +229,7 @@ func (e *dockerEngine) Create(req *atom.EngineCreateRequest) (atom.Atom, error) 
 		"id", created.ID,
 	)
 
-	if err = e.backend.ContainerStart(e.ctx, created.ID, opts); err != nil {
+	if _, err := e.backend.ContainerStart(e.ctx, created.ID, opts); err != nil {
 		e.cleanupFailedCreate(created.ID, err)
 		return nil, err
 	}
@@ -283,7 +278,7 @@ func (e *dockerEngine) ensureImagePresent(imageRef string) (string, error) {
 
 	log.Info("pulling docker image", "image", imageRef)
 
-	r, err := e.backend.ImagePull(e.ctx, imageRef, image.PullOptions{})
+	r, err := e.backend.ImagePull(e.ctx, imageRef, client.ImagePullOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -293,7 +288,7 @@ func (e *dockerEngine) ensureImagePresent(imageRef string) (string, error) {
 		}
 	}()
 
-	if _, err = io.ReadAll(r); err != nil {
+	if err = r.Wait(e.ctx); err != nil {
 		return "", err
 	}
 
@@ -333,7 +328,7 @@ func (e *dockerEngine) resolvePresentPinnedImage(imageRef string) (string, bool,
 		return "", false, err
 	}
 
-	localRef, ok := localImageForDigest(name, inspect, digest)
+	localRef, ok := localImageForDigest(name, inspect.InspectResponse, digest)
 	if !ok {
 		return "", false, nil
 	}
@@ -401,13 +396,13 @@ func (e *dockerEngine) Wait(req *atom.EngineWaitRequest) (atom.Atom, error) {
 	if req != nil && req.Context != nil {
 		waitCtx = req.Context
 	}
-	resultC, errC := e.backend.ContainerWait(waitCtx, req.ID, dockercontainer.WaitConditionNotRunning)
+	wait := e.backend.ContainerWait(waitCtx, req.ID, client.ContainerWaitOptions{Condition: dockercontainer.WaitConditionNotRunning})
 	select {
-	case err := <-errC:
+	case err := <-wait.Error:
 		if err != nil {
 			return nil, err
 		}
-	case <-resultC:
+	case <-wait.Result:
 	case <-waitCtx.Done():
 		return nil, waitCtx.Err()
 	}
@@ -430,24 +425,25 @@ func (e *dockerEngine) Stop(req *atom.EngineStopRequest) error {
 	cleanupCtx := context.Background()
 
 	timeout := int(req.Timeout.Seconds())
-	if err := e.backend.ContainerStop(cleanupCtx, req.ID, dockercontainer.StopOptions{Timeout: &timeout}); err != nil {
+	if _, err := e.backend.ContainerStop(cleanupCtx, req.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil {
 		return err
 	}
 
 	log.Info("removing docker container", "id", req.ID)
 
-	opts := dockercontainer.RemoveOptions{
+	opts := client.ContainerRemoveOptions{
 		Force:         req.Force,
 		RemoveVolumes: true,
 	}
 
-	return e.backend.ContainerRemove(cleanupCtx, req.ID, opts)
+	_, err := e.backend.ContainerRemove(cleanupCtx, req.ID, opts)
+	return err
 }
 
 // Logs streams the log output from a Caesium Docker container
 // based on the request input.
 func (e *dockerEngine) Logs(req *atom.EngineLogsRequest) (io.ReadCloser, error) {
-	opts := dockercontainer.LogsOptions{
+	opts := client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Timestamps: true,
@@ -722,7 +718,7 @@ func (e *dockerEngine) ensureVolumeSubPath(volumeName, cleanedSubPath string) er
 	createCtx, cancelCreate := context.WithTimeout(context.Background(), createRequestTimeout)
 	defer cancelCreate()
 
-	created, err := e.backend.ContainerCreate(createCtx, cfg, hostCfg, nil, nil, name)
+	created, err := e.backend.ContainerCreate(createCtx, client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, Name: name})
 	if err != nil {
 		if e.ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			// As above, a timeout can arrive after Docker persisted this
@@ -745,22 +741,22 @@ func (e *dockerEngine) ensureVolumeSubPath(volumeName, cleanedSubPath string) er
 	defer func() {
 		// Detached context: cleanup must not be short-circuited by the
 		// caller's context the way Stop() already avoids it.
-		if rmErr := e.backend.ContainerRemove(context.Background(), created.ID, dockercontainer.RemoveOptions{Force: true}); rmErr != nil {
+		if _, rmErr := e.backend.ContainerRemove(context.Background(), created.ID, client.ContainerRemoveOptions{Force: true}); rmErr != nil {
 			log.Error("remove subPath helper container", "volume", volumeName, "error", rmErr)
 		}
 	}()
 
-	if err := e.backend.ContainerStart(e.ctx, created.ID, dockercontainer.StartOptions{}); err != nil {
+	if _, err := e.backend.ContainerStart(e.ctx, created.ID, client.ContainerStartOptions{}); err != nil {
 		return fmt.Errorf("start subPath helper container for volume %q: %w", volumeName, err)
 	}
 
-	resultC, errC := e.backend.ContainerWait(e.ctx, created.ID, dockercontainer.WaitConditionNotRunning)
+	wait := e.backend.ContainerWait(e.ctx, created.ID, client.ContainerWaitOptions{Condition: dockercontainer.WaitConditionNotRunning})
 	select {
-	case waitErr := <-errC:
+	case waitErr := <-wait.Error:
 		if waitErr != nil {
 			return fmt.Errorf("wait for subPath helper container for volume %q: %w", volumeName, waitErr)
 		}
-	case res := <-resultC:
+	case res := <-wait.Result:
 		if res.StatusCode != 0 {
 			return fmt.Errorf("subPath helper container for volume %q exited %d creating %q", volumeName, res.StatusCode, cleanedSubPath)
 		}

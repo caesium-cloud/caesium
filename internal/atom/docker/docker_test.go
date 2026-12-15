@@ -1,17 +1,14 @@
 package docker
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"testing"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	networktypes "github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
-	specs "github.com/opencontainers/image-spec/specs-go/v1"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 )
@@ -31,88 +28,76 @@ type mockDockerBackend struct {
 	mock.Mock
 }
 
-func (m *mockDockerBackend) ContainerInspect(ctx context.Context, containerID string) (dockercontainer.InspectResponse, error) {
+func (m *mockDockerBackend) ContainerInspect(ctx context.Context, containerID string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
 	args := m.Called(containerID)
 	if containerID == "" {
-		return dockercontainer.InspectResponse{}, args.Error(0)
+		return client.ContainerInspectResult{}, args.Error(0)
 	}
 
-	return newContainer(containerID, &dockercontainer.State{}), nil
+	return client.ContainerInspectResult{Container: newContainer(containerID, &dockercontainer.State{})}, nil
 }
 
-func (m *mockDockerBackend) ContainerList(ctx context.Context, options dockercontainer.ListOptions) ([]dockercontainer.Summary, error) {
-	args := m.Called()
-	if options.Since != "" {
-		return nil, args.Error(0)
-	}
-
-	if options.Before != "" {
-		return []dockercontainer.Summary{{ID: ""}}, nil
-	}
-
-	return []dockercontainer.Summary{
-		{
-			ID: testAtomID,
-		},
-	}, nil
+func (m *mockDockerBackend) ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error) {
+	args := m.Called(options)
+	return args.Get(0).(client.ContainerListResult), args.Error(1)
 }
 
-func (m *mockDockerBackend) ContainerCreate(ctx context.Context, config *dockercontainer.Config, hostConfig *dockercontainer.HostConfig, networkingConfig *networktypes.NetworkingConfig, platform *specs.Platform, containerName string) (dockercontainer.CreateResponse, error) {
-	args := m.Called(config, hostConfig, containerName)
+func (m *mockDockerBackend) ContainerCreate(ctx context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	args := m.Called(opts.Config, opts.HostConfig, opts.Name)
 	if len(args) > 0 && args.Error(0) != nil {
-		return dockercontainer.CreateResponse{}, args.Error(0)
+		return client.ContainerCreateResult{}, args.Error(0)
 	}
 
-	switch containerName {
+	switch opts.Name {
 	case "fail":
-		return dockercontainer.CreateResponse{}, args.Error(0)
+		return client.ContainerCreateResult{}, args.Error(0)
 	case "":
-		return dockercontainer.CreateResponse{ID: ""}, nil
+		return client.ContainerCreateResult{ID: ""}, nil
 	default:
-		return dockercontainer.CreateResponse{ID: testAtomID}, nil
+		return client.ContainerCreateResult{ID: testAtomID}, nil
 	}
 }
 
-func (m *mockDockerBackend) ContainerStart(ctx context.Context, container string, options dockercontainer.StartOptions) error {
+func (m *mockDockerBackend) ContainerStart(ctx context.Context, container string, options client.ContainerStartOptions) (client.ContainerStartResult, error) {
 	args := m.Called(container)
 	if container == "" {
-		return args.Error(0)
+		return client.ContainerStartResult{}, args.Error(0)
 	}
-	return nil
+	return client.ContainerStartResult{}, nil
 }
 
-func (m *mockDockerBackend) ContainerWait(ctx context.Context, container string, condition dockercontainer.WaitCondition) (<-chan dockercontainer.WaitResponse, <-chan error) {
+func (m *mockDockerBackend) ContainerWait(ctx context.Context, container string, _ client.ContainerWaitOptions) client.ContainerWaitResult {
 	resultC := make(chan dockercontainer.WaitResponse, 1)
 	errC := make(chan error, 1)
 	args := m.Called(container)
 	if container == "" {
 		errC <- args.Error(0)
 		close(errC)
-		return resultC, errC
+		return client.ContainerWaitResult{Result: resultC, Error: errC}
 	}
 	resultC <- dockercontainer.WaitResponse{}
 	close(resultC)
 	close(errC)
-	return resultC, errC
+	return client.ContainerWaitResult{Result: resultC, Error: errC}
 }
 
-func (m *mockDockerBackend) ContainerStop(ctx context.Context, container string, options dockercontainer.StopOptions) error {
+func (m *mockDockerBackend) ContainerStop(ctx context.Context, container string, options client.ContainerStopOptions) (client.ContainerStopResult, error) {
 	args := m.Called(container)
 	if container == "" {
-		return args.Error(0)
+		return client.ContainerStopResult{}, args.Error(0)
 	}
-	return nil
+	return client.ContainerStopResult{}, nil
 }
 
-func (m *mockDockerBackend) ContainerRemove(ctx context.Context, container string, options dockercontainer.RemoveOptions) error {
+func (m *mockDockerBackend) ContainerRemove(ctx context.Context, container string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
 	args := m.Called(container)
 	if container == "" {
-		return args.Error(0)
+		return client.ContainerRemoveResult{}, args.Error(0)
 	}
-	return nil
+	return client.ContainerRemoveResult{}, nil
 }
 
-func (m *mockDockerBackend) ContainerLogs(ctx context.Context, containerID string, options dockercontainer.LogsOptions) (io.ReadCloser, error) {
+func (m *mockDockerBackend) ContainerLogs(ctx context.Context, containerID string, options client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
 	args := m.Called(containerID)
 	if containerID == "" {
 		return nil, args.Error(0)
@@ -120,12 +105,12 @@ func (m *mockDockerBackend) ContainerLogs(ctx context.Context, containerID strin
 	return args.Get(0).(io.ReadCloser), args.Error(1)
 }
 
-func (m *mockDockerBackend) ImageInspect(ctx context.Context, imageRef string, opts ...client.ImageInspectOption) (image.InspectResponse, error) {
+func (m *mockDockerBackend) ImageInspect(ctx context.Context, imageRef string, opts ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	args := m.Called(imageRef)
 	if v, ok := args.Get(0).(image.InspectResponse); ok {
-		return v, args.Error(1)
+		return client.ImageInspectResult{InspectResponse: v}, args.Error(1)
 	}
-	return image.InspectResponse{}, args.Error(0)
+	return client.ImageInspectResult{}, args.Error(0)
 }
 
 func (m *mockDockerBackend) ClientVersion() string {
@@ -138,7 +123,12 @@ func (m *mockDockerBackend) ClientVersion() string {
 	return ""
 }
 
-func (m *mockDockerBackend) ImagePull(ctx context.Context, imageRef string, options image.PullOptions) (io.ReadCloser, error) {
+type successfulPull struct{ client.ImagePullResponse }
+
+func (successfulPull) Close() error               { return nil }
+func (successfulPull) Wait(context.Context) error { return nil }
+
+func (m *mockDockerBackend) ImagePull(ctx context.Context, imageRef string, options client.ImagePullOptions) (client.ImagePullResponse, error) {
 	args := m.Called(imageRef)
 	var err error
 	if len(args) > 0 {
@@ -147,16 +137,15 @@ func (m *mockDockerBackend) ImagePull(ctx context.Context, imageRef string, opti
 	if err != nil || imageRef == "" {
 		return nil, err
 	}
-	return io.NopCloser(bytes.NewReader([]byte("pull"))), nil
+	return successfulPull{}, nil
 }
 
 func newContainer(id string, state *dockercontainer.State) dockercontainer.InspectResponse {
 	return dockercontainer.InspectResponse{
-		ContainerJSONBase: &dockercontainer.ContainerJSONBase{
-			ID:      id,
-			State:   state,
-			Created: time.Now().Format(time.RFC3339Nano),
-		},
+
+		ID:      id,
+		State:   state,
+		Created: time.Now().Format(time.RFC3339Nano),
 	}
 }
 
@@ -172,7 +161,7 @@ func TestDockerTestSuite(t *testing.T) {
 	suite.Run(t, new(DockerTestSuite))
 }
 
-func (m *mockDockerBackend) ContainerStatsOneShot(ctx context.Context, id string) (dockercontainer.StatsResponseReader, error) {
+func (m *mockDockerBackend) ContainerStats(ctx context.Context, id string, _ client.ContainerStatsOptions) (client.ContainerStatsResult, error) {
 	args := m.Called(id)
-	return args.Get(0).(dockercontainer.StatsResponseReader), args.Error(1)
+	return args.Get(0).(client.ContainerStatsResult), args.Error(1)
 }

@@ -12,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 )
 
 // A cancelled run must stop its CONTAINER, not just write `cancelled` on the
@@ -134,7 +133,7 @@ func (s *IntegrationTestSuite) retireReplacementRun(cli *client.Client, marker s
 				continue
 			}
 			sawContainer = true
-			if err := cli.ContainerRemove(ctx, id, container.RemoveOptions{Force: true}); err != nil {
+			if _, err := cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
 				s.T().Logf("retiring replacement container %s: %v", id, err)
 			}
 		}
@@ -169,14 +168,15 @@ func (s *IntegrationTestSuite) containerIDsWithMarker(cli *client.Client, marker
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	summaries, err := cli.ContainerList(ctx, container.ListOptions{All: true})
+	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
 		s.T().Logf("container list failed: %v", err)
 		return nil
 	}
 	var out []string
-	for _, summary := range summaries {
-		info, err := cli.ContainerInspect(ctx, summary.ID)
+	for _, summary := range list.Items {
+		infoResult, err := cli.ContainerInspect(ctx, summary.ID, client.ContainerInspectOptions{})
+		info := infoResult.Container
 		if err != nil {
 			// Raced with removal — which is the outcome this scenario wants.
 			continue
@@ -197,7 +197,8 @@ func (s *IntegrationTestSuite) containerIDsWithMarker(cli *client.Client, marker
 func (s *IntegrationTestSuite) containerIsRunning(cli *client.Client, id string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	info, err := cli.ContainerInspect(ctx, id)
+	infoResult, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	info := infoResult.Container
 	if err != nil {
 		return false
 	}
@@ -208,7 +209,7 @@ func (s *IntegrationTestSuite) removeContainersWithMarker(cli *client.Client, ma
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	for _, id := range s.containerIDsWithMarker(cli, marker) {
-		if err := cli.ContainerRemove(ctx, id, container.RemoveOptions{Force: true}); err != nil {
+		if _, err := cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
 			s.T().Logf("cleanup: failed to remove container %s: %v", id, err)
 		}
 	}
@@ -507,7 +508,8 @@ func (s *IntegrationTestSuite) promCounter(name string) float64 {
 func (s *IntegrationTestSuite) containerName(cli *client.Client, id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	info, err := cli.ContainerInspect(ctx, id)
+	infoResult, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	info := infoResult.Container
 	if err != nil {
 		return ""
 	}

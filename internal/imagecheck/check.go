@@ -5,7 +5,7 @@ import (
 	"context"
 
 	"github.com/containerd/errdefs"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 )
 
 // Result describes whether a container image is available locally.
@@ -17,7 +17,7 @@ type Result struct {
 
 // Check inspects the local Docker daemon for each image without pulling.
 func Check(ctx context.Context, images []string) []Result {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		results := make([]Result, len(images))
 		for i, img := range images {
@@ -28,7 +28,7 @@ func Check(ctx context.Context, images []string) []Result {
 	defer func() { _ = cli.Close() }()
 
 	return checkImages(images, func(img string) error {
-		_, _, err := cli.ImageInspectWithRaw(ctx, img) //nolint:staticcheck // ImageInspect not yet available in our client version
+		_, err := cli.ImageInspect(ctx, img)
 		return err
 	})
 }

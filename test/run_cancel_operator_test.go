@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 )
 
 // TestOperatorCancelStopsOneRunAndLeavesAnother drives cancellation through

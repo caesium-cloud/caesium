@@ -12,10 +12,11 @@ import (
 	"github.com/caesium-cloud/caesium/internal/atom"
 	"github.com/caesium-cloud/caesium/internal/imagecheck"
 	"github.com/caesium-cloud/caesium/pkg/container"
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -57,8 +58,8 @@ func (s *DockerTestSuite) TestList() {
 	req := &atom.EngineListRequest{}
 
 	s.engine.backend.(*mockDockerBackend).
-		On("ContainerList").
-		Return()
+		On("ContainerList", client.ContainerListOptions{All: true, Filters: make(client.Filters).Add("label", atom.Label)}).
+		Return(client.ContainerListResult{Items: []dockercontainer.Summary{{ID: testAtomID}}}, nil)
 	s.engine.backend.(*mockDockerBackend).
 		On("ContainerInspect", testAtomID).
 		Return()
@@ -76,8 +77,8 @@ func (s *DockerTestSuite) TestListError() {
 	}
 
 	s.engine.backend.(*mockDockerBackend).
-		On("ContainerList").
-		Return(fmt.Errorf("docker daeamon list error"))
+		On("ContainerList", mock.Anything).
+		Return(client.ContainerListResult{}, fmt.Errorf("docker daemon list error"))
 
 	atoms, err := s.engine.List(req)
 	assert.NotNil(s.T(), err)
@@ -91,8 +92,8 @@ func (s *DockerTestSuite) TestListGetError() {
 	}
 
 	s.engine.backend.(*mockDockerBackend).
-		On("ContainerList").
-		Return()
+		On("ContainerList", mock.Anything).
+		Return(client.ContainerListResult{Items: []dockercontainer.Summary{{ID: ""}}}, nil)
 	s.engine.backend.(*mockDockerBackend).
 		On("ContainerInspect", "").
 		Return(fmt.Errorf("invalid container id"))
@@ -112,7 +113,7 @@ func (s *DockerTestSuite) TestCreate() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", testImage).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", testImage).
 		Return()
@@ -154,13 +155,14 @@ func (s *DockerTestSuite) TestCreateAppliesSpec() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return()
 
 	cfgMatcher := mock.MatchedBy(func(cfg *dockercontainer.Config) bool {
-		return cfg.WorkingDir == "/workspace" &&
+		_, labeled := cfg.Labels[atom.Label]
+		return labeled && cfg.WorkingDir == "/workspace" &&
 			len(cfg.Env) == 2 &&
 			cfg.Env[0] == "BAR=baz" &&
 			cfg.Env[1] == "FOO=bar"
@@ -216,7 +218,7 @@ func (s *DockerTestSuite) TestCreateAppliesResolvedVolumeMounts() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return()
@@ -270,7 +272,7 @@ func (s *DockerTestSuite) TestCreateAppliesVolumeSubPath() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return()
@@ -279,7 +281,7 @@ func (s *DockerTestSuite) TestCreateAppliesVolumeSubPath() {
 		Return("1.47")
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", subPathHelperImage).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", subPathHelperImage).
 		Return()
@@ -357,7 +359,7 @@ func (s *DockerTestSuite) TestCreateAppliesBindSubPath() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return()
@@ -437,7 +439,7 @@ func (s *DockerTestSuite) TestCreateVolumeSubPathHelperImagePullError() {
 		Return("1.47")
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", subPathHelperImage).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", subPathHelperImage).
 		Return(fmt.Errorf("pull failed"))
@@ -493,10 +495,10 @@ func (s *DockerTestSuite) TestCreatePullsDigestWhenTagIsAlreadyPresent() {
 	const staleID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", pinned).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", digest).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", testImage).
 		Return(image.InspectResponse{
@@ -577,7 +579,7 @@ func (s *DockerTestSuite) TestCreateRewritesNameAtConfigIDToLocalImageID() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", naivePin).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", configID).
 		Return(nil)
@@ -622,10 +624,10 @@ func (s *DockerTestSuite) TestCreateUsesLocalTagWhenNameAtManifestDigestMissing(
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", pinned).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", manifestDigest).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", localTag).
 		Return(image.InspectResponse{
@@ -671,13 +673,13 @@ func (s *DockerTestSuite) TestCreatePullsRegistryDigestPinWhenAbsent() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", pinned).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", digest).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", name).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", pinned).
 		Return()
@@ -742,7 +744,7 @@ func (s *DockerTestSuite) TestCreatePullErrorWhenImageMissing() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return(fmt.Errorf("invalid image"))
@@ -762,7 +764,7 @@ func (s *DockerTestSuite) TestCreateError() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return()
@@ -788,7 +790,7 @@ func (s *DockerTestSuite) TestCreateStartError() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return()
@@ -825,7 +827,7 @@ func (s *DockerTestSuite) TestCreateGetError() {
 
 	s.engine.backend.(*mockDockerBackend).
 		On("ImageInspect", req.Image).
-		Return(errdefs.NotFound(io.EOF))
+		Return(errdefs.ErrNotFound)
 	s.engine.backend.(*mockDockerBackend).
 		On("ImagePull", req.Image).
 		Return()
@@ -877,7 +879,7 @@ func (s *DockerTestSuite) TestCreateCancelledDuringCreateRequest() {
 		Command: []string{"test"},
 	}
 
-	backend.On("ImageInspect", req.Image).Return(errdefs.NotFound(io.EOF))
+	backend.On("ImageInspect", req.Image).Return(errdefs.ErrNotFound)
 	backend.On("ImagePull", req.Image).Return()
 	backend.
 		On("ContainerCreate", mock.AnythingOfType("*container.Config"), mock.Anything, req.Name).
@@ -903,7 +905,7 @@ func (s *DockerTestSuite) TestCreateDeadlineDuringCreateRequest() {
 	backend := &mockDockerBackend{}
 	engine := &dockerEngine{backend: backend, ctx: context.Background(), subpathHelperImage: subPathHelperImage}
 
-	backend.On("ImageInspect", req.Image).Return(errdefs.NotFound(io.EOF))
+	backend.On("ImageInspect", req.Image).Return(errdefs.ErrNotFound)
 	backend.On("ImagePull", req.Image).Return()
 	backend.On("ContainerCreate", mock.AnythingOfType("*container.Config"), mock.Anything, req.Name).Return(context.DeadlineExceeded)
 	backend.On("ContainerStop", req.Name).Return(nil)
@@ -951,10 +953,10 @@ func (s *DockerTestSuite) TestCreateCancelledDuringSubPathHelperCreation() {
 		},
 	}
 
-	backend.On("ImageInspect", req.Image).Return(errdefs.NotFound(io.EOF))
+	backend.On("ImageInspect", req.Image).Return(errdefs.ErrNotFound)
 	backend.On("ImagePull", req.Image).Return()
 	backend.On("ClientVersion").Return("1.47")
-	backend.On("ImageInspect", subPathHelperImage).Return(errdefs.NotFound(io.EOF))
+	backend.On("ImageInspect", subPathHelperImage).Return(errdefs.ErrNotFound)
 	backend.On("ImagePull", subPathHelperImage).Return()
 
 	helperNameMatcher := mock.MatchedBy(func(name string) bool {
@@ -984,10 +986,10 @@ func (s *DockerTestSuite) TestCreateDeadlineDuringSubPathHelperCreation() {
 		}}},
 	}
 
-	backend.On("ImageInspect", req.Image).Return(errdefs.NotFound(io.EOF))
+	backend.On("ImageInspect", req.Image).Return(errdefs.ErrNotFound)
 	backend.On("ImagePull", req.Image).Return()
 	backend.On("ClientVersion").Return("1.47")
-	backend.On("ImageInspect", subPathHelperImage).Return(errdefs.NotFound(io.EOF))
+	backend.On("ImageInspect", subPathHelperImage).Return(errdefs.ErrNotFound)
 	backend.On("ImagePull", subPathHelperImage).Return()
 	helperNameMatcher := mock.MatchedBy(func(name string) bool { return strings.HasPrefix(name, "caesium-subpath-init-") })
 	backend.On("ContainerCreate", mock.AnythingOfType("*container.Config"), mock.Anything, helperNameMatcher).Return(context.DeadlineExceeded)

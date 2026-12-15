@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
-	"github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 )
 
 // These scenarios use the candidate CLI, public REST data and exact native
@@ -152,8 +152,9 @@ func (s *IntegrationTestSuite) TestNativeTaskSIGTERMResultClassification() {
 	taskID := s.maintenanceTaskID(jobID)
 	ctx, cancel := context.WithTimeout(s.T().Context(), 60*time.Second)
 	defer cancel()
-	filter := filters.NewArgs(filters.Arg("type", "container"), filters.Arg("event", "start"), filters.Arg("event", "die"))
-	messages, failures := cli.Events(ctx, events.ListOptions{Since: fmt.Sprint(time.Now().Unix()), Filters: filter})
+	filter := make(client.Filters).Add("type", "container").Add("event", "start", "die")
+	eventStream := cli.Events(ctx, client.EventsListOptions{Since: fmt.Sprint(time.Now().Unix()), Filters: filter})
+	messages, failures := eventStream.Messages, eventStream.Err
 	runID := s.maintenanceStart(jobID)
 	ids := map[int]string{}
 	s.T().Cleanup(func() { s.maintenanceRunCleanup(cli, jobID, runID, taskID, alias, ids) })
@@ -184,7 +185,8 @@ func (s *IntegrationTestSuite) TestNativeTaskSIGTERMResultClassification() {
 			}
 			s.Require().Equal(concreteID, row.TaskRunID)
 			if row.Status == "running" && row.RuntimeID != "" && ids[1] == "" {
-				inspect, inspectErr := cli.ContainerInspect(ctx, row.RuntimeID)
+				inspectResult, inspectErr := cli.ContainerInspect(ctx, row.RuntimeID, client.ContainerInspectOptions{})
+				inspect := inspectResult.Container
 				if errdefs.IsNotFound(inspectErr) {
 					continue
 				}
@@ -193,7 +195,7 @@ func (s *IntegrationTestSuite) TestNativeTaskSIGTERMResultClassification() {
 				s.Require().NotNil(inspect.State)
 				s.Require().Equal(imageID, inspect.Image)
 				s.Require().Equal(row.RuntimeID, inspect.ID)
-				s.Require().Equal([]string{"sh", "-c", command}, []string(inspect.Config.Cmd))
+				s.Require().Equal([]string{"sh", "-c", command}, inspect.Config.Cmd)
 				s.Require().False(inspect.State.OOMKilled)
 				if inspect.State.Running {
 					ids[1] = inspect.ID
@@ -220,7 +222,7 @@ func (s *IntegrationTestSuite) TestNativeTaskSIGTERMResultClassification() {
 			s.Require().Positive(start.TimeNano)
 			s.Require().Greater(die.TimeNano, start.TimeNano)
 			s.Require().Equal("143", die.Actor.Attributes["exitCode"])
-			_, inspectErr := cli.ContainerInspect(ctx, ids[1])
+			_, inspectErr := cli.ContainerInspect(ctx, ids[1], client.ContainerInspectOptions{})
 			s.Require().True(errdefs.IsNotFound(inspectErr), "the exact classified native runtime must be absent")
 			status, logs := s.maintenanceHTTP(http.MethodGet, fmt.Sprintf("/v1/jobs/%s/runs/%s/logs?task_id=%s&task_run_id=%s", jobID, runID, taskID, concreteID), nil)
 			s.Require().Equal(http.StatusOK, status)
