@@ -116,7 +116,7 @@ The walkthrough in [docs/getting-started.md](docs/getting-started.md) ends with 
 
 ## Quick start
 
-**1. Install the CLI.** Linux ships a static binary and macOS ships a native binary (`arm64` / `amd64`); anywhere else with Docker you can run the CLI inside the release image.
+**1. Install the CLI.** Linux ships a static binary and macOS ships a native binary (`arm64` / `amd64`). You can also [install with Nix](docs/getting-started.md#0-install-the-cli) or run the CLI inside the release image with Docker.
 
 <!-- x-release-please-start-version -->
 

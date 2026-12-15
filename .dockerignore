@@ -2,8 +2,11 @@ justfile
 README.md
 LICENSE
 
-docs
-build
+docs/*
+!docs/examples/
+docs/examples/*
+!docs/examples/minimal.job.yaml
+build/*
 # Re-include the triage-agent script: build/ is ignored, but the fake-agent
 # image (build/Dockerfile.triage-agent, built with the repo root as context)
 # COPYs this file, so it must remain in the build context.
@@ -29,6 +32,8 @@ caesium
 
 # UI build artifacts (rebuilt inside the container)
 ui/node_modules
+result
+result-*
 ui/dist
 
 # Build artifacts

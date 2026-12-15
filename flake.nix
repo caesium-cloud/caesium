@@ -1,0 +1,133 @@
+{
+  description = "Caesium DAG scheduler";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+
+  # The last nixpkgs release supporting Intel macOS.
+  inputs.intel-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      intel-darwin,
+    }:
+    let
+      pkgsFor =
+        system: (if system == "x86_64-darwin" then intel-darwin else nixpkgs).legacyPackages.${system};
+      eachSystem = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+    in
+    {
+      nixosModules.default = import ./nix/module.nix { inherit self; };
+      packages = eachSystem (
+        system:
+        let
+          pkgs = pkgsFor system;
+          go = pkgs.callPackage ./nix/go.nix { };
+          buildGoModule = pkgs.buildGoModule.override { inherit go; };
+          terraform = pkgs.callPackage ./nix/terraform.nix { };
+          ui = pkgs.callPackage ./nix/ui.nix { };
+          dqlite = pkgs.pkgsStatic.callPackage ./nix/dqlite.nix { };
+          caesium = pkgs.lib.makeOverridable (import ./nix/caesium.nix) {
+            inherit
+              pkgs
+              go
+              ui
+              dqlite
+              ;
+          };
+        in
+        {
+          inherit
+            go
+            ui
+            caesium
+            terraform
+            ;
+          default = caesium;
+          reagents = buildGoModule {
+            pname = "caesium-reagents";
+            version = "0-unstable";
+            src = ./reagents;
+            subPackages = [
+              "cmd/git-source"
+              "cmd/tf-discover"
+              "cmd/tf-warm"
+              "cmd/tf-runner"
+            ];
+            proxyVendor = true;
+            vendorHash = "sha256-UF/0WXTZjP1ZK5fUjasP/qn600qnb3browVOgVsPIFY=";
+            env.CGO_ENABLED = "0";
+            ldflags = [
+              "-s"
+              "-w"
+            ];
+            nativeCheckInputs = [
+              pkgs.git
+              terraform
+            ];
+            preCheck = ''
+              export HOME="$TMPDIR" TF_CLI_PATH="${terraform}/bin/terraform" CHECKPOINT_DISABLE=1
+            '';
+          };
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux { inherit dqlite; }
+      );
+      devShells = eachSystem (system: {
+        default = import ./nix/shell.nix {
+          pkgs = pkgsFor system;
+          inherit (self.packages.${system}) go terraform;
+        };
+      });
+      formatter = eachSystem (system: (pkgsFor system).nixfmt);
+      checks = eachSystem (
+        system:
+        let
+          pkgs = pkgsFor system;
+          inherit (self.packages.${system})
+            go
+            caesium
+            reagents
+            ui
+            ;
+        in
+        {
+          inherit caesium reagents ui;
+          ui-tests = ui.overrideAttrs {
+            # Expose the Go status enums and the cluster recovery fixture to Vitest.
+            buildPhase = ''
+              mkdir -p ../internal ../helm/caesium/ci
+              ln -s ${./internal/models} ../internal/models
+              ln -s ${./helm/caesium/ci/test-values-robustness.yaml} ../helm/caesium/ci/test-values-robustness.yaml
+              npm run lint
+              CI=1 npm test -- --maxWorkers=4
+            '';
+            installPhase = "touch $out";
+          };
+          sql-regression = pkgs.runCommandCC "go-sql-regression" { nativeBuildInputs = [ go ]; } ''
+            export GOCACHE="$TMPDIR/cache" HOME="$TMPDIR"
+            set -o pipefail
+            go test -count=1 -race -run '^TestCaesiumConnRawCloseRace$' -v database/sql | tee "$out"
+            grep -q '^--- PASS: TestCaesiumConnRawCloseRace ' "$out"
+          '';
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          nixos-service =
+            (nixpkgs.lib.nixosSystem {
+              inherit system;
+              modules = [
+                self.nixosModules.default
+                {
+                  services.caesium.enable = true;
+                  system.stateVersion = "26.05";
+                }
+              ];
+            }).config.systemd.units."caesium.service".unit;
+        }
+      );
+    };
+}

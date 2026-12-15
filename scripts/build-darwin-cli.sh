@@ -38,27 +38,12 @@ case "$arch" in
     ;;
 esac
 
-if [ ! -f ui/dist/index.html ]; then
-  mkdir -p ui/dist
-  touch ui/dist/index.html
-fi
-
+# Select a native builder for the requested architecture. The flake builds
+# the console and uses the same patched toolchain as the Linux packages.
+system="${clang_arch/arm64/aarch64}-darwin"
+package="$(nix build --no-link --print-out-paths ".#packages.${system}.caesium")"
 mkdir -p "$(dirname "$out")"
-
-deployment_target="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
-
-# Build tags:
-#   containers_image_openpgp  Use containers/image's pure-Go OpenPGP backend
-#                             instead of libgpgme (mirrors build/Dockerfile's
-#                             cli-static stage so no Homebrew gpgme is linked).
-CGO_ENABLED=1 \
-GOOS=darwin \
-GOARCH="$arch" \
-MACOSX_DEPLOYMENT_TARGET="$deployment_target" \
-CC="clang -arch ${clang_arch}" \
-go build -tags "containers_image_openpgp" -trimpath -ldflags="-s -w" -o "$out" .
-
-chmod +x "$out"
+install -m 0755 "$package/bin/caesium" "$out"
 
 if ! built_archs="$(lipo -archs "$out")"; then
   echo "error: lipo -archs failed for $out" >&2
@@ -95,5 +80,5 @@ if [ -n "$bad_libs" ]; then
   exit 1
 fi
 
-echo "OK: built portable darwin/${arch} CLI at $out (MACOSX_DEPLOYMENT_TARGET=${deployment_target})"
+echo "OK: built portable darwin/${arch} CLI at $out"
 printf '%s\n' "$otool_out"

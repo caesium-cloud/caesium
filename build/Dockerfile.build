@@ -21,11 +21,8 @@ COPY build/patches/dqlite-recv-append-entries-free.patch /tmp/dqlite-recv-append
 COPY build/patches/dqlite-append-truncate.patch /tmp/dqlite-append-truncate.patch
 RUN git apply --check /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-recv-append-entries-free.patch /tmp/dqlite-append-truncate.patch && \
     git apply /tmp/dqlite-query-schema.patch /tmp/dqlite-bound-pending-sends.patch /tmp/dqlite-recv-append-entries-free.patch /tmp/dqlite-append-truncate.patch
-# --enable-static also emits /usr/lib/libdqlite.a alongside the shared library.
-# The shared library is what the release image links (unchanged); the archive is
-# what build/Dockerfile's `cli-static` stage links for the bare-host CLI
-# artifacts published on a release. Both are carried into the `builder` stage by
-# the `libdqlite*` glob below.
+# The integration, coverage and fault-injection builders use this shared
+# library. The shipped static binary is built by nix/caesium.nix.
 RUN autoreconf -i && \
     CFLAGS="-Wno-error=maybe-musttail-local-addr" \
     CXXFLAGS="-Wno-error=maybe-musttail-local-addr" \
@@ -36,7 +33,7 @@ RUN autoreconf -i && \
     ./raft-uv-integration-test send/ && \
     ./raft-core-integration-test replication/
 
-# -------- Stage 2: Lean builder for compiling the release binary --------
+# -------- Stage 2: Lean builder for integration and coverage tools --------
 FROM golang:1.27.5-alpine3.25 AS builder
 RUN apk add --no-cache \
     ca-certificates git dumb-init \

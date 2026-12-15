@@ -11,8 +11,6 @@ target "ci-builder" {
 }
 
 target "release" {
-  args = { BUILDER_IMAGE = "ci-builder" }
-  contexts = { ci-builder = "target:ci-builder" }
   cache-from = ["type=gha,scope=product-release-${CACHE_ARCH}"]
   cache-to = ["type=gha,scope=product-release-${CACHE_ARCH},mode=max,ignore-error=true"]
 }

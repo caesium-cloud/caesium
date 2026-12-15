@@ -42,11 +42,9 @@ local_stress_ref := if podman == "true" { "localhost/" + stress_image } else { s
 local_reagent_repo := if podman == "true" { "localhost/" + repo } else { repo }
 reagent_toolchain_image := repo + "/caesium-reagent-toolchain"
 local_reagent_toolchain_ref := if podman == "true" { "localhost/" + reagent_toolchain_image } else { reagent_toolchain_image }
-# The single place the Terraform distribution/version is pinned; it flows into
-# build/Dockerfile.reagents's ARG defaults. Changing TF_VERSION or TF_DIST also
-# requires the matching TF_SHA256_LINUX_* build-args (checksum-verified).
+# Empty values use nix/terraform.nix. Overrides require matching checksums.
 tf_dist := env("CAESIUM_TF_DIST", "terraform")
-tf_version := env("CAESIUM_TF_VERSION", "1.17.3")
+tf_version := env("CAESIUM_TF_VERSION", "")
 publish_image_ref := repo + "/" + image
 publish_builder_ref := repo + "/" + builder_image
 sock := env("CAESIUM_SOCK", default_sock)
@@ -164,13 +162,12 @@ builder-full: validate-platform
             -f {{ dockerfile }}.build .; \
     fi
 
-build: builder
+build: validate-platform
     @if [ "{{ skip_image_build }}" = "true" ]; then \
         {{ container_cli }} image inspect {{ local_image_ref }}:{{ tag }} >/dev/null || exit 1; \
         echo "Release image {{ local_image_ref }}:{{ tag }} already present, skipping build (CAESIUM_SKIP_IMAGE_BUILD=true)."; \
     else \
         {{ container_cli }} build --platform {{ platform }} \
-            --build-arg BUILDER_IMAGE={{ local_builder_ref }}:{{ tag }} \
             --target release \
             -t {{ local_image_ref }}:{{ tag }} \
             -f {{ dockerfile }} .; \
@@ -179,11 +176,6 @@ build: builder
 # Build for a specific platform (requires buildx + QEMU for cross-platform)
 build-cross target_platform:
     docker buildx build --platform {{ target_platform }} \
-        --target builder \
-        -t {{ publish_builder_ref }}:{{ tag }} \
-        -f {{ dockerfile }}.build --load .
-    docker buildx build --platform {{ target_platform }} \
-        --build-arg BUILDER_IMAGE={{ publish_builder_ref }}:{{ tag }} \
         --target release \
         -t {{ publish_image_ref }}:{{ tag }} \
         -f {{ dockerfile }} --load .
@@ -195,29 +187,26 @@ build-multiarch:
         -t {{ publish_builder_ref }}:{{ tag }} \
         -f {{ dockerfile }}.build --push .
     docker buildx build --platform linux/amd64,linux/arm64 \
-        --build-arg BUILDER_IMAGE={{ publish_builder_ref }}:{{ tag }} \
         --target release \
         -t {{ publish_image_ref }}:{{ tag }} \
         -f {{ dockerfile }} --push .
 
-build-release: builder
+build-release: validate-platform
     @if [ "{{ skip_image_build }}" = "true" ] && {{ container_cli }} image inspect {{ local_image_ref }}:{{ tag }} >/dev/null 2>&1; then \
         echo "Release image {{ local_image_ref }}:{{ tag }} already present, skipping build (CAESIUM_SKIP_IMAGE_BUILD=true)."; \
     else \
         {{ container_cli }} build --platform {{ platform }} \
-            --build-arg BUILDER_IMAGE={{ local_builder_ref }}:{{ tag }} \
             --target release \
             -t {{ local_image_ref }}:{{ tag }} \
             -f {{ dockerfile }} .; \
     fi
 
-build-test: builder
+build-test: validate-platform
     @if [ "{{ skip_image_build }}" = "true" ]; then \
         {{ container_cli }} image inspect {{ local_image_ref }}:{{ tag }}-test >/dev/null || exit 1; \
         echo "Test image {{ local_image_ref }}:{{ tag }}-test already present, skipping build (CAESIUM_SKIP_IMAGE_BUILD=true)."; \
     else \
         {{ container_cli }} build --platform {{ platform }} \
-            --build-arg BUILDER_IMAGE={{ local_builder_ref }}:{{ tag }} \
             --target test \
             -t {{ local_image_ref }}:{{ tag }}-test \
             -f {{ dockerfile }} .; \
@@ -264,6 +253,7 @@ reagents-toolchain: validate-platform
         {{ container_cli }} build --platform {{ platform }} \
             --build-arg TF_DIST={{ tf_dist }} \
             --build-arg TF_VERSION={{ tf_version }} \
+            --build-arg TF_SHA256_LINUX_AMD64 --build-arg TF_SHA256_LINUX_ARM64 \
             --target toolchain \
             -t {{ local_reagent_toolchain_ref }}:{{ tag }} \
             -f build/Dockerfile.reagents .; \
@@ -315,6 +305,7 @@ build-reagents: validate-platform
         {{ container_cli }} build --platform {{ platform }} \
             --build-arg TF_DIST={{ tf_dist }} \
             --build-arg TF_VERSION={{ tf_version }} \
+            --build-arg TF_SHA256_LINUX_AMD64 --build-arg TF_SHA256_LINUX_ARM64 \
             --target "$role" \
             -t "{{ local_reagent_repo }}/$role:{{ tag }}" \
             -t "{{ repo }}/$role:latest" \
@@ -1748,7 +1739,7 @@ robustness-runner: validate-platform
         echo "Using preloaded {{ local_robustness_ref }}:{{ tag }}"
         exit 0
     fi
-    just tag={{ tag }} build-release
+    just tag={{ tag }} builder build-release
     {{ container_cli }} build --platform {{ platform }} \
         --build-arg BUILDER_IMAGE={{ local_builder_ref }}:{{ tag }} \
         --build-arg CAESIUM_IMAGE={{ local_image_ref }}:{{ tag }} \
@@ -1976,11 +1967,9 @@ lane-candidate-check:
 # of the release and runner images. Only the nightly core lane deploys it.
 robustness-instrumented: robustness-runner
     {{ container_cli }} build --platform {{ platform }} \
-        --build-arg BUILDER_IMAGE={{ local_builder_ref }}:{{ tag }} \
-        --build-arg CAESIUM_IMAGE={{ local_image_ref }}:{{ tag }} \
         --target instrumented-server \
         -t {{ local_image_ref }}:{{ tag }}-testfault \
-        -f build/Dockerfile.robustness .
+        -f {{ dockerfile }} .
 
 # B3 fenced core suite (nightly; demoted from the merge budget by measurement).
 # Set CAESIUM_ROBUSTNESS_INSTRUMENTED_IMAGE (see robustness-instrumented) to add

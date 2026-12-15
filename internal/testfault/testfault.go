@@ -2,7 +2,7 @@
 
 // Package testfault holds the single A1-approved, build-tag-gated test-only
 // fault control. This file is compiled ONLY when the `testfault` build tag is
-// supplied (see `build/Dockerfile.robustness`, target `instrumented-server`).
+// supplied (see `build/Dockerfile`, target `instrumented-server`).
 // The ordinary release image is built without the tag and gets `disabled.go`,
 // whose Enabled constant is false, so every call site is removed at compile
 // time and none of the strings below exist in the release binary.

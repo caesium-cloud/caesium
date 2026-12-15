@@ -140,6 +140,9 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - 'build/**'
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'nix/**'
               - 'justfile'
               - '.golangci.yml'
               - 'caesium.go'
@@ -150,6 +153,9 @@ jobs:
             reagents:
               - 'reagents/**'
               - 'build/Dockerfile.reagents'
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'nix/**'
             ci:
               - '.github/**'
               - 'scripts/**'
@@ -389,12 +395,7 @@ jobs:
         if: always() && steps.native_stress.outcome != 'skipped'
         run: sudo -n --preserve-env=GITHUB_SHA,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT python3 scripts/collect-stress-host-diagnostics.py --smoke-log "$RUNNER_TEMP/stress-smoke.log" --since "$(cat "$RUNNER_TEMP/stress-smoke.since")"
       - name: Extract static CLI (amd64)
-        run: |
-          set -euo pipefail
-          ctr="$(docker create caesium-cli-static:${{ env.IMAGE_TAG }}-amd64)"
-          docker cp "$ctr":/cli/caesium /tmp/caesium-linux-amd64
-          docker rm -f "$ctr"
-          chmod +x /tmp/caesium-linux-amd64
+        run: scripts/extract-release-cli.sh ${{ env.IMAGE_TAG }}-amd64 /tmp/caesium-linux-amd64
       - name: Bare-host smoke test (amd64, native)
         run: scripts/ci-cli-smoke.sh /tmp/caesium-linux-amd64 amd64
       - uses: ./.github/actions/save-docker-images
@@ -501,12 +502,7 @@ jobs:
         if: always() && steps.native_stress.outcome != 'skipped'
         run: sudo -n --preserve-env=GITHUB_SHA,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT python3 scripts/collect-stress-host-diagnostics.py --smoke-log "$RUNNER_TEMP/stress-smoke.log" --since "$(cat "$RUNNER_TEMP/stress-smoke.since")"
       - name: Extract static CLI (arm64)
-        run: |
-          set -euo pipefail
-          ctr="$(docker create caesium-cli-static:${{ env.IMAGE_TAG }}-arm64)"
-          docker cp "$ctr":/cli/caesium /tmp/caesium-linux-arm64
-          docker rm -f "$ctr"
-          chmod +x /tmp/caesium-linux-arm64
+        run: scripts/extract-release-cli.sh ${{ env.IMAGE_TAG }}-arm64 /tmp/caesium-linux-arm64
       - name: Bare-host smoke test (arm64, native)
         run: scripts/ci-cli-smoke.sh /tmp/caesium-linux-arm64 arm64
       - uses: ./.github/actions/save-docker-images
@@ -542,24 +538,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: Build console UI bundle
-        working-directory: ui
-        run: npm ci --prefer-offline && npm run build:ci
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Check Nix packages and the patched standard library
+        run: nix flake check -L
       - name: Build native darwin CLI (arm64)
         run: bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-arm64 arm64
       - name: Bare-host smoke test (darwin/arm64, native)
         run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-arm64 arm64
       - name: Run darwin platform unit tests (arm64)
-        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+        run: |
+          cp -R "$(nix build .#ui --no-link --print-out-paths)" ui/dist
+          nix develop -c go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
       - name: Publish native darwin arm64 CLI
         uses: actions/upload-artifact@v7
         with:
@@ -579,24 +568,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: Build console UI bundle
-        working-directory: ui
-        run: npm ci --prefer-offline && npm run build:ci
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Build native darwin CLI (amd64)
         run: bash scripts/build-darwin-cli.sh /tmp/caesium-darwin-amd64 amd64
       - name: Bare-host smoke test (darwin/amd64, native)
         run: scripts/ci-cli-darwin-smoke.sh /tmp/caesium-darwin-amd64 amd64
       - name: Run darwin platform unit tests (amd64)
-        run: go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
+        run: |
+          cp -R "$(nix build .#ui --no-link --print-out-paths)" ui/dist
+          nix develop -c go test -tags containers_image_openpgp -count=1 ./pkg/dqlite ./cmd/start ./cmd/cliutil ./internal/localrun
       - name: Publish native darwin amd64 CLI
         uses: actions/upload-artifact@v7
         with:
