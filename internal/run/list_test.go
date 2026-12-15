@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -370,4 +371,58 @@ func TestStoreListKeepsTaskAndCallbackRowsWithTheirRuns(t *testing.T) {
 	detail, err := store.loadCallbackRunsWithDB(f.db, a)
 	require.NoError(t, err)
 	require.Equal(t, detail, runs[1].Callbacks)
+}
+
+func TestStoreListOptionalFieldsAndSingleReader(t *testing.T) {
+	f := newListFixture(t)
+	store := NewStore(f.db)
+	pool, err := f.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	hidden := f.addRun(t, string(StatusSucceeded))
+	require.NoError(t, f.db.Model(&models.JobRun{}).Where("id = ?", hidden).Update("quarantine", true).Error)
+	empty := f.addRun(t, string(StatusRunning))
+	require.NoError(t, f.db.Model(&models.JobRun{}).Where("id = ?", empty).
+		Updates(map[string]any{"params": nil, "error": nil, "namespace": ""}).Error)
+	filled := f.addRun(t, string(StatusFailed))
+	now := time.Now().UTC().Truncate(time.Second)
+	backfill := models.Backfill{ID: uuid.New(), JobID: f.jobID, Start: now, End: now.Add(time.Hour), Status: models.BackfillStatusFailed, Reprocess: models.ReprocessNone}
+	require.NoError(t, f.db.Create(&backfill).Error)
+	require.NoError(t, f.db.Model(&models.JobRun{}).Where("id = ?", filled).
+		Updates(map[string]any{"params": `{"key":"value"}`, "error": "failed", "backfill_id": backfill.ID, "timeout_started_at": now, "completed_at": now, "priority": 3}).Error)
+
+	page, total, more, err := store.ListContext(ctx, f.jobID, 1, 0)
+	require.NoError(t, err)
+	require.True(t, more)
+	require.EqualValues(t, 2, total)
+	require.Len(t, page, 1)
+	require.Equal(t, filled, page[0].ID)
+	require.Equal(t, &backfill.ID, page[0].BackfillID)
+	require.Equal(t, "failed", page[0].Error)
+	require.Equal(t, 3, page[0].Priority)
+	require.Equal(t, map[string]string{"key": "value"}, page[0].Params)
+	require.Equal(t, &now, page[0].TimeoutStartedAt)
+	require.Equal(t, &now, page[0].CompletedAt)
+	require.Zero(t, pool.Stats().InUse)
+
+	all, _, more, err := store.ListContext(ctx, f.jobID, 0, 0)
+	require.NoError(t, err)
+	require.False(t, more)
+	require.Len(t, all, 2)
+	require.Equal(t, page[0], all[0])
+	r := all[1]
+	require.Equal(t, empty, r.ID)
+	require.Equal(t, models.DefaultNamespace, r.Namespace)
+	require.Empty(t, r.TriggerType)
+	require.Empty(t, r.TriggerAlias)
+	require.Empty(t, r.Error)
+	require.Nil(t, r.Params)
+	require.Nil(t, r.TimeoutStartedAt)
+	require.Nil(t, r.CompletedAt)
+	require.Nil(t, r.BackfillID)
+	require.Equal(t, []*TaskRun{}, r.Tasks)
+	require.Equal(t, []*CallbackRun{}, r.Callbacks)
 }

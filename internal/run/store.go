@@ -6798,24 +6798,7 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 		listCountToPageHook()
 	}
 
-	// Keep the scan slice pointer-sized even on short pages. JobRun
-	// embeds large associations, and GORM reserves a full page of elements.
-	var results []*struct {
-		models.JobRun
-		JobAlias     string
-		TriggerType  string
-		TriggerAlias string
-	}
-
-	// Only fetch the fields consumed by convertRunModelWithCallbacks.
-	// In particular, leave hold decisions and replay overrides in the DB.
-	const columns = "job_runs.namespace, job_runs.id, job_runs.job_id, job_runs.backfill_id, " +
-		"job_runs.status, job_runs.priority, job_runs.quarantine, job_runs.params, " +
-		"job_runs.started_at, job_runs.timeout_started_at, job_runs.completed_at, " +
-		"job_runs.created_at, job_runs.updated_at, job_runs.error, job_runs.skip_reason, " +
-		"jobs.alias AS job_alias, triggers.type AS trigger_type, triggers.alias AS trigger_alias"
 	q := authz.NamespaceFilter(db.Table("job_runs").
-		Select(columns).
 		Joins("join jobs on jobs.id = job_runs.job_id").
 		Joins("left join triggers on triggers.id = job_runs.trigger_id").
 		Where("job_runs.job_id = ? AND job_runs.quarantine IS NOT TRUE", jobID), "job_runs.namespace").
@@ -6829,18 +6812,13 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 	if offset > 0 {
 		q = q.Offset(offset)
 	}
-	if err := q.Scan(&results).Error; err != nil {
+	runs, hasMore, err = scanRunPage(q, limit)
+	if err != nil {
 		return nil, 0, false, err
 	}
-
-	if limit > 0 && len(results) > limit {
-		hasMore = true
-		results = results[:limit]
-	}
-
-	runIDs := make([]uuid.UUID, 0, len(results))
-	for i := range results {
-		runIDs = append(runIDs, results[i].ID)
+	runIDs := make([]uuid.UUID, len(runs))
+	for i, run := range runs {
+		runIDs[i] = run.ID
 	}
 	tasksByRun, err := pageTaskRunsByJobRunID(db, runIDs)
 	if err != nil {
@@ -6851,20 +6829,50 @@ func (s *Store) listRuns(db *gorm.DB, jobID uuid.UUID, limit, offset int) (runs 
 		return nil, 0, false, err
 	}
 
-	runs = make([]*JobRun, 0, len(results))
-	for i := range results {
-		runValue, err := convertRunModelWithCallbacks(&results[i].JobRun, callbacksByRun[results[i].ID])
-		if err != nil {
-			return nil, 0, false, err
+	for _, run := range runs {
+		if callbacks := callbacksByRun[run.ID]; callbacks != nil {
+			run.Callbacks = callbacks
 		}
-		runValue.JobAlias = results[i].JobAlias
-		runValue.TriggerType = results[i].TriggerType
-		runValue.TriggerAlias = results[i].TriggerAlias
-		runValue.summarizePageTasks(tasksByRun[runValue.ID])
-		runs = append(runs, runValue)
+		run.summarizePageTasks(tasksByRun[run.ID])
 	}
-
 	return runs, total, hasMore, nil
+}
+
+// scanRunPage reads directly into the public summaries, avoiding a second
+// page of models.JobRun and its embedded associations. Keep the projection
+// beside Scan. The cursor must close before the task and callback queries.
+func scanRunPage(q *gorm.DB, limit int) ([]*JobRun, bool, error) {
+	const columns = "COALESCE(job_runs.namespace, ''), job_runs.id, job_runs.job_id, job_runs.backfill_id, " +
+		"job_runs.status, job_runs.priority, job_runs.params, " +
+		"job_runs.started_at, job_runs.timeout_started_at, job_runs.completed_at, " +
+		"job_runs.created_at, job_runs.updated_at, COALESCE(job_runs.error, ''), COALESCE(job_runs.skip_reason, ''), " +
+		"COALESCE(jobs.alias, ''), COALESCE(triggers.type, ''), COALESCE(triggers.alias, '')"
+	rows, err := q.Select(columns).Rows()
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	page := make([]*JobRun, 0)
+	var params datatypes.JSON
+	for rows.Next() {
+		if limit > 0 && len(page) == limit {
+			return page, true, rows.Close()
+		}
+		run := &JobRun{Tasks: []*TaskRun{}, Callbacks: []*CallbackRun{}}
+		if err := rows.Scan(
+			&run.Namespace, &run.ID, &run.JobID, &run.BackfillID,
+			&run.Status, &run.Priority, &params,
+			&run.StartedAt, &run.TimeoutStartedAt, &run.CompletedAt,
+			&run.CreatedAt, &run.UpdatedAt, &run.Error, &run.SkipReason,
+			&run.JobAlias, &run.TriggerType, &run.TriggerAlias,
+		); err != nil {
+			return nil, false, err
+		}
+		run.Namespace = models.NamespaceOrDefault(run.Namespace)
+		run.Params = decodeRunParams(params)
+		page = append(page, run)
+	}
+	return page, false, rows.Err()
 }
 
 // A list response needs only the counters. Avoid allocating full task
@@ -7034,12 +7042,7 @@ func convertRunModelWithCallbacks(model *models.JobRun, callbackRuns []*Callback
 		SkipReason:       model.SkipReason,
 	}
 
-	if len(model.Params) > 0 {
-		var p map[string]string
-		if err := json.Unmarshal(model.Params, &p); err == nil {
-			runValue.Params = p
-		}
-	}
+	runValue.Params = decodeRunParams(model.Params)
 
 	if model.CompletedAt != nil {
 		completed := *model.CompletedAt
