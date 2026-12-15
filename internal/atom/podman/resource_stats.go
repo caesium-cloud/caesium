@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/caesium-cloud/caesium/internal/atom"
-	"github.com/containers/podman/v5/pkg/bindings"
+	"go.podman.io/podman/v6/pkg/bindings"
 )
 
 func (e *podmanEngine) Stats(req *atom.EngineStatsRequest) (atom.ResourceStats, error) {
