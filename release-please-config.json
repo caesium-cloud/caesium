@@ -26,7 +26,7 @@
       "package-name": "caesium",
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
-        "helm/caesium/Chart.yaml",
+        {"type": "generic", "path": "helm/caesium/Chart.yaml"},
         "README.md"
       ]
     }

@@ -9,6 +9,32 @@ when a release PR is merged (see [RELEASING.md](RELEASING.md)); do not edit
 released sections by hand. Behavior changes that need operator action are
 described in [docs/upgrade-notes.md](docs/upgrade-notes.md).
 
+## [1.2.0](https://github.com/caesium-cloud/caesium/compare/v1.1.0...v1.2.0) (2026-12-16)
+
+
+### Added
+
+* **build:** use a Nix flake for Caesium and reagent releases ([#819](https://github.com/caesium-cloud/caesium/issues/819)) ([7ceda20](https://github.com/caesium-cloud/caesium/commit/7ceda205ba3aae9867dc7055da5d6fefc6519982))
+* **db:** back up and restore encrypted dqlite clusters ([#818](https://github.com/caesium-cloud/caesium/issues/818)) ([491347b](https://github.com/caesium-cloud/caesium/commit/491347b6be9ff1ca4b08515122cab8bd87b7afcc))
+* **perf:** add opt-in pprof, DB telemetry, ratchet, and quick wins ([#811](https://github.com/caesium-cloud/caesium/issues/811)) ([2e5478e](https://github.com/caesium-cloud/caesium/commit/2e5478ed24433d8af1ed320bfb2f84ff8ca26132))
+
+
+### Fixed
+
+* **dqlite:** read startup column types from SQLite metadata ([#816](https://github.com/caesium-cloud/caesium/issues/816)) ([cd17e89](https://github.com/caesium-cloud/caesium/commit/cd17e89c51e99dcf67d5f1d18528890e8c7375e2))
+
+
+### Changed
+
+* **dispatch:** retry waiting tasks when local slots reopen ([#823](https://github.com/caesium-cloud/caesium/issues/823)) ([c20c934](https://github.com/caesium-cloud/caesium/commit/c20c9346e0e44106dff81eef29228efeb2675752))
+* **dispatch:** wake parallel tasks and finish SQL runs sooner ([#822](https://github.com/caesium-cloud/caesium/issues/822)) ([69b02ae](https://github.com/caesium-cloud/caesium/commit/69b02aec40bf3f89ff87f194d45d1a268f36341e))
+* **run:** batch dashboard reads and streamline history and graphs ([#817](https://github.com/caesium-cloud/caesium/issues/817)) ([aef2be7](https://github.com/caesium-cloud/caesium/commit/aef2be7829609b63db129d35fce9383e4fe650ec))
+* **run:** compact completions and streamline history and queue reads ([#815](https://github.com/caesium-cloud/caesium/issues/815)) ([9743823](https://github.com/caesium-cloud/caesium/commit/97438235e2a403aeca66edb8dc7a602c9796345e))
+* **run:** cut history, recovery and idle queue overhead ([#813](https://github.com/caesium-cloud/caesium/issues/813)) ([93d0205](https://github.com/caesium-cloud/caesium/commit/93d02059bdf1ae6f0128f590e8f52a15a778863e))
+* **run:** reduce owner clone and checkpoint allocations ([#820](https://github.com/caesium-cloud/caesium/issues/820)) ([74980b3](https://github.com/caesium-cloud/caesium/commit/74980b32074f049cf41a203d21f78adf8b6fe7bd))
+* **run:** reduce owner state, graph and history allocations ([#814](https://github.com/caesium-cloud/caesium/issues/814)) ([86e8208](https://github.com/caesium-cloud/caesium/commit/86e820888077acf40193123db2f50f6e643eed15))
+* **run:** skip empty callback and topology edge reads ([#821](https://github.com/caesium-cloud/caesium/issues/821)) ([980b285](https://github.com/caesium-cloud/caesium/commit/980b285e569a1cf4fb8aa71bc068d2803247c76a))
+
 ## [1.1.0](https://github.com/caesium-cloud/caesium/compare/v1.0.0...v1.1.0) (2026-12-15)
 
 ### Added
