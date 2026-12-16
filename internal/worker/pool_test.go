@@ -135,3 +135,31 @@ func TestPoolSizeReportsCapacity(t *testing.T) {
 		t.Fatalf("expected a non-positive size to floor at 1, got %d", got)
 	}
 }
+
+func TestPoolCompletedOnlySignalsExecutedWork(t *testing.T) {
+	pool := NewPool(2)
+	if !pool.TryAcquire() || pool.Available() != 1 {
+		t.Fatal("reservation must count against available capacity")
+	}
+	pool.Release()
+	select {
+	case <-pool.Completed():
+		t.Fatal("returning an unused reservation must not trigger a retry")
+	default:
+	}
+	if len(pool.Free()) != 1 || len(pool.Returned()) != 1 {
+		t.Fatal("unused reservation must notify both independent listeners")
+	}
+	<-pool.Free()
+	<-pool.Returned()
+
+	for range 2 {
+		if err := pool.Submit(t.Context(), func() {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool.Wait()
+	if pool.Available() != 2 || len(pool.Completed()) != 1 || len(pool.Free()) != 1 || len(pool.Returned()) != 0 {
+		t.Fatal("both consumers must get independent, coalesced notifications after release")
+	}
+}

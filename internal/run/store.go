@@ -3089,6 +3089,24 @@ func (s *Store) ClaimTaskForDispatch(runID, taskID uuid.UUID, workerNode string,
 	return err
 }
 
+// HasPendingDispatchRows checks whether a refused row is still pending,
+// including rows temporarily hidden from dispatch by a rate limit.
+func (s *Store) HasPendingDispatchRows(ctx context.Context, runID uuid.UUID, refs []uuid.UUID) (bool, error) {
+	if len(refs) == 0 {
+		return false, nil
+	}
+	for _, ids := range chunkTaskRunIDs(refs) {
+		var pending []uuid.UUID
+		err := s.db.WithContext(ctx).Model(&models.TaskRun{}).
+			Where("job_run_id = ? AND id IN ? AND status = ?", runID, ids, string(TaskStatusPending)).
+			Limit(1).Pluck("id", &pending).Error
+		if err != nil || len(pending) > 0 {
+			return len(pending) > 0, err
+		}
+	}
+	return false, nil
+}
+
 // PendingTasksForDispatch returns up to limit task_runs rows for runID that
 // are ready for owner-push dispatch: status=pending, claimed_by="", and
 // outstanding_predecessors=0.  The caller (the dispatch loop) uses this to
