@@ -111,6 +111,10 @@ type namespaceRateLimiter interface {
 	AcquireInNamespace(ctx context.Context, namespace, resource string, units, limit int, window time.Duration) (bool, error)
 }
 
+type pendingDispatchReader interface {
+	HasPendingDispatchRows(context.Context, uuid.UUID, []uuid.UUID) (bool, error)
+}
+
 type dispatchFanOutLimiter interface {
 	LimitDispatchFanOut(context.Context, uuid.UUID, []models.TaskRun) ([]models.TaskRun, error)
 }
@@ -978,12 +982,8 @@ func (l *dispatchSweep) collectRunCandidates(ctx context.Context, runID uuid.UUI
 			"run_id", runID, "error", err)
 		return nil
 	}
-	if l.refill && len(tasks) < l.cfg.BatchSize {
-		// A full batch may hide later rows. Inspect the unfiltered page so
-		// a temporary fan-out cap does not retire a still-pending waiter.
-		l.refreshWaiter(runID, func(ref uuid.UUID) bool {
-			return slices.ContainsFunc(tasks, func(task models.TaskRun) bool { return task.ID == ref })
-		})
+	if l.refill {
+		l.refreshWaiter(ctx, runID, tasks)
 	}
 	if len(tasks) == 0 {
 		return nil
@@ -1049,7 +1049,7 @@ func (l *dispatchSweep) collectRunCandidatesInMemory(ctx context.Context, runID 
 	}
 
 	if l.refill {
-		l.refreshWaiter(runID, func(ref uuid.UUID) bool { return mgr.Dispatchable(runID, ref) })
+		l.refreshWaiter(ctx, runID, nil)
 	}
 	ready := mgr.ReadyForDispatch(runID)
 	if len(ready) == 0 {
@@ -1094,17 +1094,42 @@ type dispatchCandidate struct {
 	quarantine                      bool
 }
 
-// Remove a run from the wake list once none of its refused tasks are
-// eligible. Preserve backoff history for temporarily rate-limited rows.
-func (l *DispatchLoop) refreshWaiter(runID uuid.UUID, eligible func(uuid.UUID) bool) {
+// The ready page can omit a pending row because of a rate limit or batch
+// boundary. Only retire a hint when the owner or store confirms that none of
+// the refused tasks still need it. Never hold capacityMu over a store read.
+func (l *DispatchLoop) refreshWaiter(ctx context.Context, runID uuid.UUID, page []models.TaskRun) {
 	l.capacityMu.Lock()
-	defer l.capacityMu.Unlock()
-	for ref := range l.capacityBackoff[runID] {
-		if eligible(ref) {
+	if _, waiting := l.waitingRuns[runID]; !waiting {
+		l.capacityMu.Unlock()
+		return
+	}
+	for i := range page {
+		if l.capacityBackoff[runID][page[i].ID] != nil {
+			l.capacityMu.Unlock()
 			return
 		}
 	}
+	refs := slices.Collect(maps.Keys(l.capacityBackoff[runID]))
+	l.capacityMu.Unlock()
+
+	if mgr := l.cfg.OwnerManager; mgr != nil {
+		for _, ref := range refs {
+			if mgr.Dispatchable(runID, ref) {
+				return
+			}
+		}
+	} else {
+		reader, ok := l.cfg.Store.(pendingDispatchReader)
+		if !ok {
+			return
+		}
+		if pending, err := reader.HasPendingDispatchRows(ctx, runID, refs); err != nil || pending {
+			return
+		}
+	}
+	l.capacityMu.Lock()
 	delete(l.waitingRuns, runID)
+	l.capacityMu.Unlock()
 }
 
 func (l *dispatchSweep) prepareRunBatch(ctx context.Context, runID uuid.UUID, generation int64, namespace string, peers []peer) *preparedRunBatch {

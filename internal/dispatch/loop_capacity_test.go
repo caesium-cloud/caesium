@@ -559,6 +559,24 @@ func TestDispatchRefillOnlyChargesEligiblePosts(t *testing.T) {
 		}
 		require.ElementsMatch(t, []uuid.UUID{a, b, b, b}, posted)
 	})
+	t.Run("SQL rate limit hides a waiting row", func(t *testing.T) {
+		l := NewDispatchLoop(cfg)
+		l.capacityBackoffBase, l.capacityBackoffMax = time.Minute, time.Minute
+		id, refs := seed(t, l, "default", 1)
+		require.NoError(t, store.RateLimitTask(t.Context(), id, refs[0], time.Now().Add(time.Hour)))
+		l.dispatchReady(t.Context(), []uuid.UUID{id}, 1)
+		require.Empty(t, requests)
+		require.Contains(t, l.waitingRuns, id)
+		require.NoError(t, store.RateLimitTask(t.Context(), id, refs[0], time.Now().Add(-time.Second)))
+		pending := make(map[uuid.UUID]struct{})
+		l.addWaitingRuns(pending)
+		require.Contains(t, pending, id)
+		require.True(t, l.capacityDelayed(id, refs[0], time.Now()))
+		l.dispatchReady(t.Context(), []uuid.UUID{id}, 1)
+		require.Len(t, requests, 1)
+		require.Equal(t, refs[0], (<-requests).TaskRunID)
+		require.NotContains(t, l.waitingRuns, id)
+	})
 	t.Run("rotation and stale hints", func(t *testing.T) {
 		l := NewDispatchLoop(cfg)
 		a, _ := seed(t, l, "default", 3)
