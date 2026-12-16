@@ -38,6 +38,8 @@ This guide covers runtime configuration, rollout, and troubleshooting for parall
 | `CAESIUM_WORKER_ISOLATION_V1_DISABLED` | `false` | When `true`, this worker withdraws the `isolation_v1` capability: owners never dispatch it a task whose isolation context is non-default and it never pulls one. It can only narrow where isolated tasks run. See [Isolation context](#isolation-context). |
 | `CAESIUM_RUN_OWNER_ENABLED` | `false` | Enables Phase 2 run-owner coordination mode (experimental). When `false` (default), the system behaves identically to Phase 1. |
 | `CAESIUM_RUN_LEASE_TTL` | `30s` | How long a run-owner lease is valid before another node may take over, and in every execution mode how long a run's driver heartbeat may go unrenewed before the run is recovered. See [When a server stops](#when-a-server-stops). A non-positive value disables recovery. |
+| `CAESIUM_RUN_OWNER_DISPATCH_INTERVAL` | `1s` | Fallback poll interval and cadence for expired-lease takeover in memory mode. |
+| `CAESIUM_RUN_OWNER_DISPATCH_BATCH` | `64` | Maximum tasks per owned run in one dispatch sweep. |
 | `CAESIUM_RUN_OWNER_DISPATCH_PROGRESS_DEADLINE` | `10m` | How long a ready task may keep being refused for worker capacity before the owner surfaces it as a stall (warn log + `caesium_dispatch_stalled_total`). Never cancels or fails the task. |
 
 Job metadata can override the server task timeout with `taskTimeout` and set a
@@ -93,6 +95,12 @@ Setting the interval to `0` disables the sweep and returns to trusting the event
 
 Expect `caesium_dispatch_rejected_total{reason="no_capacity"}` to be non-zero whenever workers are the bottleneck; that is normal backpressure, not an error. Sustained growth alongside a flat `caesium_dispatch_sent_total` means the cluster is under-provisioned — raise `CAESIUM_WORKER_POOL_SIZE` or add worker nodes. The `reason` label carries the worker's own rejection code, so saturation (`no_capacity`) reads apart from a dispatch that was wrong (`task_not_running`, `wrong_worker`, `ambiguous_task`); a peer too old to send a code still counts under the historical `worker_rejected`.
 
+When an idle worker receives a push it starts the task on its reserved slot. It keeps its existing pull deadline, leaving the remaining slots available for the rest of the burst. Pull wakeups and freed capacity still resume claiming. When a pulled partition finishes, the worker also checks for newly eligible siblings. This covers dependencies within a fan-out group and per-group parallelism limits, even if the group has yet to finish. Quarantined replay events can wake the local worker. The peer broadcaster still excludes them.
+
+In distributed mode with SQL task advancement, the run driver listens for local task completions. When enough events arrive to account for the outstanding tasks, the driver groups notifications for 10 ms before checking the stored task states. Run-level events are handled immediately. A duplicate can cause an extra read. Remote or missed events still rely on the worker poll interval. The in-memory owner finalizes its own runs.
+
+For a SQL owner, dispatch also checks the available `fanOut.maxParallel` slots for each group in the pending batch. The worker rechecks the limit atomically when it claims the task.
+
 ### Capacity backoff and the progress deadline
 
 A `no_capacity` rejection puts that one task on an exponential per-task cooldown — 250 ms doubling to a 5 s ceiling — instead of re-posting it on every dispatch tick. Only capacity rejections are backed off; every other 409 says the dispatch itself was wrong and is retried immediately (a different peer comes up in the round-robin). The cooldown is cleared the moment a worker accepts the task, and the ceiling bounds the cost: once capacity frees up, a task waits at most one backoff step (≤ 5 s) before it is tried again. Siblings are independent, so one parked fan-out partition never holds back the rest of its group.
@@ -114,6 +122,10 @@ With run-owner mode off, workers pull tasks themselves and this placement does n
 Run-owner mode assigns each in-flight job run to a single owner node. The owner writes a `run_leases` row in the catalog DB on run creation and pushes ready tasks to worker nodes via `POST /internal/dispatch` instead of relying on workers to poll via `ClaimNext`. Workers POST results back to the owner via `POST /internal/complete`.
 
 **Enable with:** `CAESIUM_RUN_OWNER_ENABLED=true` (default: `false`).
+
+A local `task_ready` event wakes the owner. With `CAESIUM_RUN_OWNER_IN_MEMORY=true`, task completions also wake it because the owner can release successors in memory. The first event starts a 25 ms window. Events in that window share one sweep, even if they come from different runs. The owner checks leases for the affected runs only. A burst can include up to 500 distinct run IDs. The owner skips discovery when it owns none of them, and can reuse membership for 250 ms between event sweeps. Placement, quotas and capacity backoff still apply.
+
+The regular poll refreshes membership and checks every owned run, including remote changes, missed events and overflow. Only the regular poll attempts expired-lease takeover. If the poll interval is 25 ms or less, the owner uses just that poll. Dispatch sweeps run one at a time, so the window does not guarantee a start time.
 
 **Backwards compatibility:** When disabled (the default), the system behaves byte-identically to Phase 1. No `run_leases` rows are written and the `/internal/dispatch` and `/internal/complete` endpoints are not registered.
 
@@ -315,6 +327,79 @@ Execution events are marked with `bus_dispatch_pending=true` before commit. Norm
 - Keep `CAESIUM_WORKER_POLL_INTERVAL` high enough to act as a fallback, not the primary coordination path. Lower it only when distributed wakeups are disabled or unhealthy.
 - Use `CAESIUM_NODE_LABELS` + task `nodeSelector` to place specialized workloads.
 - Prefer larger `RegisterTasks` batches. `caesium_task_register_batch_size` should normally show one sample per job run near that run's DAG width; a distribution pinned at `1` means callers are bypassing the batched path.
+
+### Sizing for parallel work
+
+Size the **worker slots**, **task containers** and **Caesium server** separately.
+A job with four independent branches can occupy four slots. Its root and join
+each use just one. Two such jobs can fill an eight-slot worker during their
+parallel stages. A job concurrency limit counts runs, while
+`CAESIUM_WORKER_POOL_SIZE` counts tasks across all runs on one worker. In local
+mode `CAESIUM_MAX_PARALLEL_TASKS` is a per-run default. It does not cap the sum
+across jobs.
+
+1. Estimate average busy slots as the target task starts per second multiplied
+   by mean slot occupancy in seconds. Include setup, image pulls, execution and
+   completion reporting. For example, 4 tasks/s at 3 seconds per slot requires
+   12 busy slots on average. At a planning target of 75% utilization, start
+   with 16 eligible slots. Also check peak DAG width, placement constraints,
+   namespace quotas, retries and overlapping schedules.
+2. For each worker, add up the CPU and memory of the tasks that can run
+   together. Eight simultaneous tasks using 0.25 vCPU and 256 MiB apiece need
+   2 vCPU and 2 GiB for the tasks alone. Budget separately for the runtime,
+   OS, filesystem cache and any co-located Caesium process. Use representative
+   peaks for memory and leave room for bursts. Account for task pods on the
+   nodes that actually run them.
+3. Size Caesium against the **completion rate** as well as concurrency.
+   Eight slots turning over every second create roughly sixty times as much
+   scheduling work as eight slots occupied for a minute. Measure server CPU
+   seconds per completed task on a representative workload, multiply by
+   target tasks/s, then allow headroom for bursts, API traffic and recovery.
+   Check peak server memory separately with realistic logs, outputs and
+   history retention.
+
+For a first **single-node load test**, these server budgets are useful
+starting points for lightweight tasks. Each row assumes the distributed
+in-memory owner and a worker in the same process. Add the task and host costs
+above separately.
+
+| Target concurrent tasks | Worker pool size | Server vCPU | Server memory |
+|---:|---:|---:|---:|
+| 4 | 4 | 1 | 512 MiB |
+| 8 | 8 | 1 | 512 MiB |
+| 16 | 16 | 1 | 512 MiB |
+| 32 | 32 | 2 | 512 MiB |
+
+These are short-test budgets for warm Docker images, one- to two-second
+sleep tasks, small outputs and a fresh database on Linux arm64. Production
+retention, bursts of subsecond tasks, large logs or artifacts, and replicated
+writes can change the requirements substantially. Measure the busiest mix
+you expect and leave capacity for failure recovery.
+
+To measure your deployment, use a dedicated server and the
+[load harness](ci.md#load-harness-reports-and-failure-handling-distributed-testing-w1e1).
+This example creates two ten-task jobs, each with a root, two layers of four
+tasks and a join. Set the server's pool size independently of these driver
+settings.
+
+```sh
+mkdir -p .tmp/load
+CAESIUM_LOAD_JOBS=2 CAESIUM_LOAD_CONCURRENCY=2 \
+CAESIUM_LOAD_FAN_OUT=4 CAESIUM_LOAD_DEPTH=3 \
+CAESIUM_LOAD_IMAGE=alpine:3.25 CAESIUM_LOAD_TASK_DURATION=1s \
+CAESIUM_LOAD_SAMPLE_RATE=1s CAESIUM_LOAD_JSON_OUTPUT=.tmp/load/parallel.json \
+just load-test
+```
+
+Check the report for two successful runs. Verify all 20 tasks ran without
+cache hits or retries. Divide completed tasks by the time from the earliest
+run start to the last run finish. To measure overlap, match each task's
+`runtime_id` to Docker start and die events. A task marked running may still
+be starting its container. On cgroup v2, sample the server's `cpu.stat`
+(`usage_usec` and `throttled_usec`) before and after the load and read
+`memory.peak` in a fresh server cgroup. Keep the driver and task containers
+outside it. Repeat at increasing widths and stop increasing the pool when
+throughput plateaus, queue delay grows or resource limits bind.
 
 ## Troubleshooting
 

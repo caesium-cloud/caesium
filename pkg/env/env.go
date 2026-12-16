@@ -565,12 +565,12 @@ type Environment struct {
 	// is enabled.
 	RunLeaseTTL time.Duration `envconfig:"RUN_LEASE_TTL" default:"30s"`
 
-	// CAESIUM_RUN_OWNER_DISPATCH_INTERVAL is the polling cadence for the
-	// per-node owner dispatch loop.  Smaller values reduce task-start latency
-	// at the cost of more DB reads per second.  Default 1s.
+	// CAESIUM_RUN_OWNER_DISPATCH_INTERVAL sets the fallback poll and
+	// lease takeover cadence. Local events can trigger earlier dispatch.
+	// Default 1s.
 	RunOwnerDispatchInterval time.Duration `envconfig:"RUN_OWNER_DISPATCH_INTERVAL" default:"1s"`
 	// CAESIUM_RUN_OWNER_DISPATCH_BATCH caps the number of tasks dispatched per
-	// tick per owned run.  Prevents a large fan-out from stalling the loop.
+	// sweep per owned run.  Prevents a large fan-out from stalling the loop.
 	// Default 64.
 	RunOwnerDispatchBatch int `envconfig:"RUN_OWNER_DISPATCH_BATCH" default:"64"`
 	// CAESIUM_RUN_OWNER_DISPATCH_DEADLINE is the task execution deadline added

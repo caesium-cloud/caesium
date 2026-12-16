@@ -25,6 +25,13 @@ func TestSubscribeWakeups_WakesOnTaskReady(t *testing.T) {
 	assertSignal(t, ch, "TypeTaskReady")
 }
 
+func TestSubscribeWakeups_QuarantinedTaskWakesLocalWorker(t *testing.T) {
+	b := event.New()
+	ch := SubscribeWakeups(t.Context(), b)
+	b.Publish(event.Event{Type: event.TypeTaskReady, Quarantine: true})
+	assertSignal(t, ch, "quarantined TypeTaskReady")
+}
+
 func TestSubscribeWakeups_WakesOnTaskLeaseExpired(t *testing.T) {
 	ctx := t.Context()
 

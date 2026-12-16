@@ -434,6 +434,66 @@ func TestReplacedMemberRejoinsAtNewAddress(t *testing.T) {
 	require.Equal(t, 2, total)
 }
 
+// A fast rollout can replace every peer before go-dqlite's first periodic
+// discovery refresh. The first replacement must be able to find a new leader
+// even when none of its original peers' addresses still work.
+func TestRapidVoterReplacementKeepsDiscovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	dirs := []string{t.TempDir(), t.TempDir(), t.TempDir()}
+	addrs := []string{"127.0.0.1:9501", "127.0.0.1:9502", "127.0.0.1:9503"}
+	apps := make([]*dqliteapp.App, len(dirs))
+	defer func() {
+		for _, app := range apps {
+			if app != nil {
+				_ = app.Close()
+			}
+		}
+	}()
+	for i := range apps {
+		apps[i] = startNode(t, ctx, dirs[i], addrs[i], addrs[:min(i, 1)])
+	}
+	db, err := apps[0].Open(ctx, "rapid")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, "CREATE TABLE durable AS SELECT 42 AS n")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	for i := len(apps) - 1; i >= 0; i-- {
+		id := apps[i].ID()
+		require.NoError(t, apps[i].Close())
+		apps[i] = nil
+		addrs[i] = fmt.Sprintf("127.0.0.2:%d", 9501+i)
+		seeds := addrs[:min(i, 1)]
+		apps[i], err = openNativeApp(ctx, dirs[i], addrs[i], seeds, nil,
+			dqliteapp.WithAddress(addrs[i]), dqliteapp.WithCluster(seeds),
+			dqliteapp.WithRolesAdjustmentFrequency(time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, id, apps[i].ID())
+		self := memberByID(readStore(t, dirs[i]), id)
+		require.NotNil(t, self, "replacement %d missing from discovery", i)
+		require.Equal(t, addrs[i], self.Address, "replacement %d still caches its old address", i)
+	}
+
+	// Open fresh SQL connections only after all original addresses are gone.
+	for i, app := range apps {
+		members := clusterMembers(t, ctx, app)
+		require.Len(t, members, len(apps))
+		for j, peer := range apps {
+			require.Equal(t, addrs[j], members[peer.ID()].Address)
+			require.Equal(t, client.Voter, members[peer.ID()].Role)
+		}
+		db, err := app.Open(ctx, "rapid")
+		require.NoError(t, err, "open through replacement %d", i)
+		var n int
+		err = db.QueryRowContext(ctx, "SELECT n FROM durable").Scan(&n)
+		require.NoError(t, db.Close())
+		require.NoError(t, err)
+		require.Equal(t, 42, n)
+	}
+}
+
 // TestInterruptedRepairRestoresVotingRole covers a repair cut short between its
 // remove and its re-add — a pod killed mid-migration. Coming back as a
 // non-replicating spare while reporting success would leave the cluster a voter

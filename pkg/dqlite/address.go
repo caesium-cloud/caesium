@@ -897,7 +897,43 @@ func openNativeApp(ctx context.Context, dir, address string, seeds, bootstrapPee
 		return nil, fmt.Errorf("dqlite: could not reconcile this node's cluster membership: %w", err)
 	}
 
-	return readyOrClose(ctx, app)
+	return readyAfterAddressRepair(ctx, app, dir, opts)
+}
+
+// go-dqlite can populate its discovery store before the leader repairs this
+// member. Ready waits for that initial fetch, but the next refresh can be
+// 30 seconds away. If a rollout replaces the other peers in that window,
+// the SQL driver loses every route to the leader, including this node.
+//
+// The driver and leader connector share a private in-memory copy of
+// cluster.yaml. Rewriting the file alone would leave both stale. Reopen
+// once while the other peers are still available so startup fetches the
+// repaired membership. Never use this cache to change Raft membership.
+func readyAfterAddressRepair(ctx context.Context, app *dqliteapp.App, dir string, opts []dqliteapp.Option) (*dqliteapp.App, error) {
+	for attempt := 0; ; attempt++ {
+		if _, err := readyOrClose(ctx, app); err != nil {
+			return nil, err
+		}
+		var cached []client.NodeInfo
+		_, err := readYAMLFile(dir, clusterFileName, &cached)
+		if err != nil {
+			_ = app.Close()
+			return nil, err
+		}
+		if self := memberByID(cached, app.ID()); self != nil && self.Address == app.Address() {
+			return app, nil
+		}
+		if err := app.Close(); err != nil {
+			return nil, err
+		}
+		if attempt > 0 {
+			return nil, fmt.Errorf("dqlite: discovery still missing repaired member %d at %s", app.ID(), app.Address())
+		}
+		app, err = dqliteapp.New(dir, opts...)
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 func readyOrClose(ctx context.Context, app *dqliteapp.App) (*dqliteapp.App, error) {

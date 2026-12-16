@@ -46,7 +46,10 @@ func SubscribeWakeups(ctx context.Context, bus event.Bus, extra ...<-chan struct
 	signals := make(chan struct{}, 1)
 
 	if bus != nil {
-		events, err := bus.Subscribe(ctx, event.Filter{Types: wakeupEventTypes()})
+		// Quarantined replays need the same local worker capacity. Forward
+		// only an empty signal. The separate peer broadcaster retains its
+		// default quarantine filter.
+		events, err := bus.Subscribe(ctx, event.Filter{Types: wakeupEventTypes(), IncludeQuarantine: true})
 		if err != nil {
 			return nil
 		}

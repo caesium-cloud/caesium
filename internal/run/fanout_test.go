@@ -927,3 +927,30 @@ func TestFanOutSQLAndOwnerMaterializationParity(t *testing.T) {
 		})
 	}
 }
+
+func TestLimitDispatchFanOutUsesFreeSlots(t *testing.T) {
+	f := newFanOutFixture(t, &jobdefschema.FanOut{From: "discover", MaxPartitions: 64, MaxParallel: 4})
+	parts := make([]string, 60)
+	for i := range parts {
+		parts[i] = uuid.NewString()
+	}
+	_, err := f.expand(t, strParts(parts...))
+	require.NoError(t, err)
+	rows := f.instances(t)
+	require.Len(t, rows, 60)
+	plain := models.TaskRun{ID: uuid.New(), TaskID: uuid.New()}
+	candidates := func(start int) []models.TaskRun {
+		batch := append([]models.TaskRun{}, rows[start:]...)
+		batch = append(batch, plain)
+		limited, err := f.store.LimitDispatchFanOut(t.Context(), f.runID, batch)
+		require.NoError(t, err)
+		return limited
+	}
+	require.Equal(t, append(append([]models.TaskRun{}, rows[:4]...), plain), candidates(0))
+	for i := range 4 {
+		require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", rows[i].ID).Update("status", string(TaskStatusRunning)).Error)
+	}
+	require.Equal(t, []models.TaskRun{plain}, candidates(4))
+	require.NoError(t, f.db.Model(&models.TaskRun{}).Where("id = ?", rows[1].ID).Update("status", string(TaskStatusSucceeded)).Error)
+	require.Equal(t, []models.TaskRun{rows[4], plain}, candidates(4))
+}

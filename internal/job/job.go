@@ -1691,17 +1691,17 @@ func (j *job) Run(ctx context.Context) (err error) {
 		}
 	}
 
+	if executionMode == executionModeDistributed {
+		runErr = waitForRunCompletion(ctx, store, runID, len(tasks), continueOnFailure, vars.WorkerPollInterval)
+		return runErr
+	}
+
 	currentRun, err := retryOnContentionDo(ctx, func() (*run.JobRun, error) {
 		return store.Get(runID)
 	})
 	if err != nil {
 		runErr = err
 		return err
-	}
-
-	if executionMode == executionModeDistributed {
-		runErr = waitForRunCompletion(ctx, store, runID, len(tasks), continueOnFailure, vars.WorkerPollInterval)
-		return runErr
 	}
 
 	// The local lane executes from the FROZEN task_runs rows, exactly as the
@@ -1802,6 +1802,24 @@ func normalizeExecutionMode(value string) string {
 	}
 }
 
+// A single group can publish hundreds of partition failures or skips.
+// Count down to a possible completion, then merge the burst into one read.
+// The first hint that reaches the threshold fixes the deadline.
+type completionHints struct {
+	remaining int
+	check     <-chan time.Time
+}
+
+func (h *completionHints) taskDone() {
+	if h.check != nil {
+		return
+	}
+	h.remaining--
+	if h.remaining <= 0 {
+		h.check = time.After(10 * time.Millisecond)
+	}
+}
+
 func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID, taskCount int, continueOnFailure bool, pollInterval time.Duration) error {
 	if taskCount <= 0 {
 		return nil
@@ -1824,13 +1842,31 @@ func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID
 	defer ticker.Stop()
 
 	if bus := store.Bus(); bus != nil {
-		events, err := bus.Subscribe(ctx, event.Filter{
-			RunID: runID,
-			Types: []event.Type{event.TypeRunTerminal, event.TypeRunCompleted, event.TypeRunFailed, event.TypeRunCancelled},
-		})
+		types := []event.Type{event.TypeRunTerminal, event.TypeRunCompleted, event.TypeRunFailed, event.TypeRunCancelled}
+		if !store.OwnerMemoryAdvancementEnabled() {
+			// SQL workers settle task rows. The driver is responsible for
+			// closing the run. In-memory owners already emit a run event.
+			types = append(types, event.TypeTaskSucceeded, event.TypeTaskFailed, event.TypeTaskSkipped, event.TypeTaskCached)
+		}
+		subCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		events, err := bus.Subscribe(subCtx, event.Filter{RunID: runID, Types: types, IncludeQuarantine: true})
 		if err == nil {
 			ch = events
 		}
+	}
+
+	// Subscribe before the initial read so a fast task cannot finish in
+	// between. Count hints, not identities. Duplicates can cause another
+	// read but only the persisted rows can prove completion.
+	snapshot, err := retryOnContentionDo(ctx, func() (*run.JobRun, error) { return store.Get(runID) })
+	if err != nil {
+		return err
+	}
+	var hints completionHints
+	hints.remaining, _, _, err = distributedProgress(snapshot, taskCount)
+	if err != nil || hints.remaining == 0 {
+		return err
 	}
 
 	for {
@@ -1877,59 +1913,31 @@ func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID
 				}
 				return nil
 			}
+			hints.taskDone()
+		case <-hints.check:
+			hints.check = nil
+			snapshot, err := retryOnContentionDo(ctx, func() (*run.JobRun, error) { return store.Get(runID) })
+			if err != nil {
+				// A best-effort notification must not fail the run. The usual
+				// poll is still responsible for reconciliation and stall checks.
+				hints.remaining = 1
+				continue
+			}
+			hints.remaining, _, _, err = distributedProgress(snapshot, taskCount)
+			if err != nil || hints.remaining == 0 {
+				return err
+			}
 		case <-ticker.C:
+			hints.check = nil
 			snapshot, err := store.Get(runID)
 			if err != nil {
 				return err
 			}
-
-			failed := 0
-			running := 0
-			succeeded := 0
-			skipped := 0
-			cached := 0
-			cancelled := 0
-
-			liveCount := max(len(snapshot.Tasks), taskCount)
-
-			for _, taskState := range snapshot.Tasks {
-				switch taskState.Status {
-				case run.TaskStatusFailed:
-					failed++
-				case run.TaskStatusRunning, run.TaskStatusAwaitingApproval:
-					running++
-				case run.TaskStatusSucceeded:
-					succeeded++
-				case run.TaskStatusSkipped:
-					skipped++
-				case run.TaskStatusCached:
-					cached++
-				case run.TaskStatusCancelled:
-					cancelled++
-				}
+			var failed, running int
+			hints.remaining, failed, running, err = distributedProgress(snapshot, taskCount)
+			if err != nil || hints.remaining == 0 {
+				return err
 			}
-
-			if snapshot.Status == run.StatusCancelled {
-				if snapshot.Error != "" {
-					return errors.New(snapshot.Error)
-				}
-				return fmt.Errorf("run %s cancelled", runID)
-			}
-
-			// The run is complete when the STORE says every row is terminal —
-			// the route-completeness contract, not a guess about whether the
-			// dispatcher will do anything else.
-			terminal := failed + succeeded + skipped + cached + cancelled
-			if terminal == liveCount {
-				if cancelled > 0 {
-					return fmt.Errorf("run %s cancelled", runID)
-				}
-				if failed > 0 {
-					return fmt.Errorf("run %s completed with %d failed task(s)", runID, failed)
-				}
-				return nil
-			}
-
 			if failed == 0 {
 				continue
 			}
@@ -1988,7 +1996,36 @@ func waitForRunCompletion(ctx context.Context, store *run.Store, runID uuid.UUID
 			if stallTicks < 2 {
 				continue
 			}
-			return fmt.Errorf("run %s has %d failed task(s) and %d unresolved pending task(s)", runID, failed, liveCount-terminal)
+			return fmt.Errorf("run %s has %d failed task(s) and %d unresolved pending task(s)", runID, failed, hints.remaining)
 		}
 	}
+}
+
+// distributedProgress uses the same collapsed task groups for notifications
+// and fallback polls. A partition is not a completed group.
+func distributedProgress(snapshot *run.JobRun, taskCount int) (remaining, failed, running int, err error) {
+	remaining = max(len(snapshot.Tasks), taskCount)
+	cancelled := false
+	for _, task := range snapshot.Tasks {
+		if run.IsTerminal(task.Status) {
+			remaining--
+		}
+		switch task.Status {
+		case run.TaskStatusFailed:
+			failed++
+		case run.TaskStatusRunning, run.TaskStatusAwaitingApproval:
+			running++
+		case run.TaskStatusCancelled:
+			cancelled = true
+		}
+	}
+	switch {
+	case snapshot.Status == run.StatusCancelled && snapshot.Error != "":
+		err = errors.New(snapshot.Error)
+	case snapshot.Status == run.StatusCancelled || (remaining == 0 && cancelled):
+		err = fmt.Errorf("run %s cancelled", snapshot.ID)
+	case remaining == 0 && failed > 0:
+		err = fmt.Errorf("run %s completed with %d failed task(s)", snapshot.ID, failed)
+	}
+	return
 }

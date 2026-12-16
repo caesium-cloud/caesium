@@ -370,6 +370,13 @@ followed by
 `dqlite cluster membership updated to this node's current address`. No manual
 step is needed and the volume must not be discarded.
 
+After repairing a member's address, Caesium checks that the local discovery
+cache includes the new address before reporting readiness. If the first
+discovery lookup ran before the repair, Caesium reopens the embedded dqlite
+app once to refresh the SQL driver's peer list. This keeps a rapid rolling
+upgrade from retiring every address the first replacement can use to find
+a leader. If the cache is still stale, startup fails and the rollout waits.
+
 The address cannot simply be pinned to the pod's stable headless-service DNS
 name: dqlite binds its raft listener to the advertised address, and
 `dqlite_node_set_bind_address` accepts only a numeric IP.
