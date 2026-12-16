@@ -4415,7 +4415,10 @@ class ReleaseProcessTests(unittest.TestCase):
         self.assertTrue(cfg["force-tag-creation"])
         self.assertTrue(cfg["include-v-in-tag"])
         extra = cfg["packages"]["."]["extra-files"]
-        self.assertIn("helm/caesium/Chart.yaml", extra)
+        # The default YAML updater rewrites the chart and strips the markers
+        # before the generic updater can bump appVersion.
+        self.assertIn({"type": "generic", "path": "helm/caesium/Chart.yaml"}, extra)
+        self.assertNotIn("helm/caesium/Chart.yaml", extra)
         self.assertIn("README.md", extra)
 
         rp = yaml.safe_load((ROOT / ".github/workflows/release-please.yml").read_text())
@@ -4433,6 +4436,22 @@ class ReleaseProcessTests(unittest.TestCase):
         self.assertEqual(mg_step["if"], "github.event_name == 'merge_group'")
         self.assertIn(".release-please-manifest.json", mg_step["run"])
         self.assertIn("scripts/check-release-pr.py", mg_step["run"])
+
+    def test_release_version_markers(self):
+        version = json.loads((ROOT / ".release-please-manifest.json").read_text())["."]
+        chart = (ROOT / "helm/caesium/Chart.yaml").read_text()
+        for field in ("version", "appVersion"):
+            self.assertRegex(chart, rf"(?m)^{field}: .+ # x-release-please-version$")
+
+        # Release Please also replaces unrelated versions inside these blocks.
+        readme = (ROOT / "README.md").read_text()
+        blocks = re.findall(
+            r"<!-- x-release-please-start-version -->(.*?)<!-- x-release-please-end -->",
+            readme, re.DOTALL,
+        )
+        self.assertGreaterEqual(len(blocks), 2)
+        for block in blocks:
+            self.assertEqual(set(re.findall(r"\d+\.\d+\.\d+", block)), {version})
 
     def test_ci_triggers_and_publish_permissions(self):
         for event in ("push", "pull_request"):
