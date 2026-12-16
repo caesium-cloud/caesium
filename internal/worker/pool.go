@@ -24,7 +24,9 @@ type Pool struct {
 	// completed is separate from the pull worker's free signal. Only an
 	// executed task can trigger an early owner retry, never an empty poll.
 	completed chan struct{}
-	wg        sync.WaitGroup
+	// returned lets the owner resume a completion blocked on a pull lookup.
+	returned chan struct{}
+	wg       sync.WaitGroup
 }
 
 func NewPool(size int) *Pool {
@@ -35,6 +37,7 @@ func NewPool(size int) *Pool {
 		sem:       make(chan struct{}, size),
 		free:      make(chan struct{}, 1),
 		completed: make(chan struct{}, 1),
+		returned:  make(chan struct{}, 1),
 	}
 }
 
@@ -74,7 +77,14 @@ func (p *Pool) Acquire(ctx context.Context) error {
 // Release returns a reserved slot that will not be used.
 func (p *Pool) Release() {
 	p.releaseSlot()
+	select {
+	case p.returned <- struct{}{}:
+	default:
+	}
 }
+
+// Returned signals unused reservations independently of task completions.
+func (p *Pool) Returned() <-chan struct{} { return p.returned }
 
 // Free is the wake-only signal poked whenever a slot is released.  Select on it
 // alongside a timer to wait for capacity without polling.

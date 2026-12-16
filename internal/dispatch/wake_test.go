@@ -155,12 +155,12 @@ func TestDispatchWakeTargetsOnlyOwnedHints(t *testing.T) {
 		NodeID: local, LeaseStore: ls, Store: tasks,
 		Peers: PeerListerFunc(func(context.Context) ([]string, error) { calls++; return []string{local}, nil }),
 	})
-	l.dispatchReady(ctx, []uuid.UUID{remote}, false)
+	l.dispatchReady(ctx, []uuid.UUID{remote}, 0)
 	require.Zero(t, calls)
 	require.Empty(t, tasks.queried)
 	ref := uuid.New()
 	l.rateLimitDelays[b] = map[uuid.UUID]time.Time{ref: time.Now().Add(time.Hour)}
-	l.dispatchReady(ctx, []uuid.UUID{a, remote}, false)
+	l.dispatchReady(ctx, []uuid.UUID{a, remote}, 0)
 	require.Equal(t, []uuid.UUID{a}, tasks.queried)
 	require.Contains(t, l.rateLimitDelays[b], ref, "partial lease reads must not forget other runs")
 	tasks.queried = nil
@@ -191,7 +191,7 @@ func TestDispatchWakeMembershipLifetime(t *testing.T) {
 func TestDispatchCompletionNeedsWaitingWorkAndCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		leases := &wakeLeases{}
-		pool := &localSlots{completed: make(chan struct{}, 1)}
+		pool := &localSlots{completed: make(chan struct{}, 1), returned: make(chan struct{}, 1)}
 		loop := NewDispatchLoop(DispatchLoopConfig{
 			NodeID: "127.0.0.1:9001", LeaseStore: leases, LocalPool: pool,
 			Peers: &testPeerLister{}, Interval: time.Second,
@@ -210,16 +210,25 @@ func TestDispatchCompletionNeedsWaitingWorkAndCapacity(t *testing.T) {
 		wake()
 		require.Zero(t, leases.reads.Load(), "no waiting tasks")
 		for range 3 {
-			loop.noteCapacityRejection(uuid.New(), uuid.New(), time.Now())
+			loop.noteCapacityRejection(uuid.New(), uuid.New(), time.Now(), time.Now())
 		}
 		wake()
 		require.Zero(t, leases.reads.Load(), "a full pool must not trigger a full lease read")
+		// The pull lookup outlasts the coalescing window. Its empty
+		// reservation return resumes the original completion exactly once.
+		time.Sleep(350 * time.Millisecond)
+		synctest.Wait()
+		require.Zero(t, leases.reads.Load())
 		pool.free = 1
-		pending := make(map[uuid.UUID]struct{})
-		loop.addWaitingRuns(pending)
-		require.Len(t, pending, 1)
-		wake()
+		pool.returned <- struct{}{}
+		synctest.Wait()
+		time.Sleep(dispatchCoalesce)
+		synctest.Wait()
 		require.Equal(t, int32(1), leases.reads.Load())
+		pool.returned <- struct{}{}
+		time.Sleep(dispatchCoalesce)
+		synctest.Wait()
+		require.Equal(t, int32(1), leases.reads.Load(), "an empty pull cannot start another refill")
 		require.Zero(t, leases.takeovers.Load())
 		require.Zero(t, leases.reclaims.Load())
 		close(pool.completed)

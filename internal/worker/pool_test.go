@@ -147,7 +147,11 @@ func TestPoolCompletedOnlySignalsExecutedWork(t *testing.T) {
 		t.Fatal("returning an unused reservation must not trigger a retry")
 	default:
 	}
+	if len(pool.Free()) != 1 || len(pool.Returned()) != 1 {
+		t.Fatal("unused reservation must notify both independent listeners")
+	}
 	<-pool.Free()
+	<-pool.Returned()
 
 	for range 2 {
 		if err := pool.Submit(t.Context(), func() {}); err != nil {
@@ -155,7 +159,7 @@ func TestPoolCompletedOnlySignalsExecutedWork(t *testing.T) {
 		}
 	}
 	pool.Wait()
-	if pool.Available() != 2 || len(pool.Completed()) != 1 || len(pool.Free()) != 1 {
+	if pool.Available() != 2 || len(pool.Completed()) != 1 || len(pool.Free()) != 1 || len(pool.Returned()) != 0 {
 		t.Fatal("both consumers must get independent, coalesced notifications after release")
 	}
 }
