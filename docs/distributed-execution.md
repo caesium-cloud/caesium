@@ -91,7 +91,7 @@ Setting the interval to `0` disables the sweep and returns to trusting the event
 `CAESIUM_WORKER_POOL_SIZE` is an admission limit, not merely an execution limit: a node never marks a task `running` unless it already holds a free pool slot for it. A node therefore reports at most `CAESIUM_WORKER_POOL_SIZE` tasks in `running`.
 
 - **Pull path** — the worker reserves a slot before it calls the claimer, so a saturated node issues no claim at all. Ready tasks stay `pending` (and claimable by another node) instead of being parked `running` behind a busy pool.
-- **Push path (run-owner mode)** — a dispatch that reaches a saturated node is rejected with `409 worker busy; task returned to dispatch pool` under the reason code `no_capacity`. The owner rolls the claim back to `pending` and re-dispatches on a later tick, here or to another peer.
+- **Push path (run-owner mode)** — a dispatch that reaches a saturated node is rejected with `409 worker busy; task returned to dispatch pool` under the reason code `no_capacity`. The owner rolls the claim back to `pending` and retries later, here or on another peer.
 
 Expect `caesium_dispatch_rejected_total{reason="no_capacity"}` to be non-zero whenever workers are the bottleneck; that is normal backpressure, not an error. Sustained growth alongside a flat `caesium_dispatch_sent_total` means the cluster is under-provisioned — raise `CAESIUM_WORKER_POOL_SIZE` or add worker nodes. The `reason` label carries the worker's own rejection code, so saturation (`no_capacity`) reads apart from a dispatch that was wrong (`task_not_running`, `wrong_worker`, `ambiguous_task`); a peer too old to send a code still counts under the historical `worker_rejected`.
 
@@ -103,7 +103,9 @@ For a SQL owner, dispatch also checks the available `fanOut.maxParallel` slots f
 
 ### Capacity backoff and the progress deadline
 
-A `no_capacity` rejection puts that one task on an exponential per-task cooldown — 250 ms doubling to a 5 s ceiling — instead of re-posting it on every dispatch tick. Only capacity rejections are backed off; every other 409 says the dispatch itself was wrong and is retried immediately (a different peer comes up in the round-robin). The cooldown is cleared the moment a worker accepts the task, and the ceiling bounds the cost: once capacity frees up, a task waits at most one backoff step (≤ 5 s) before it is tried again. Siblings are independent, so one parked fan-out partition never holds back the rest of its group.
+A `no_capacity` rejection starts a per-task cooldown of 250 ms, doubling on each refusal up to 5 s. The regular poll can retry the task once its cooldown expires. A worker accepting the task clears its cooldown. Sibling tasks keep their own schedules. Other rejection codes do not trigger capacity backoff.
+
+On a single-node cluster, a task finishing on the local worker can wake the owner to retry waiting tasks from **any owned run** before their cooldowns expire. These notifications share the 25 ms window with task events. The owner limits early retries to the observed free slots. The worker still checks admission, and a new refusal continues the same backoff and stall timer. An empty worker poll cannot trigger a retry. With multiple members, the owner keeps the normal cooldown because a local slot says nothing about capacity on the selected peer.
 
 If a task is still being refused for capacity `CAESIUM_RUN_OWNER_DISPATCH_PROGRESS_DEADLINE` (default 10 m) after its first rejection, the owner logs `dispatch loop: task has not been accepted by any worker within the progress deadline` and increments `caesium_dispatch_stalled_total{reason="no_capacity"}`, re-arming once per deadline window. The task is not cancelled or failed — dispatch keeps retrying, because capacity usually does return. Unlike `caesium_dispatch_rejected_total`, any increment of `caesium_dispatch_stalled_total` is worth alerting on: it means a ready task has been unable to start for the whole window.
 
@@ -400,6 +402,13 @@ be starting its container. On cgroup v2, sample the server's `cpu.stat`
 `memory.peak` in a fresh server cgroup. Keep the driver and task containers
 outside it. Repeat at increasing widths and stop increasing the pool when
 throughput plateaus, queue delay grows or resource limits bind.
+
+Also test a burst with more ready tasks than slots. For example, run the
+same two jobs with four slots and compare throughput, job latency and
+`caesium_dispatch_rejected_total{reason="no_capacity"}` against eight slots.
+A short burst can fill the worker even when average server CPU is low.
+Use the observed container overlap and task resource peaks to decide
+whether the host has room for more slots.
 
 ## Troubleshooting
 

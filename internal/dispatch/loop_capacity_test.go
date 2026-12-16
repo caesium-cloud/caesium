@@ -398,3 +398,93 @@ func TestDispatchLoop_RejectionReasonIsMetricLabel(t *testing.T) {
 	require.Equal(t, beforeCapacity, counterVecValue(t, metrics.DispatchRejectedTotal, ReasonNoCapacity),
 		"a stale-claim rejection must not land in the capacity bucket the lane measures")
 }
+
+type localSlots struct {
+	completed chan struct{}
+	free      int
+}
+
+func (p *localSlots) Completed() <-chan struct{} { return p.completed }
+func (p *localSlots) Available() int             { return p.free }
+
+func TestDispatchLocalCompletionRetriesWaitingRun(t *testing.T) {
+	metrics.Register()
+	worker := &rejectingServer{}
+	worker.full.Store(true)
+	server := httptest.NewServer(worker.handler())
+	t.Cleanup(server.Close)
+	nodeID, apiPort := serverNodeID(t, server)
+	db := testutil.OpenTestDB(t)
+	t.Cleanup(func() { testutil.CloseDB(db) })
+	ls := run.NewLeaseStore(db)
+	store := run.NewStore(db).WithLeaseStore(ls)
+	runID := uuid.New()
+	_, err := ls.AcquireLease(t.Context(), runID, nodeID, time.Minute)
+	require.NoError(t, err)
+	for range 3 {
+		insertPendingTask(t, store, runID, uuid.New())
+	}
+	pool := &localSlots{completed: make(chan struct{}, 1), free: 1}
+	peers := &testPeerLister{}
+	loop := NewDispatchLoop(DispatchLoopConfig{
+		NodeID: nodeID, APIPort: apiPort, Token: loopToken, Interval: time.Hour,
+		LeaseStore: ls, Store: &testTaskReader{store}, Peers: peers, LocalPool: pool,
+	})
+	loop.capacityBackoffBase, loop.capacityBackoffMax = time.Minute, time.Minute
+	loop.tick(t.Context())
+	require.Equal(t, int32(3), worker.attempts.Load())
+	worker.full.Store(false)
+	loop.tick(t.Context())
+	require.Zero(t, worker.accepted.Load(), "an ordinary poll must respect the cooldown")
+
+	// Even a benched member rules out using local capacity as a cluster hint.
+	const other = "127.0.0.2:9001"
+	peers.peers = []string{other}
+	loop.setMemberPeers(loop.buildPeers(peers.peers))
+	loop.benchPeer(other)
+	require.False(t, loop.hasLocalWaiters())
+	loop.dispatchReady(t.Context(), []uuid.UUID{runID}, true)
+	require.Zero(t, worker.accepted.Load(), "membership may have changed since the hint")
+	peers.peers = nil
+	loop.setMemberPeers(loop.buildPeers(nil))
+
+	// No event for this run. A slot returned by any job can unblock it.
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		loop.Run(ctx)
+	}()
+	stop := func() {
+		cancel()
+		<-done
+	}
+	t.Cleanup(stop)
+	pool.completed <- struct{}{}
+	require.Eventually(t, func() bool {
+		loop.capacityMu.Lock()
+		defer loop.capacityMu.Unlock()
+		return len(loop.capacityBackoff[runID]) < 3
+	}, 3*time.Second, time.Millisecond)
+	stop()
+	require.Equal(t, int32(1), worker.accepted.Load(), "one slot permits one early retry")
+	require.Len(t, loop.capacityBackoff[runID], 2, "only acceptance clears a cooldown")
+}
+
+func TestDispatchRefillBoundsRetriesAcrossRuns(t *testing.T) {
+	l := NewDispatchLoop(DispatchLoopConfig{})
+	a, b, ref := uuid.New(), uuid.New(), uuid.New()
+	now := time.Now()
+	l.noteCapacityRejection(a, ref, now)
+	l.noteCapacityRejection(b, ref, now)
+	sweep := dispatchSweep{DispatchLoop: l, refill: true, slots: 1}
+	require.False(t, sweep.holdForCapacity(a, ref, now))
+	require.True(t, sweep.holdForCapacity(b, ref, now))
+	require.True(t, l.capacityDelayed(a, ref, now), "selection alone cannot clear a cooldown")
+	delay, _ := l.noteCapacityRejection(a, ref, now)
+	require.Equal(t, 500*time.Millisecond, delay, "a lost slot race must continue backing off")
+	sweep.slots = 1
+	require.False(t, sweep.holdForCapacity(a, uuid.New(), now), "fresh work uses the slot")
+	require.True(t, sweep.holdForCapacity(b, ref, now))
+	require.False(t, sweep.holdForCapacity(b, uuid.New(), now), "fresh work still gets normal admission")
+}

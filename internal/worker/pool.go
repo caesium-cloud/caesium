@@ -21,7 +21,10 @@ type Pool struct {
 	// A dropped poke (buffer already full) is harmless: the reader re-checks
 	// capacity on every pass.
 	free chan struct{}
-	wg   sync.WaitGroup
+	// completed is separate from the pull worker's free signal. Only an
+	// executed task can trigger an early owner retry, never an empty poll.
+	completed chan struct{}
+	wg        sync.WaitGroup
 }
 
 func NewPool(size int) *Pool {
@@ -29,8 +32,9 @@ func NewPool(size int) *Pool {
 		size = 1
 	}
 	return &Pool{
-		sem:  make(chan struct{}, size),
-		free: make(chan struct{}, 1),
+		sem:       make(chan struct{}, size),
+		free:      make(chan struct{}, 1),
+		completed: make(chan struct{}, 1),
 	}
 }
 
@@ -38,6 +42,12 @@ func NewPool(size int) *Pool {
 func (p *Pool) Size() int {
 	return cap(p.sem)
 }
+
+// Available is a point-in-time hint. TryAcquire still owns admission.
+func (p *Pool) Available() int { return cap(p.sem) - len(p.sem) }
+
+// Completed coalesces finished tasks for the local dispatch loop.
+func (p *Pool) Completed() <-chan struct{} { return p.completed }
 
 // TryAcquire reserves one execution slot without blocking, reporting whether a
 // slot was available.  A successful reservation MUST be handed to Go (which
@@ -79,6 +89,10 @@ func (p *Pool) Go(fn func()) {
 	go func() {
 		defer func() {
 			p.releaseSlot()
+			select {
+			case p.completed <- struct{}{}:
+			default:
+			}
 			p.wg.Done()
 		}()
 		fn()

@@ -155,12 +155,12 @@ func TestDispatchWakeTargetsOnlyOwnedHints(t *testing.T) {
 		NodeID: local, LeaseStore: ls, Store: tasks,
 		Peers: PeerListerFunc(func(context.Context) ([]string, error) { calls++; return []string{local}, nil }),
 	})
-	l.dispatchReady(ctx, []uuid.UUID{remote})
+	l.dispatchReady(ctx, []uuid.UUID{remote}, false)
 	require.Zero(t, calls)
 	require.Empty(t, tasks.queried)
 	ref := uuid.New()
 	l.rateLimitDelays[b] = map[uuid.UUID]time.Time{ref: time.Now().Add(time.Hour)}
-	l.dispatchReady(ctx, []uuid.UUID{a, remote})
+	l.dispatchReady(ctx, []uuid.UUID{a, remote}, false)
 	require.Equal(t, []uuid.UUID{a}, tasks.queried)
 	require.Contains(t, l.rateLimitDelays[b], ref, "partial lease reads must not forget other runs")
 	tasks.queried = nil
@@ -185,5 +185,46 @@ func TestDispatchWakeMembershipLifetime(t *testing.T) {
 		require.Equal(t, 2, calls)
 		require.NotEmpty(t, loop.dispatchMembers(t.Context(), false))
 		require.Equal(t, 3, calls)
+	})
+}
+
+func TestDispatchCompletionNeedsWaitingWorkAndCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		leases := &wakeLeases{}
+		pool := &localSlots{completed: make(chan struct{}, 1)}
+		loop := NewDispatchLoop(DispatchLoopConfig{
+			NodeID: "127.0.0.1:9001", LeaseStore: leases, LocalPool: pool,
+			Peers: &testPeerLister{}, Interval: time.Second,
+		})
+		loop.setMemberPeers(loop.buildPeers(nil))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go loop.Run(ctx)
+		synctest.Wait()
+		wake := func() {
+			pool.completed <- struct{}{}
+			synctest.Wait()
+			time.Sleep(dispatchCoalesce)
+			synctest.Wait()
+		}
+		wake()
+		require.Zero(t, leases.reads.Load(), "no waiting tasks")
+		for range 3 {
+			loop.noteCapacityRejection(uuid.New(), uuid.New(), time.Now())
+		}
+		wake()
+		require.Zero(t, leases.reads.Load(), "a full pool must not trigger a full lease read")
+		pool.free = 1
+		pending := make(map[uuid.UUID]struct{})
+		loop.addWaitingRuns(pending)
+		require.Len(t, pending, 1)
+		wake()
+		require.Equal(t, int32(1), leases.reads.Load())
+		require.Zero(t, leases.takeovers.Load())
+		require.Zero(t, leases.reclaims.Load())
+		close(pool.completed)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), leases.reads.Load(), "polling survives loss of the hint channel")
 	})
 }

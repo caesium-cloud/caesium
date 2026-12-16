@@ -696,6 +696,10 @@ func start(cmd *cobra.Command, args []string) error {
 	//
 	// When the flag is false (default), this block is a no-op and the system
 	// behaves byte-identically to Phase 1.
+	var distributedPool *worker.Pool
+	if vars.WorkerEnabled && distributedMode {
+		distributedPool = worker.NewPool(vars.WorkerPoolSize)
+	}
 	var ownerDispatchHandler *dispatch.Handler
 	var ownerInternalServerTLS *tls.Config
 	if vars.RunOwnerEnabled {
@@ -808,7 +812,7 @@ func start(cmd *cobra.Command, args []string) error {
 		// Wakes on local task events and polls owned runs for work. Pushes via
 		// PostDispatch.  If PostDispatch returns false (worker rejected or network
 		// error), the task is left unclaimed and ClaimNext recovery picks it up.
-		dispatchLoop := dispatch.NewDispatchLoop(dispatch.DispatchLoopConfig{
+		dispatchConfig := dispatch.DispatchLoopConfig{
 			Bus:              bus,
 			NodeID:           vars.NodeAddress,
 			APIPort:          vars.Port,
@@ -826,7 +830,11 @@ func start(cmd *cobra.Command, args []string) error {
 			RateLimiter:      ratelimit.NewLimiter(db.Connection()),
 			Peers:            dqliteDispatchPeerResolver(),
 			OwnerManager:     ownerManager,
-		})
+		}
+		if distributedPool != nil {
+			dispatchConfig.LocalPool = distributedPool
+		}
+		dispatchLoop := dispatch.NewDispatchLoop(dispatchConfig)
 		runAsync(func() {
 			log.Info("launching owner dispatch loop",
 				"node_address", vars.NodeAddress,
@@ -1119,9 +1127,7 @@ func start(cmd *cobra.Command, args []string) error {
 	// field and guarantees a dispatch can never arrive at a handler with no
 	// worker attached.
 	var distributedWorker *worker.Worker
-	if vars.WorkerEnabled && distributedMode {
-		poolSize := max(vars.WorkerPoolSize, 1)
-
+	if distributedPool != nil {
 		log.Info(
 			"launching distributed worker",
 			"node_address",
@@ -1129,7 +1135,7 @@ func start(cmd *cobra.Command, args []string) error {
 			"node_labels",
 			vars.NodeLabels,
 			"pool_size",
-			poolSize,
+			distributedPool.Size(),
 			"poll_interval",
 			vars.WorkerPollInterval,
 			"reclaim_interval",
@@ -1142,7 +1148,7 @@ func start(cmd *cobra.Command, args []string) error {
 			WithRateLimiter(ratelimit.NewLimiter(db.Connection()))
 		executorFn := worker.NewRuntimeExecutor(runStore, vars.TaskTimeout, vars.TaskFailurePolicy, resolver)
 		wakeups := worker.SubscribeWakeups(ctx, bus, wakeupSignaler.C())
-		distributedWorker = worker.NewWorker(claimer, worker.NewPool(poolSize), vars.WorkerPollInterval, executorFn).
+		distributedWorker = worker.NewWorker(claimer, distributedPool, vars.WorkerPollInterval, executorFn).
 			WithReclaimInterval(vars.WorkerReclaimInterval).
 			WithWakeups(wakeups).
 			WithLeaseRenewal(runStore, vars.WorkerLeaseTTL, vars.WorkerLeaseRenewInterval)

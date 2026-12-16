@@ -148,6 +148,11 @@ type DispatchLoopConfig struct {
 	Token string
 	// Bus supplies local hints after task registration and completion.
 	Bus event.Bus
+	// LocalPool can wake a single-node owner after an executed task frees a slot.
+	LocalPool interface {
+		Completed() <-chan struct{}
+		Available() int
+	}
 	// Interval is the fallback polling interval (CAESIUM_RUN_OWNER_DISPATCH_INTERVAL).
 	Interval time.Duration
 	// BatchSize caps the number of tasks dispatched per sweep per run
@@ -351,7 +356,10 @@ func NewDispatchLoop(cfg DispatchLoopConfig) *DispatchLoop {
 
 // A burst of registrations or completions needs one sweep. Start the timer
 // on the first event so sustained traffic cannot postpone dispatch forever.
-const dispatchCoalesce = 25 * time.Millisecond
+const (
+	dispatchCoalesce = 25 * time.Millisecond
+	maxHintRuns      = 500 // Bound the lease query and pending map. Polls cover overflow.
+)
 
 // Run serializes event-driven dispatch with periodic reconciliation. Local
 // events are hints only. A missed event or a remote transition is picked up
@@ -374,14 +382,29 @@ func (l *DispatchLoop) Run(ctx context.Context) {
 			hints = events
 		}
 	}
-	// Bound the IN list and memory for a burst. The poll covers any overflow.
-	const maxHintRuns = 500
+	var completed <-chan struct{}
+	if l.cfg.LocalPool != nil && l.cfg.Interval > dispatchCoalesce {
+		completed = l.cfg.LocalPool.Completed()
+	}
+	var refill bool
 	pending := make(map[uuid.UUID]struct{})
 	var wake <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case _, ok := <-completed:
+			if !ok {
+				completed = nil
+				continue
+			}
+			if !l.hasLocalWaiters() {
+				continue
+			}
+			refill = true
+			if wake == nil {
+				wake = time.After(dispatchCoalesce)
+			}
 		case evt, ok := <-hints:
 			if !ok {
 				hints = nil
@@ -395,12 +418,21 @@ func (l *DispatchLoop) Run(ctx context.Context) {
 				wake = time.After(dispatchCoalesce)
 			}
 		case <-ticker.C:
-			wake = nil
+			// The poll covers ready events but cannot retry inside a cooldown.
+			if !refill {
+				wake = nil
+			}
 			clear(pending)
 			l.tick(ctx)
 		case <-wake:
 			wake = nil
-			l.dispatchReady(ctx, slices.Collect(maps.Keys(pending)))
+			if refill {
+				l.addWaitingRuns(pending)
+			}
+			if len(pending) > 0 {
+				l.dispatchReady(ctx, slices.Collect(maps.Keys(pending)), refill)
+			}
+			refill = false
 			clear(pending)
 		}
 	}
@@ -438,10 +470,65 @@ func (l *DispatchLoop) tick(ctx context.Context) {
 		}
 	}
 
-	l.dispatchReady(ctx, nil)
+	l.dispatchReady(ctx, nil, false)
 }
 
-func (l *DispatchLoop) dispatchReady(ctx context.Context, hints []uuid.UUID) {
+// A slot here says nothing about capacity on other nodes. Check the full
+// membership, including benched peers, again after discovery in dispatchReady.
+func (l *DispatchLoop) hasLocalWaiters() bool {
+	l.capacityMu.Lock()
+	waiting := len(l.capacityBackoff) > 0
+	l.capacityMu.Unlock()
+	if !waiting {
+		return false
+	}
+	members := l.currentMembers(nil)
+	return l.onlyLocalMember(members)
+}
+
+func (l *DispatchLoop) onlyLocalMember(members []peer) bool {
+	return len(members) == 1 && members[0].nodeID == l.cfg.NodeID
+}
+
+// A different run may be waiting for the slot. Limit the additional lease
+// lookup to one waiting run per available slot. The poll covers overflow.
+func (l *DispatchLoop) addWaitingRuns(pending map[uuid.UUID]struct{}) {
+	slots := l.cfg.LocalPool.Available()
+	l.capacityMu.Lock()
+	defer l.capacityMu.Unlock()
+	for id := range l.capacityBackoff {
+		if slots <= 0 || len(pending) >= maxHintRuns {
+			break
+		}
+		pending[id] = struct{}{}
+		slots--
+	}
+}
+
+// Candidate selection is serial. Share one retry budget across every run
+// and namespace in this sweep, without changing any task's backoff state.
+type dispatchSweep struct {
+	*DispatchLoop
+	refill bool
+	slots  int
+}
+
+func (l *dispatchSweep) holdForCapacity(runID, ref uuid.UUID, now time.Time) bool {
+	if !l.refill {
+		return l.capacityDelayed(runID, ref, now)
+	}
+	if l.slots > 0 {
+		l.slots--
+		return false
+	}
+	// Fresh work still follows normal admission. Only previously rejected
+	// rows need a free slot to retry on this hint. Polls always use retryAt.
+	l.capacityMu.Lock()
+	defer l.capacityMu.Unlock()
+	return l.capacityBackoff[runID][ref] != nil
+}
+
+func (l *DispatchLoop) dispatchReady(ctx context.Context, hints []uuid.UUID, refill bool) {
 	// A partial lease result must never evict backoff, affinity or isolation
 	// state belonging to a different run. Only a full poll reconciles it.
 	owned, err := l.cfg.LeaseStore.OwnedRunsWithGenerations(ctx, l.cfg.NodeID, hints...)
@@ -459,7 +546,12 @@ func (l *DispatchLoop) dispatchReady(ctx context.Context, hints []uuid.UUID) {
 	}
 	members := l.dispatchMembers(ctx, len(hints) > 0)
 	if len(members) > 0 && len(owned) > 0 {
-		l.dispatchOwnedRuns(ctx, owned, l.healthyPeers(members))
+		sweep := dispatchSweep{DispatchLoop: l}
+		if refill && l.onlyLocalMember(members) {
+			sweep.refill = true
+			sweep.slots = l.cfg.LocalPool.Available()
+		}
+		sweep.dispatchOwnedRuns(ctx, owned, l.healthyPeers(members))
 	}
 }
 
@@ -584,7 +676,7 @@ func (l *DispatchLoop) reclaimOwnedRunExpiredClaims(ctx context.Context, runID u
 	l.reclaimExpiredClaims(runID, generation)
 }
 
-func (l *DispatchLoop) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid.UUID]int64, peers []peer) {
+func (l *dispatchSweep) dispatchOwnedRuns(ctx context.Context, ownedRuns map[uuid.UUID]int64, peers []peer) {
 	if run.NamespacePolicyPending() {
 		return
 	}
@@ -797,7 +889,7 @@ func (l *DispatchLoop) takeOverExpiredLeases(ctx context.Context) (int64, error)
 // dispatchRun dispatches up to BatchSize ready tasks for a single owned run.
 // Each task's PostDispatch fires in a worker goroutine bounded by BatchSize/4
 // (capped at 16) so slow or unreachable workers don't serialise the tick.
-func (l *DispatchLoop) dispatchRun(ctx context.Context, runID uuid.UUID, generation int64, peers []peer) {
+func (l *dispatchSweep) dispatchRun(ctx context.Context, runID uuid.UUID, generation int64, peers []peer) {
 	candidates := l.collectRunCandidates(ctx, runID, generation)
 	if len(candidates) == 0 {
 		return
@@ -805,7 +897,7 @@ func (l *DispatchLoop) dispatchRun(ctx context.Context, runID uuid.UUID, generat
 	l.dispatchCandidates(ctx, runID, generation, candidates, peers)
 }
 
-func (l *DispatchLoop) collectRunCandidates(ctx context.Context, runID uuid.UUID, generation int64) []dispatchCandidate {
+func (l *dispatchSweep) collectRunCandidates(ctx context.Context, runID uuid.UUID, generation int64) []dispatchCandidate {
 	// In-memory mode: dispatch from the owner's RunState ready queue rather than
 	// polling the DB.  Adopt-or-recover the run lazily on first sight.
 	if l.cfg.OwnerManager != nil {
@@ -844,7 +936,7 @@ func (l *DispatchLoop) collectRunCandidates(ctx context.Context, runID uuid.UUID
 	now := time.Now().UTC()
 	dispatchable := tasks[:0]
 	for i := range tasks {
-		if l.capacityDelayed(runID, tasks[i].ID, now) {
+		if l.holdForCapacity(runID, tasks[i].ID, now) {
 			continue
 		}
 		dispatchable = append(dispatchable, tasks[i])
@@ -873,7 +965,7 @@ func (l *DispatchLoop) collectRunCandidates(ctx context.Context, runID uuid.UUID
 
 // collectRunCandidatesInMemory collects a run's ready tasks from the owner's
 // in-memory RunState.  It lazily adopts/recovers the run on first sight.
-func (l *DispatchLoop) collectRunCandidatesInMemory(ctx context.Context, runID uuid.UUID, generation int64) []dispatchCandidate {
+func (l *dispatchSweep) collectRunCandidatesInMemory(ctx context.Context, runID uuid.UUID, generation int64) []dispatchCandidate {
 	mgr := l.cfg.OwnerManager
 	if !mgr.OwnsGeneration(runID, generation) {
 		if _, err := mgr.RecoverForOwner(runID, l.cfg.NodeID, generation); err != nil {
@@ -912,7 +1004,7 @@ func (l *DispatchLoop) collectRunCandidatesInMemory(ctx context.Context, runID u
 		// Same per-row reasoning for a worker that had no free slot: the ready
 		// queue is the owner's own memory, so without this the task is re-posted
 		// on every single tick for as long as the pool stays full.
-		if l.capacityDelayed(runID, dt.ExecutionRef(), now) {
+		if l.holdForCapacity(runID, dt.ExecutionRef(), now) {
 			continue
 		}
 		filtered = append(filtered, dt)
@@ -939,7 +1031,7 @@ type dispatchCandidate struct {
 	quarantine                      bool
 }
 
-func (l *DispatchLoop) prepareRunBatch(ctx context.Context, runID uuid.UUID, generation int64, namespace string, peers []peer) *preparedRunBatch {
+func (l *dispatchSweep) prepareRunBatch(ctx context.Context, runID uuid.UUID, generation int64, namespace string, peers []peer) *preparedRunBatch {
 	candidates := l.collectRunCandidates(ctx, runID, generation)
 	if len(candidates) == 0 {
 		return nil
